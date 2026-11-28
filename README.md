@@ -3173,6 +3173,13 @@ memory: so is all of Arnott & Hukins 1972 (*Optimised parameters for A-DNA and B
 Biophys. Res. Commun. 47, 1504–1509; `arnott1972dna`), the B-DNA fibre model of the structure builder,
 which DNA helices and chimeras with DNA segments cite.
 
+The structure builder cites the sources of the geometry it writes: an RNA Watson-Crick helix (and the RNA
+segments of a chimera) the Arnott A-RNA fibre model of its bases and the primary papers of the 13 crystal
+structures of its A-RNA unit (PDB 1QCU, 2V7R, 2VUQ, 3GVN, 3NJ6, 434D, 5AY3, 5DA6, 6XUR, 7QUA, 8PFQ, 9EN6,
+9YDI); the Hoogsteen duplex and the triplex PDB 4JRD and the papers of the RNA triplex structures 3P22, 4PLX,
+6SVS and 7JNH; `hh` PDB 4JRD. The details of these papers are those of each entry's primary citation in the
+RCSB PDB.
+
 ## Command line reference
 
 The analysis window and the analysis commands:

@@ -20,7 +20,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from .. import builder, chimera, pdbtools  # noqa: E402
-from ..citations import keys_for  # noqa: E402
+from ..citations import chimera_resources, helix_resources, keys_for  # noqa: E402
 from ..progress import Cancelled  # noqa: E402
 from ..projectfile import logged  # noqa: E402
 from . import widgets as W  # noqa: E402
@@ -30,7 +30,6 @@ from .host import Host  # noqa: E402
 PDB_FILES = ("PDB files", ["*.pdb", "*.ent"])
 MAP_FILES = ("Density maps", ["*.mrc", "*.map", "*.ccp4"])
 NA_LABELS = [("rna", "RNA (A-form)"), ("dna", "DNA (B-form)")]
-FIBERS = {"rna": "arnott-arna", "dna": "arnott-bdna"}  # the cited helix of each nucleic acid (as the CLI)
 SCHEME_LABELS = [
     ("", "default (A/C/G/U; L: 0A/0C/0G/0U)"),
     ("amber", "Amber (L: LA/LC/LG/LU + 5'/3', Dudek & Trylska)"),
@@ -597,7 +596,7 @@ class BuilderWindow(Gtk.Window):
                     fh.write(text)
                 entry.files = [out]
                 entry.summary = "\n".join(notes)
-                entry.citations = keys_for([FIBERS[opts["na"]]] + (["pdb-4jrd"] if other else []))
+                entry.citations = keys_for(helix_resources(opts["na"], opts["pairing"], opts["triplex"]))
             return out, notes
 
         if other:  # the fitted pairings can take tens of seconds: build in the background
@@ -646,7 +645,7 @@ class BuilderWindow(Gtk.Window):
                     fh.write(text)
                 entry.files = [out]
                 entry.summary = "\n".join([chimera_log_line(opts)] + notes)  # the design, then the notes
-                entry.citations = keys_for([FIBERS[na] for na in chimera.nucleic_acids(opts["design"], opts["na"])])
+                entry.citations = keys_for(chimera_resources(chimera.nucleic_acids(opts["design"], opts["na"])))
             return out, notes
 
         self._start(job, self._on_chimera_done, f"Fitting the junctions of {what} (the design and its mirror "

@@ -20,6 +20,11 @@ from mdatk import chimera as C
 from mdatk import modelcheck as MC
 from mdatk import pdbtools as pt
 
+from mdatk.citations import RESOURCES
+
+# the references of the crystal-derived Watson-Crick A-RNA unit every RNA helix cites (MDATK-BUG-115)
+ARNA_CRYSTAL = list(RESOURCES["arna-crystal"].keys)
+
 LINKS = ["3'-5'", "5'-3'", "3'-3'", "5'-5'"]
 IDEAL_O_P_OP = 109.5  # degrees, O3'-P-OP1 / OP2 of the builder's ideal helices (RNA and DNA, D and L)
 
@@ -834,7 +839,7 @@ def test_cli_builds_logs_title_and_citations(tmp_path):
     assert [seg[0].chain for seg in s.segments] == ["P", "P", "Q", "R", "S"] and len(pt.link_records(s)) == 2
     entry = read_log(str(proj))[-1]
     assert entry["step"] == "build chimera" and entry["title"] == "Chimera 5'-D-RNA(2)-3'p3'-L-RNA(2)-5'"
-    assert entry["citations"] == ["arnott1972"] and "Junction 1 (3'-3'" in entry["summary"]
+    assert entry["citations"] == ["arnott1972"] + ARNA_CRYSTAL and "Junction 1 (3'-3'" in entry["summary"]
     assert main(["build", "chimera", "--design", "D:GC 3'-5' L:GC", "--na", "dna", "--hydrogens", "--scheme", "amber",
                  "--no-terminal-names", "-o", str(out), "-p", str(proj)]) == 0
     entry = read_log(str(proj))[-1]
@@ -846,7 +851,7 @@ def test_cli_builds_logs_title_and_citations(tmp_path):
     assert "OP3" in pt.read_pdb(str(out)).segments[0][0].coords()
     assert main(["build", "chimera", "--design", "D-RNA:GGC 3'-5' D-DNA:GCC", "-o", str(out), "-p",
                  str(proj)]) == 0
-    assert read_log(str(proj))[-1]["citations"] == ["arnott1972", "arnott1972dna"]
+    assert read_log(str(proj))[-1]["citations"] == ["arnott1972"] + ARNA_CRYSTAL + ["arnott1972dna"]
     assert main(["build", "chimera", "--design", "D:GC 5'-5' L:GX", "-o", str(tmp_path / "bad.pdb"), "-p",
                  str(proj)]) == 1
     entry = read_log(str(proj))[-1]

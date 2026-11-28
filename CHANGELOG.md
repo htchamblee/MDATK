@@ -47,6 +47,14 @@ and the source of the NBfix19 values.
   machine and linear-algebra kernel within 0.001 Å (before: up to 0.1 Å between OpenBLAS kernels) (110).
   Mixed Hoogsteen duplexes take longer (12-mer about 7 s instead of 4 s); mixed triplexes are faster.
 
+### The builder cites the crystal structures its geometry comes from
+
+- RNA Watson-Crick helices and chimera RNA segments cite the primary papers of the 13 crystal structures of the
+  A-RNA unit (resource `arna-crystal`), the Hoogsteen duplex and the triplex those of PDB 3P22, 4PLX, 6SVS and
+  7JNH (`rna-triplex-crystal`), next to the Arnott fibre model and PDB 4JRD as before. The details are each
+  entry's primary citation in the RCSB PDB. The command line, the builder window and the planner step choose
+  them in one place (`mdatk.citations.helix_resources`).
+
 ### Refused builds, new warnings, protonated C+ (108, 111–114)
 
 - RNA is no longer built in forms it is not known to adopt: the `reverse-wc` and `reverse-hoogsteen` pairings and

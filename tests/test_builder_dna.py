@@ -11,6 +11,11 @@ from mdatk import builder as B
 from mdatk import pdbtools as pt
 from mdatk.secstruct import WATSON_CRICK, WOBBLE, PairDetector
 
+from mdatk.citations import RESOURCES
+
+# the references of the crystal-derived Watson-Crick A-RNA unit every RNA helix cites (MDATK-BUG-115)
+ARNA_CRYSTAL = list(RESOURCES["arna-crystal"].keys)
+
 SEQ = "GATCGTACGT"
 
 
@@ -528,7 +533,8 @@ def test_dna_cli_logs_title_and_citations(tmp_path):
     assert [r.name for r in pt.read_pdb(str(d_dna)).residues()][:2] == ["DG", "DG"]
     assert main(["build", "helix", "--seq", "GGCAT", "-o", str(rna), "-p", str(proj)]) == 0  # RNA by default
     entry = read_log(str(proj))[-1]
-    assert entry["title"] == "Ideal A-form D-RNA helix GGCAT" and entry["citations"] == ["arnott1972"]
+    assert entry["title"] == "Ideal A-form D-RNA helix GGCAT"
+    assert entry["citations"] == ["arnott1972"] + ARNA_CRYSTAL
     assert [r.name for r in pt.read_pdb(str(rna)).residues()][:2] == ["G", "G"]
     assert main(["build", "helix", "--seq", "AAGAG", "--na", "dna", "--pairing", "hoogsteen",
                  "-o", str(tmp_path / "bad.pdb"), "-p", str(proj)]) == 1

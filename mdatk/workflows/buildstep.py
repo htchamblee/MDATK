@@ -30,7 +30,6 @@ SCHEME_CHOICES = [("", "default (A/C/G/U, DNA DA …; L: 0A/0C/0G/0U, 0DA …)")
                   ("amber", "Amber (L: LA …, LDA … + 5'/3')"),
                   ("ccd", "CCD for Coot / Phenix (L: 0A … + 5'/3', 0DA …)"), ("rosetta", "Rosetta"),
                   ("pdb", "PDB deposition")]
-FIBERS = {"rna": "arnott-arna", "dna": "arnott-bdna"}  # mdatk.citations: the fiber model of each helix
 DESIGN_EXAMPLE = "D-RNA:GGCAUC 3'-5' L-RNA:GAUGCC"
 DESIGN_HELP = ("Segments joined by links, separated by spaces: HAND[-NA]:SEQUENCE[/PARTNER] LINK "
                "HAND[-NA]:SEQUENCE ... HAND is D or L, NA RNA or DNA (default below), SEQUENCE strand 1 5'->3', "
@@ -306,17 +305,17 @@ class StructureBuilderTool(Tool):
         return out
 
     def resources(self, s):
-        # the Arnott fiber monomers of the helices built (A-RNA, B-DNA; cited once mdatk.citations lists them) and
-        # PDB 4JRD, the source of the other RNA pairings
-        from ..citations import RESOURCES
+        # the sources of the helices built (mdatk.citations.helix_resources: the Arnott fibre models, the
+        # crystal-derived A-RNA unit, PDB 4JRD and the RNA triplex crystal structures of the other pairings)
+        from ..citations import RESOURCES, chimera_resources, helix_resources
         if s["mode"] == "helix":
             if self._na(s) == "dna":
-                used = [FIBERS["dna"]]
+                used = helix_resources("dna")
             else:
-                used = ["arnott-arna"] + (["pdb-4jrd"] if self._pairing(s) != "wc" or self._triplex(s) else [])
+                used = helix_resources("rna", self._pairing(s), self._triplex(s) or None)
         elif s["mode"] == "chimera":
             design = self._chimera(s)
-            used = [FIBERS[na] for na in chimera.nucleic_acids(design)] if design else []
+            used = chimera_resources(chimera.nucleic_acids(design)) if design else []
         else:
             return []
         return [r for r in used if r in RESOURCES]

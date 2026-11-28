@@ -59,3 +59,21 @@ def test_script_header_cites_its_own_step_only(tmp_path):
     assert C.step_citations(plan.steps[g.id]) and "abraham2015" in C.step_citations(plan.steps[g.id])
     keys = C.keys_for(C.project_resources(p, plan))
     assert "abascal2005" in keys and "abraham2015" in keys and "michaudagrawal2011" in keys
+
+
+def test_the_builder_cites_the_crystal_structures_of_its_geometry():
+    # MDATK-BUG-115 / -107: the Watson-Crick A-RNA unit and the Hoogsteen geometry come from crystal structures
+    assert C.helix_resources() == ["arnott-arna", "arna-crystal"]
+    assert C.helix_resources("rna", "hoogsteen") == ["arnott-arna", "pdb-4jrd", "rna-triplex-crystal"]
+    assert C.helix_resources("rna", "wc", "hoogsteen") == ["arnott-arna", "pdb-4jrd", "rna-triplex-crystal"]
+    assert C.helix_resources("rna", "hh") == ["arnott-arna", "pdb-4jrd"]
+    assert C.helix_resources("dna") == ["arnott-bdna"] and C.helix_resources("dna", "wc", "none") == ["arnott-bdna"]
+    assert C.chimera_resources(["dna", "rna", "dna"]) == ["arnott-bdna", "arnott-arna", "arna-crystal"]
+    pdb = {"arna-crystal": "1QCU 2V7R 2VUQ 3GVN 3NJ6 434D 5AY3 5DA6 6XUR 7QUA 8PFQ 9EN6 9YDI",
+           "rna-triplex-crystal": "3P22 4PLX 6SVS 7JNH"}
+    for rid, ids in pdb.items():
+        refs = [C.REFERENCES[k] for k in C.RESOURCES[rid].keys]
+        assert len(refs) == len(ids.split()) and all(r.doi for r in refs)
+        # each is the primary citation of one entry, checked against the RCSB record
+        assert sorted(r.verified.split("/entry/")[1][:4] for r in refs) == sorted(ids.split())
+        assert all(i in C.RESOURCES[rid].note for i in ids.split())
