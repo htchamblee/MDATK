@@ -35,7 +35,15 @@ The builder's constants (``_EXPERIMENT_*`` in mdatk/builder.py) are the output o
 
 Result of the run for MDATK 0.1.3 (3.5 Å H-bond cut-off): 67 levels (62 U·A-U, 5 C+·G-C), 47 steps --
 3P22 chains A/B, C/D, E/F, G/H: 20 triples; 4PLX chains A, B, C: 24; 6SVS chains A, B: 15; 7JNH chains
-A/B: 8 (A9 / poly(A) purine strands with the U-rich ENE strands; residue numbers in the output).
+A/B: 8 (A9 / poly(A) purine strands with the U-rich ENE strands).  The triples (third strand / purine /
+Watson-Crick strand, chain and residue numbers; the script prints them):
+3P22 A:U8-12/B:A5-9/A:U31-27, C:U8-12/D:A4-8/C:U31-27, E:U8-12/F:A5-9/E:U31-27, G:U8-12/H:A4-8/G:U31-27;
+4PLX A:U7-11,C12,U13,U15/A:A66-70,G71,A73,A75/A:U47-43,C42,U40,U38,
+     B:U8-11,C12,U13-15/B:A67-70,G71,A73-75/B:U46-43,C42,U40-38,
+     C:U8-11,C12,U13,U14,U16/C:A67-70,G71,A73-75/C:U46-43,C42,U40,U39,U38;
+6SVS A:U7-11,C12,U13,U16/A:A69-73,G74,A75,A78/A:U50-46,C45,U44,U41,
+     B:U7,U9,U11,C12,U13,U14,U17/B:A69,A71,A73,G74,A75,A76,A78/B:U50,U48,U46,C45,U44,U43,U41;
+7JNH B:U10-13,U26-29/A:A11-14,A25-28/B:U78-75,U63-60.
 Pyrimidine-motif triplex: twist 30.65 ± 1.91°, rise 3.03 ± 0.19 Å, stacking 3.27 ± 0.08 Å; Hoogsteen pairs
 (purine + Hoogsteen strand): twist 30.70 ± 3.02°, rise 2.94 ± 0.25 Å, stacking 3.28 ± 0.08 Å (n 47 each);
 H-bonds 2.95 ± 0.22 Å (U·A-U), 2.85 ± 0.17 Å (C+·G-C).  4JRD (hh, 9 steps): twist 40.95 ± 3.42°, rise
