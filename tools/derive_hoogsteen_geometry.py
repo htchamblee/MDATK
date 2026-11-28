@@ -26,7 +26,20 @@ The builder's constants (``_EXPERIMENT_*`` in mdatk/builder.py) are the output o
 
     python3 tools/derive_hoogsteen_geometry.py DIR      # DIR: the mmCIF files <ID>.cif
 
-(files from https://files.rcsb.org/download/<ID>.cif).  Levels are expressed in the frame of the MDATK
+(files from https://files.rcsb.org/download/<ID>.cif), and the precomputed helix fits (the
+``EXPERIMENTAL_KINDS`` entries of ``_HELIX_START``) of::
+
+    python3 tools/derive_hoogsteen_geometry.py --fit
+
+(the builder's own fit, builder._solve_fit, from several starts, with the constants in builder.py).
+
+Result of the run for MDATK 0.1.3 (3.5 Å H-bond cut-off): 67 levels (62 U·A-U, 5 C+·G-C), 47 steps --
+3P22 chains A/B, C/D, E/F, G/H: 20 triples; 4PLX chains A, B, C: 24; 6SVS chains A, B: 15; 7JNH chains
+A/B: 8 (A9 / poly(A) purine strands with the U-rich ENE strands; residue numbers in the output).
+Pyrimidine-motif triplex: twist 30.65 ± 1.91°, rise 3.03 ± 0.19 Å, stacking 3.27 ± 0.08 Å; Hoogsteen pairs
+(purine + Hoogsteen strand): twist 30.70 ± 3.02°, rise 2.94 ± 0.25 Å, stacking 3.28 ± 0.08 Å (n 47 each);
+H-bonds 2.95 ± 0.22 Å (U·A-U), 2.85 ± 0.17 Å (C+·G-C).  4JRD (hh, 9 steps): twist 40.95 ± 3.42°, rise
+3.71 ± 0.14 Å, stacking 3.73 ± 0.10 Å.  Levels are expressed in the frame of the MDATK
 strand-1 nucleoside (``builder._core``: the Arnott base on the 4JRD nucleotide), fitted on the base atoms
 and C1' of each experimental strand-1 purine; the pose of each partner is the MDATK nucleoside fitted on the
 mean base atoms and C1' of that strand; the step screw is the mean of the per-step screws in that frame.
@@ -333,7 +346,7 @@ def report(directory: str) -> dict:
         const = {"twist": stats(twist), "rise": stats(rise), "stacking": stats(stack),
                  "step": (tuple(rotvec(rot)), tuple(shift)), "step_spread": (rms(dev_rot), rms(dev_shift))}
         # poses of the partner strands per level type, in the frame of the strand-1 nucleoside
-        poses, pose_rot, pose_shift = {}, [], []
+        poses, pose_rot, pose_shift, pair_angles = {}, [], [], {}
         for label in sorted(types):
             sel = [x for x in lv if x[3] == label]
             purine = label[1]
@@ -351,9 +364,16 @@ def report(directory: str) -> dict:
                 pose_rot += rots
                 pose_shift += shifts
                 poses[(slot, purine, base)] = (tuple(rotvec(rp)), tuple(rcp - mp @ rp.T))
+                # angle of the base planes of the pair (propeller and buckle)
+                tilt = [math.degrees(math.acos(min(1.0, abs(plane(base_only(res, [m[0]]))[1]
+                                                            @ plane(base_only(res, [m[slot]]))[1]))))
+                        for _e, res, m, _l in sel]
+                pair_angles[(slot, purine, base)] = stats(tilt)[:2]
                 print(f"pose {label} strand {slot + 1} ({base}): n {len(xs)}, about the mean: rms {rms(rots):.1f}° "
-                      f"{rms(shifts):.2f} Å; " + fmt("chi", chis, "°", True))
-            print(f"  strand 1 ({purine}) " + fmt("chi", [chi(res[m[0]][1], purine) for _e, res, m, _l in sel], "°", True))
+                      f"{rms(shifts):.2f} Å; " + fmt("chi", chis, "°", True) + "; "
+                      + fmt("base-plane angle", tilt, "°"))
+            first = [chi(res[m[0]][1], purine) for _e, res, m, _l in sel]
+            print(f"  strand 1 ({purine}) " + fmt("chi", first, "°", True))
             hb = []
             for entry, res, members, _l in sel:
                 a = res[members[0]][1]
@@ -363,6 +383,7 @@ def report(directory: str) -> dict:
             print("  " + fmt("H-bonds (donor-acceptor)", hb, " Å"))
         const["poses"] = poses
         const["pose_spread"] = (rms(pose_rot), rms(pose_shift))
+        const["pair_angles"] = pair_angles
         # sugar of each strand: the 4JRD sugar of builder._core turned about C1' onto the mean experimental
         # sugar, in the glycosidic frame (C1' and the glycosidic N, C4 / C2, C8 / C6 of builder.GLYCOSIDIC)
         sugars = []
@@ -386,7 +407,8 @@ def report(directory: str) -> dict:
             spread = [float(np.sqrt(((x - mean) ** 2).sum(-1).mean())) for x in xs]
             sugars.append(tuple(rotvec(rot)))
             print(f"sugar strand {slot + 1}: 4JRD sugar turned {math.degrees(np.linalg.norm(rotvec(rot))):.1f}° "
-                  f"about C1' (rmsd to the mean sugar {fit:.2f} Å; " + fmt("nucleotides to the mean", spread, " Å") + ")")
+                  f"about C1' (rmsd to the mean sugar {fit:.2f} Å; "
+                  + fmt("nucleotides to the mean", spread, " Å") + ")")
         const["sugars"] = tuple(sugars)
         out[name] = const
     hh = hh_reference(directory)

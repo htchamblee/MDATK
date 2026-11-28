@@ -1361,8 +1361,9 @@ _TORSIONS = {"alpha": -62.0, "beta": 174.0, "gamma": 58.0, "epsilon": -146.0, "z
 # purine fitted on its base atoms and C1'): "step" the mean step screw (rotation vector in radians, shift Å:
 # x -> R x + t), "poses" the mean pose (rotation vector, shift) of each partner nucleoside by (strand,
 # strand-1 base, partner base), "step_spread" / "pose_spread" the rms deviations (degrees, Å) of the single
-# steps and levels from these means, "sugars" per strand the 4JRD sugar turned about C1' onto the mean
-# sugar (rotation vector).  hh: PDB 4JRD chains A/B (the measures only; its helix is the 4JRD screw).
+# steps and levels from these means, "pair_angles" the angle of the base planes of each pair (degrees: mean,
+# standard deviation), "sugars" per strand the 4JRD sugar turned about C1' onto the mean sugar (rotation
+# vector).  hh: PDB 4JRD chains A/B (the measures only; its helix is the 4JRD screw).
 _EXPERIMENT = {
     "triplex-hoogsteen": {
         "twist": (30.64935, 1.90515, 47),
@@ -1375,6 +1376,8 @@ _EXPERIMENT = {
                   (1, "A", "U"): ((-2.35865, 1.85048, -0.28317), (3.78623, 4.86302, 0.77393)),
                   (2, "A", "U"): ((0.08784, 0.11207, 1.12109), (2.69725, -1.217, -0.20825))},
         "pose_spread": (11.15765, 0.70646),
+        "pair_angles": {(1, "G", "C"): (10.46879, 1.4873), (2, "G", "C"): (11.90341, 6.03118),
+                        (1, "A", "U"): (12.09034, 4.71979), (2, "A", "U"): (9.36986, 5.41397)},
         "sugars": ((0.07271, 0.16488, -0.14621), (-0.03325, 0.11551, -0.08251), (-0.03976, 0.08034, -0.09095)),
     },
     "hoogsteen": {
@@ -1386,6 +1389,7 @@ _EXPERIMENT = {
         "poses": {(1, "G", "C"): ((0.1431, 0.0125, 1.1006), (2.97891, -1.12533, -0.28514)),
                   (1, "A", "U"): ((0.08784, 0.11207, 1.12109), (2.69725, -1.217, -0.20825))},
         "pose_spread": (11.99354, 0.85977),
+        "pair_angles": {(1, "G", "C"): (11.90341, 6.03118), (1, "A", "U"): (9.36986, 5.41397)},
         "sugars": ((0.07271, 0.16488, -0.14621), (-0.03976, 0.08034, -0.09095)),
     },
     "hh": {
@@ -1416,16 +1420,16 @@ def _level_kind(kind: str, purine: str) -> str:
 # reference level), axis tilts (degrees), twist (degrees), rise (Å), then per strand the backbone.
 _HELIX_START = {
     "hh": (1.00, 53.39, 172.39),
-    "hoogsteen": (4.5452, 1.0854, 1.0519, -0.2477, -0.1062, -0.0912, -0.3967, -7.1402, 9.1074, 0.4863, 0.055,
-                  0.3341, 3.1239, 75.3515, 171.698, 5.9229, 51.9403, 172.089),
-    "triplex-hoogsteen": (3.6854, 0.8111, -0.1614, -0.1379, -0.1425, -0.1546, -0.1913, -9.0704, -5.1575, -0.0086,
-                          0.1411, -0.0978, -2.017, -7.3258, 8.6949, 0.4521, 0.0111, 0.1249, -0.4559, 84.0766,
-                          170.19, 5.9654, 53.2282, 170.519, 3.7394, 53.6365, 172.506),
-    "hoogsteen:G": (4.746, 2.6367, 0.8619, -0.2346, -0.0334, -0.122, -7.0428, -6.9865, 9.6735, 0.3264, -0.045,
-                    0.5046, 1.7102, 74.3418, 171.996, 2.997, 55.7969, 172.171),
-    "triplex-hoogsteen:G": (4.1139, 2.1405, -0.3247, -0.184, -0.0883, -0.1112, 1.2477, -5.1962, -2.2551, -0.1404,
-                            0.4011, 0.21, -8.1323, -5.248, 9.7474, 0.3416, -0.0459, 0.1898, -0.2366, 78.5416,
-                            172.559, 1.7996, 59.6427, 169.214, 2.6052, 55.55, 171.78),
+    "hoogsteen": (4.7352, 2.133, 1.1857, -0.2436, -0.0282, -0.1116, 0.7579, -8.5084, 9.8802, 0.4828, 0.0464, 0.3579,
+                  2.1625, 74.6812, 171.887, 5.2508, 52.5815, 172.4),
+    "triplex-hoogsteen": (3.8131, 1.2657, -0.1469, -0.1321, -0.0868, -0.145, 0.5078, -8.6507, -5.1044, -0, 0.1302,
+                          -0.0743, -1.0596, -7.7525, 8.8832, 0.4449, -0.0006, 0.1099, -1.3479, 84.4323, 170.135,
+                          5.7317, 53.5485, 170.837, 3.5843, 53.6947, 172.713),
+    "hoogsteen:G": (4.8907, 2.7672, 1.0658, -0.2355, -0.0074, -0.1302, -6.8068, -7.5389, 9.5907, 0.3217, -0.04,
+                    0.5472, 1.6656, 74.2368, 171.921, 2.888, 56.0096, 172.382),
+    "triplex-hoogsteen:G": (3.9308, 3.2441, -0.6793, -0.1703, 0.0291, -0.0772, 1.2338, -1.6146, -2.3486, -0.0529,
+                            0.3426, 0.128, -5.8846, -5.2797, 10.4016, 0.3357, -0.0741, 0.0354, -2.5529, 80.5175,
+                            173.606, -2.4923, 67.3472, 170.684, 2.4576, 55.0533, 172.254),
     "reverse-wc": (-10.46, -4.59, 54.04, 27.20, 22.08, 4.18, 27.75, 73.75, 121.99, 25.10, 99.98, 163.60),
     "reverse-hoogsteen": (-4.56, 0.76, 15.30, -16.81, 48.08, 4.39, -15.06, 162.79, 152.69, 20.07, 105.73, 215.23),
     "triplex-reverse-hoogsteen": (-0.44, -4.42, -26.00, 5.62, 21.95, 5.06, 8.96, 155.86, 157.34, -4.39, 52.09,
@@ -1969,10 +1973,14 @@ def _stacking(c0: np.ndarray, n0: np.ndarray, c1: np.ndarray, n1: np.ndarray) ->
 
 def _pair_residuals(kind: str, strand: int, a: str, b: str, rot: np.ndarray, shift: np.ndarray) -> np.ndarray:
     """H-bonds of the canonical pair (rule of the strand) of ``b`` posed by (rot, shift) on ``a``:
-    donor-acceptor ``HBOND`` and the donor hydrogen on the donor-acceptor line."""
+    donor-acceptor ``HBOND`` and the donor hydrogen on the donor-acceptor line; the angle of the base planes
+    within its experimental standard deviation."""
     t1 = _strand_core(kind, 0, a)
     t2 = _moved(_strand_core(kind, strand, b), rot, shift)
-    out = []
+    n1, n2 = _base_plane(t1, a)[1], _base_plane(t2, b)[1]
+    mean, sd = _experiment_of(kind)["pair_angles"][(strand, a, b)]
+    tilt = math.degrees(math.atan2(np.linalg.norm(np.cross(n1, n2)), abs(float(n1 @ n2))))
+    out = [_restraint(tilt - mean, sd, 1.0)]
     for x, y, side, h in _PAIR_HBONDS[(_HELICES[kind][strand].rule, a, b)]:
         don, acc, hyd = (t1[x], t2[y], t1[h]) if side == 1 else (t2[y], t1[x], t2[h])
         d = np.linalg.norm(don - acc)
@@ -2129,12 +2137,17 @@ _CLOSE_CUTOFF = 3.8  # Å, atom pairs scored for contacts by the closure (refres
 # continuation stages of the closure (weight of the link terms, contact weight Å per unit), each solved to
 # convergence (_CLOSE_TOL, at most _CLOSE_EVALUATIONS evaluations) with the contact pairs refreshed
 _CLOSE_STAGES = ((1.0, 0.01),)
-_CLOSE_TOL = 1e-8
+_CLOSE_TOL = 1e-9
+_CLOSE_REPORT_RAMP, _CLOSE_REPORT_STIFF = 0.03, 2e-4  # Å, Å^2: the steeper contact term near the reported limits
 _CLOSE_SOLVER = "lsmr"  # trust-region subproblems: "exact" (dense) or "lsmr"
 _FD_STEP = 1e-7  # relative forward-difference step of the closure Jacobian
 _CLOSE_SCALE = (3.0, 0.2, 10.0)  # degrees, Å, degrees: variable scales of the closure (level turn, shift, torsions)
 _CLOSE_EVALUATIONS = 400
 _CLOSE_LSMR = {"atol": 1e-10, "btol": 1e-10}  # trust-region subproblem tolerances
+# the closure of the other kinds (_close_levels_legacy, MDATK 0.1.2): passes (contact weight, evaluations), the
+# contact pairs refreshed before each pass, passes after the second only while contacts or link gaps remain
+_CLOSE_PASSES = ((0.02, 40), (0.02, 40), (0.01, 40), (0.01, 40))
+_LEGACY_LSMR = {"atol": 1e-5, "btol": 1e-5}
 
 
 def _phosphate_oxygens_many(p: np.ndarray, o3: np.ndarray, o5: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -2316,7 +2329,8 @@ def _close_levels(placed: Sequence[Sequence[Dict[str, np.ndarray]]], bases: Sequ
         ext_q = np.clip(np.where((iq == 1) | (iq == 2), kq - step_of[sq], kq), 0, n - 1)
         lo = np.minimum(np.minimum(kp, kq), np.minimum(ext_p, ext_q))
         hi = np.maximum(np.maximum(kp, kq), np.maximum(ext_p, ext_q))
-        return dict(p=p[keep], q=q[keep], limit=limit[keep], lo=lo[keep], hi=hi[keep])
+        margin = limit - _REPORT_LIMITS[cls[p], cls[q]]
+        return dict(p=p[keep], q=q[keep], limit=limit[keep], margin=margin[keep], lo=lo[keep], hi=hi[keep])
 
     def violations(xyz, found):
         d = xyz[..., found["p"], :] - xyz[..., found["q"], :]
@@ -2330,9 +2344,13 @@ def _close_levels(placed: Sequence[Sequence[Dict[str, np.ndarray]]], bases: Sequ
                for nt, o in zip(nts, order)]
         out += [_torsion_priors(v[..., 6 + 3 * s], v[..., 7 + 3 * s], v[..., 8 + 3 * s], smooth=True)
                 for s in range(n_s)]
+        over = violations(xyz, pairs)
+        # contacts: linear in the overlap with the fit limit, and steeply (quadratically, smooth) from
+        # _CLOSE_REPORT_RAMP Å before the reported limit on
         out += [(v[..., 0:3] / LEVEL_MOVE[0]).reshape(x.shape[:-1] + (-1,)),
                 (v[..., 3:6] / LEVEL_MOVE[1]).reshape(x.shape[:-1] + (-1,)),
-                np.clip(violations(xyz, pairs), 0.0, None) / contact_weight]
+                np.clip(over, 0.0, None) / contact_weight
+                + np.clip(over - pairs["margin"] + _CLOSE_REPORT_RAMP, 0.0, None) ** 2 / _CLOSE_REPORT_STIFF]
         if stacking is not None and n > 1:
             c, normal = _level_planes(level_bases, plane_mask)
             out.append(_restraint(_stacking(c[..., :-1, :], normal[..., :-1, :], c[..., 1:, :], normal[..., 1:, :])
@@ -2385,6 +2403,144 @@ def _close_levels(placed: Sequence[Sequence[Dict[str, np.ndarray]]], bases: Sequ
     return [v[:, 6 + 3 * s:9 + 3 * s] for s in range(n_s)], moved
 
 
+def _close_levels_legacy(placed: Sequence[Sequence[Dict[str, np.ndarray]]], bases: Sequence[str], steps: Sequence[int],
+                  start: Sequence[np.ndarray]) -> Tuple[List[np.ndarray], List[List[Dict[str, np.ndarray]]]]:
+    """The strand closure of MDATK 0.1.2, kept unchanged for the kinds outside ``EXPERIMENTAL_KINDS`` and hh
+    (reverse-wc, reverse-hoogsteen, the purine-motif triplex), whose converged closures (:func:`_close_levels`)
+    trade contacts against link gaps in some mixed sequences.  Passes of at most 40 evaluations: not
+    converged, so its results depend on the arithmetic (MDATK-BUG-110).
+
+    Backbones of the strands of a helix whose levels are not all alike (other pairs, mismatches).
+
+    ``placed[s][k]``: nucleoside (with hydrogens) of strand s at level k, posed on the strand-1 nucleoside of
+    its level (:func:`_level_pose`); ``bases[s]``: the bases of strand s by level; ``steps[s]``: +1 for a
+    strand running 5'->3' with the levels, -1 against them; ``start[s]``: torsions (n, 3) by level (chi
+    change, gamma, beta).  Every level moves as one rigid body, so the pairs keep their H-bonds and
+    coplanar bases, and every nucleotide gets its own torsions.  Least squares over the level moves and the
+    torsions: O3'-P link geometry and staggered epsilon / zeta / alpha of every strand, torsions near the
+    4JRD values with chi in ``CHI_RANGE``, small level moves (``LEVEL_MOVE``) and contacts (``CONTACT_FIT``,
+    hydrogens included) within nucleotides, between strands and between levels.  Sparse: each term couples
+    at most four neighbouring levels.  Returns (torsions per strand by level, moved nucleosides per strand
+    by level)."""
+    from scipy.optimize import least_squares
+    from scipy.spatial import cKDTree
+
+    n_s, n = len(placed), len(placed[0])
+    width = 6 + 3 * n_s  # variables per level: rotation (degrees), shift (Å), torsions of each strand
+    arrays = [_core_arrays(p, b, True) for p, b in zip(placed, bases)]
+    base_xyz = np.full((n_s, n, _BASE_SLOTS, 3), 1e4)
+    for s in range(n_s):
+        for k, (core, b) in enumerate(zip(placed[s], bases[s])):
+            base_xyz[s, k, :len(_base_slots(b))] = [core[x] for x in _base_slots(b)]
+    centre = np.mean([a[0] for a in arrays], axis=0)  # mean C1' of each level
+    order = [np.arange(n) if st > 0 else np.arange(n)[::-1] for st in steps]
+    codes = np.array([[_BASE_CODE[b] for b in bs] for bs in bases])
+    cls_tab, inside_tab, link_tab = _contact_tables()
+    n_atoms = len(_STRAND_NAMES) + _BASE_SLOTS
+    cls = cls_tab[codes].ravel()
+    atom_s, atom_k, atom_i = np.unravel_index(np.arange(n_s * n * n_atoms), (n_s, n, n_atoms))
+    step_of = np.asarray(steps)
+
+    def build(x):
+        v = x.reshape(n, width)
+        rot = _rotvecs(np.radians(v[:, 0:3]))
+
+        def move(y):
+            return np.einsum("nij,nmj->nmi", rot, y - centre[:, None]) + centre[:, None] + v[:, None, 3:6]
+
+        nts, atoms = [], []
+        for s, (c1, glyco, sugar) in enumerate(arrays):
+            q = v[:, 6 + 3 * s:9 + 3 * s]
+            nt = _nucleotides(move(c1[:, None])[:, 0], move(glyco[:, None])[:, 0], move(sugar), q[:, 0], q[:, 1],
+                              q[:, 2])
+            o = order[s]
+            prev = np.empty((n, 3))
+            prev[o[1:]] = nt["O3'"][o[:-1]]
+            prev[o[0]] = _place(nt["C5'"][o[0]], nt["O5'"][o[0]], nt["P"][o[0]], LINK, _GEOM["O3'-P-O5'"],
+                                _TORSIONS["alpha"])
+            nt["OP1"], nt["OP2"] = _phosphate_oxygens_many(nt["P"], prev, nt["O5'"])
+            nts.append(nt)
+            atoms.append(np.concatenate([np.stack([nt[a] for a in _STRAND_NAMES], axis=1), move(base_xyz[s])], axis=1))
+        return nts, np.array(atoms).reshape(-1, 3)
+
+    pairs: Dict[str, np.ndarray] = {}
+
+    def candidates(x, cutoff):
+        """Atom pairs within ``cutoff``: not in the same rigid part, four or more bonds apart."""
+        xyz = build(x)[1]
+        real = np.nonzero(cls != 6)[0]
+        found = cKDTree(xyz[real]).query_pairs(cutoff, output_type="ndarray")
+        p, q = real[found[:, 0]], real[found[:, 1]]
+        sp, kp, ip, sq, kq, iq = atom_s[p], atom_k[p], atom_i[p], atom_s[q], atom_k[q], atom_i[q]
+        keep = (kp != kq) | (sp != sq) & ((ip < len(_STRAND_NAMES)) | (iq < len(_STRAND_NAMES)))
+        same = (sp == sq) & (kp == kq)
+        keep[same] = inside_tab[codes[sp[same], kp[same]], ip[same], iq[same]]
+        linked = (sp == sq) & (kq - kp == step_of[sp])  # q follows p on its strand
+        keep[linked] = link_tab[codes[sp[linked], kp[linked]], codes[sq[linked], kq[linked]], ip[linked], iq[linked]]
+        linked = (sp == sq) & (kp - kq == step_of[sp])  # p follows q
+        keep[linked] = link_tab[codes[sq[linked], kq[linked]], codes[sp[linked], kp[linked]], iq[linked], ip[linked]]
+        limit = _FIT_LIMITS[cls[p], cls[q]]
+        keep &= limit > 0
+        # levels each pair depends on: its two atoms, and the previous O3' for the phosphate oxygens
+        ext_p = np.clip(np.where((ip == 1) | (ip == 2), kp - step_of[sp], kp), 0, n - 1)
+        ext_q = np.clip(np.where((iq == 1) | (iq == 2), kq - step_of[sq], kq), 0, n - 1)
+        lo = np.minimum(np.minimum(kp, kq), np.minimum(ext_p, ext_q))
+        hi = np.maximum(np.maximum(kp, kq), np.maximum(ext_p, ext_q))
+        pairs.update(p=p[keep], q=q[keep], limit=limit[keep], lo=lo[keep], hi=hi[keep])
+
+    def violations(xyz):
+        return pairs["limit"] - np.linalg.norm(xyz[pairs["p"]] - xyz[pairs["q"]], axis=-1)
+
+    def residuals(x, weight):
+        v = x.reshape(n, width)
+        nts, xyz = build(x)
+        out = [_link_residuals({k: a[o[:-1]] for k, a in nt.items()}, {k: a[o[1:]] for k, a in nt.items()})
+               for nt, o in zip(nts, order)]
+        out += [_torsion_priors(v[:, 6 + 3 * s], v[:, 7 + 3 * s], v[:, 8 + 3 * s]) for s in range(n_s)]
+        out += [(v[:, 0:3] / LEVEL_MOVE[0]).ravel(), (v[:, 3:6] / LEVEL_MOVE[1]).ravel(),
+                np.clip(violations(xyz), 0.0, None) / weight]
+        return np.concatenate(out)
+
+    def solve(x, weight, evaluations):
+        lo, hi = [], []  # level span of every residual
+        for o in order:
+            a, b = np.minimum(o[:-1], o[1:]), np.maximum(o[:-1], o[1:])
+            lo += list(a) * 6
+            hi += list(b) * 6
+        lo += list(range(n)) * 4 * n_s
+        hi += list(range(n)) * 4 * n_s
+        lo += list(np.repeat(np.arange(n), 3)) * 2
+        hi += list(np.repeat(np.arange(n), 3)) * 2
+        lo += list(pairs["lo"])
+        hi += list(pairs["hi"])
+        scale = np.tile([3.0, 3.0, 3.0, 0.2, 0.2, 0.2] + [10.0] * 3 * n_s, n)
+        return least_squares(residuals, x, jac_sparsity=_span_sparsity(lo, hi, width, n), max_nfev=evaluations,
+                             ftol=1e-6, x_scale=scale, args=(weight,), tr_options=_LEGACY_LSMR).x
+
+    x0 = np.concatenate([np.zeros((n, 6))] + [np.asarray(q, dtype=np.float64).reshape(n, 3) for q in start],
+                        axis=1).ravel()
+    # contacts within _CLOSE_CUTOFF are scored; short passes with fresh pairs keep atoms from passing
+    # through each other, later ones weigh contacts more
+    def done(x):
+        nts, xyz = build(x)
+        gaps = [np.abs(np.linalg.norm(nt["O3'"][o[:-1]] - nt["P"][o[1:]], axis=-1) - LINK) for nt, o in zip(nts, order)]
+        return violations(xyz).max(initial=-1.0) <= 0.05 and np.concatenate(gaps).max(initial=0.0) <= 0.05
+
+    x = x0
+    for k, (weight, evaluations) in enumerate(_CLOSE_PASSES):
+        candidates(x, _CLOSE_CUTOFF)
+        if k >= 2 and done(x):
+            break
+        x = solve(x, weight, evaluations)
+    v = x.reshape(n, width)
+    rot = _rotvecs(np.radians(v[:, 0:3]))
+    moved = [[{a: (y - centre[k]) @ rot[k].T + centre[k] + v[k, 3:6] for a, y in core.items()}
+              for k, core in enumerate(strand)] for strand in placed]
+    return [v[:, 6 + 3 * s:9 + 3 * s] for s in range(n_s)], moved
+
+
+
+
 def _phosphate_oxygens(p: np.ndarray, o3: np.ndarray, o5: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """OP1, OP2 on the bisector plane of O3'-P-O5' (prochiral names of a D-nucleotide as in wwPDB)."""
     u1, u2 = _unit(o3 - p), _unit(o5 - p)
@@ -2429,9 +2585,9 @@ def _level_pose(kind: str, strand: int, level: Tuple[str, ...]) -> Tuple[np.ndar
     """(rotation, shift) placing the nucleoside of ``level[strand]`` (:func:`_strand_core`) on strand ``strand``
     of the helix ``kind`` at a level with the bases ``level`` (strands 0 .. ``strand``, 4JRD frame of the
     strand-1 nucleoside): the pair of its rule with ``level[0]`` when canonical (:func:`_pose`); a mismatch
-    starts from the reference partner (:func:`_pose` of the reference level) and is moved, coplanar with the strand-1 base
-    and as little as possible, off the nucleosides of the strands before it (``CONTACT_FIT``, hydrogens
-    included)."""
+    starts from the reference partner (:func:`_pose` of the reference level) and is moved, coplanar with the
+    strand-1 base and as little as possible, off the nucleosides of the strands before it (``CONTACT_FIT``,
+    hydrogens included)."""
     from scipy.optimize import least_squares
 
     spec = _HELICES[kind]
@@ -2511,7 +2667,10 @@ def _helix_strands(kind: str, sequences: Sequence[str]):
     torsions = [np.tile(q, (n, 1)) for q in fit.torsions]
     if not uniform:  # also a single level: the torsions of the other bases
         stacking = _experiment_of(kind)["stacking"][:2] if kind in EXPERIMENTAL_KINDS else None
-        torsions, placed = _close_levels(placed, level_bases, [st.step for st in spec], torsions, stacking)
+        if kind in EXPERIMENTAL_KINDS or kind == "hh":
+            torsions, placed = _close_levels(placed, level_bases, [st.step for st in spec], torsions, stacking)
+        else:
+            torsions, placed = _close_levels_legacy(placed, level_bases, [st.step for st in spec], torsions)
     strands = []
     for st, nucleosides, bases, q in zip(spec, placed, level_bases, torsions):
         o = slice(None) if st.step > 0 else slice(None, None, -1)

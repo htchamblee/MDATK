@@ -1046,7 +1046,10 @@ def test_closed_strands_keep_the_pair_geometry(pairing, motif, seq):
             for c, base in ((ca, key[0]), (cb, key[1])):
                 ring = np.array([c[n] for n in B.BASE_NAMES[base]])
                 normals.append(np.linalg.svd(ring - ring.mean(axis=0))[2][2])
-            assert np.degrees(np.arccos(min(1.0, abs(normals[0] @ normals[1])))) <= 10.0, (a.label, b.label)
+            # the Watson-Crick pairs of the pyrimidine-motif triplex take the experimental geometry (MDATK-BUG-107:
+            # base planes 12 +- 5 degrees apart in the RNA triplexes 3P22, 4PLX, 6SVS, 7JNH): within two SDs
+            limit = 22.0 if (motif == "hoogsteen" and table is HBONDS["wc"]) else 10.0
+            assert np.degrees(np.arccos(min(1.0, abs(normals[0] @ normals[1])))) <= limit, (a.label, b.label)
             checked += 1
     assert checked >= 5
     # no amine-amine / acceptor-acceptor or hydrogen contacts between the paired bases
