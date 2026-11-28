@@ -18,7 +18,8 @@ with later step types is pinned too.
 ``test_released_output_unchanged`` (tests/test_golden.py) regenerates the same cases with the
 current code and compares.  Two things are normalised before hashing, because they change with
 every release or every day by design: the MDATK version in "written by MDATK x.y.z" texts and
-dates (YYYY-MM-DD).  Everything else must be byte-identical.
+dates (YYYY-MM-DD); and the intended text changes in ``REWRITES`` are mapped back to the 0.0.7 text.
+Everything else must be byte-identical.
 """
 
 from __future__ import annotations
@@ -37,8 +38,26 @@ VERSION_RE = re.compile(r"\b(MDATK|mdatk) \d+\.\d+\.\d+(?:\.\d+)?\b")
 DATE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 
 
+# Intended changes of text, mapped back to the 0.0.7 text before hashing, so that the rest of each file stays
+# checked byte for byte (a whole-file exemption in tests/test_golden.py would leave the Amber build unchecked):
+REWRITES = [
+    # 0.1.3: NBfix19's pair values are those of Mlýnský et al., JCTC 2026 (docs/NBFIX19.md). The build script's
+    # citations add that paper before Kührová et al. 2019, and the ParmEd comment gives its full reference
+    (re.compile(r"^.*Mlýnský V\., Kührová P\., Bussi G\., Otyepka M\., Šponer J\., Banáš P\..*\n"
+                r"(?:.*\n)??.*doi:10\.1021/acs\.jctc\.6c00924.*\n", re.M), ""),
+    (re.compile(re.escape(
+        "# potential (Kuehrova, Mlynsky et al., JCTC 2019, 15, 3288-3305) with the NBfix19 modification\n"
+        "# of Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., JCTC 2026, 22,\n"
+        "# 9154-9166, doi:10.1021/acs.jctc.6c00924; the pair values below are that paper's\n")),
+     "# potential (Kuehrova & Mlynsky et al., JCTC 2019) with the NBfix19 modification;\n"
+     "# for details, see Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., 2026\n"),
+]
+
+
 def normalise(text: str, root: str) -> str:
     text = text.replace(root, "<ROOT>")
+    for rx, old in REWRITES:
+        text = rx.sub(old, text)
     text = VERSION_RE.sub(lambda m: f"{m.group(1)} <VERSION>", text)
     return DATE_RE.sub("<DATE>", text)
 

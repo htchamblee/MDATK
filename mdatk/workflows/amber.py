@@ -95,8 +95,9 @@ SOLVENT_MASK = "!:WAT,HOH,Na+,Cl-,K+,MG"
 NBFIX19_LINES = [
     "#",
     "# Off-diagonal Lennard-Jones parameters replacing the external gHBfix19 H-bond correction",
-    "# potential (Kuehrova & Mlynsky et al., JCTC 2019) with the NBfix19 modification;",
-    "# for details, see Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., 2026",
+    "# potential (Kuehrova, Mlynsky et al., JCTC 2019, 15, 3288-3305) with the NBfix19 modification",
+    "# of Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., JCTC 2026, 22,",
+    "# 9154-9166, doi:10.1021/acs.jctc.6c00924; the pair values below are that paper's",
     "#",
     "# IMPORTANT: this assumes that the topology was built with the OL3 RNA force field (Zgarbova et al.,",
     "# JCTC 2011) further adjusted by the phosphate oxygen van der Waals correction (CP) by Steinbrecher",
@@ -508,7 +509,8 @@ class AmberBuildTool(Tool):
         Section("parmed", "ParmEd", [
             Option("nbfix19", "NBfix19 (gHBfix19 as LJ pairs)", "bool", True,
                    "Off-diagonal Lennard-Jones terms for -NH...N- and -OH...O(phosphate) pairs "
-                   "(Kuehrova & Mlynsky JCTC 2019; Mlynsky et al. 2026). The masks assume OL3 + CP."),
+                   "with the pair values of Mlýnský et al., JCTC 2026, replacing gHBfix19 (Kührová et al., JCTC "
+                   "2019); see docs/NBFIX19.md. The masks assume OL3 + CP."),
             Option("bph0", "0BPh pairs", "bool", True,
                    "Extra H5/H4 – O5' Lennard-Jones pairs of the 0BPh modification (Mlýnský et al. 2023): "
                    "masks @%OR with the CP library, @%OS otherwise."),

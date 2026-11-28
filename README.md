@@ -1313,7 +1313,8 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 
 **Amber.** The defaults reproduce a working RNA protocol: OL3 + CP (phosphate oxygens retyped, see
 below), the NBfix19 and 0BPh Lennard-Jones pair modifications applied with ParmEd (only offered with
-OL3 + CP, whose atom types their masks assume), SPC/E water in a 15 Å truncated octahedron, neutralising Na⁺,
+OL3 + CP, whose atom types their masks assume; NBfix19's values are those of Mlýnský et al., JCTC 2026, with
+their source recorded in [docs/NBFIX19.md](docs/NBFIX19.md)), SPC/E water in a 15 Å truncated octahedron, neutralising Na⁺,
 optional Mg²⁺ balanced with Cl⁻, and the stages min1 (solute restrained) → min2 → heat (Langevin from
 0 K) → NPT equilibration → NPT equilibration without positional restraints → production; the mdin files
 match the hand-written reference files line for line. Other choices: RNA force fields OL3, LJbb,

@@ -3,7 +3,8 @@
 Every reference records in ``verified`` where its details were checked: ``pdf:<file>`` (text of the
 article itself), ``ref-list:<file>`` (the reference list of one of those articles), ``repo:<url>``
 (the project's own README / CITATION file), ``github-bib:<url>`` (a third-party BibTeX file on
-GitHub) or ``memory``.  Page numbers that could not be checked are left out rather than guessed.
+GitHub), ``web:<url>`` (the article's own page, e.g. its PubMed Central copy) or ``memory``.  Page
+numbers that could not be checked are left out rather than guessed.
 """
 
 REFERENCE_DATA = [
@@ -479,6 +480,23 @@ REFERENCE_DATA = [
             'ref-list:f492e4a0-Zgarbov__et_al._JCTC_7_2886_2011_OL3.txt (ref. 14); doi: '
             'https://github.com/plumed/doc-master (GHBFIX page)'
         ),
+    },
+    {
+        "key": 'mlynsky2026',
+        "text": (
+            'Mlýnský V., Kührová P., Bussi G., Otyepka M., Šponer J., Banáš P. J. Chem. Theory Comput. '
+            '2026, 22, 9154-9166. doi:10.1021/acs.jctc.6c00924'
+        ),
+        "bibtex": (
+            '@article{mlynsky2026,\n  author = {Mlýnský, V. and Kührová, P. and Bussi, G. and Otyepka, '
+            'M. and Šponer, J. and Banáš, P.},\n  title = {{From {gHBfix} to {NBfix}: Reweighting-Driven '
+            'Refinement of Hydrogen-Bond Interactions in {RNA} Force Fields}},\n  journal = {Journal of '
+            'Chemical Theory and Computation},\n  year = {2026},\n  volume = {22},\n  number = {17},\n  '
+            'pages = {9154--9166},\n  doi = {10.1021/acs.jctc.6c00924}\n}'
+        ),
+        "doi": '10.1021/acs.jctc.6c00924',
+        "url": '',
+        "verified": 'web:https://pmc.ncbi.nlm.nih.gov/articles/PMC13564359 (citation line, authors, CC-BY 4.0)',
     },
     {
         "key": 'mlynsky2023',
@@ -1311,8 +1329,11 @@ RESOURCE_DATA = [
     {
         "id": 'nbfix19',
         "name": 'gHBfix19 / NBfix modifications',
-        "keys": ['kuhrova2019'],
-        "note": 'A correction to this paper appeared in J. Chem. Theory Comput. 2020, 16, 818-819.',
+        "keys": ['mlynsky2026', 'kuhrova2019'],
+        "note": (
+            'The pair values are those of Mlýnský et al. 2026 (docs/NBFIX19.md); gHBfix19, which they '
+            'replace, is from Kührová et al. 2019 (correction: J. Chem. Theory Comput. 2020, 16, 818-819).'
+        ),
     },
     {
         "id": 'bph0',

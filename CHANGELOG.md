@@ -12,6 +12,22 @@ the notes below.
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
 
+## Unreleased
+
+### NBfix19: the paper its values come from is cited
+
+- The NBfix19 Lennard-Jones pairs (`H`–`NB`/`NC` 2.1 Å / 0.63 kcal/mol, `HO`–`OR` 3.03 / 0.01, `HO`–`OP`
+  2.73 / 0.01) are those of Mlýnský V., Kührová P., Bussi G., Otyepka M., Šponer J., Banáš P., *J. Chem.
+  Theory Comput.* 2026, 22, 9154–9166, doi:10.1021/acs.jctc.6c00924. Since 0.0.2b the citations named only
+  Kührová et al. 2019. That paper defines gHBfix19, which NBfix19 replaces; the NBfix values in its
+  Supporting Information (Table S4) are an earlier attempt and differ on every pair. The values are unchanged.
+- The build script's *Please cite* block and the project's citation list now name the 2026 paper before
+  Kührová et al. 2019. The ParmEd input's comment gives the 2026 paper's full reference, and the option's help
+  text names both papers.
+- New **`docs/NBFIX19.md`**: the values, the sentences of the paper that state them, the atom types and masks
+  MDATK uses, and where and when the source was checked (the Supporting Information PDF could not be read).
+  `tests/test_nbfix19.py` keeps the document, the ParmEd lines and the citations identical.
+
 ## 0.1.2 (2026-11-27)
 
 Fixes of an external bug report on 0.1.1 (MDATK-BUG-001 to 106). Every fix was reproduced first and has a
