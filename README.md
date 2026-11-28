@@ -2197,12 +2197,12 @@ chain, number and insertion code, and every range is written as for the PDB tool
   they rename, renumber or re-chain (see [PDB clean-up](#pdb-clean-up)). Waters and ions are skipped
   unless asked for (`--waters`, `--ions check`: ions against their first-shell distances, so Mg²⁺–O at
   2.1 Å is coordination).
-  Hydrogens are never part of it: their positions differ between programs, and the builder's ideal
-  A-form helix (the Arnott fibre) already has H2′(i)…H6/H8(i+1) at 1.57–1.70 Å. That H2′ is placed
-  from the sugar's own geometry (1.09 Å from C2′, within 5° of the exact tetrahedral direction from C1′,
-  C3′ and O2′; putting it exactly there moves the contact by under 0.03 Å): the short contact is the
-  fibre model's C2′(i)…C8/C6(i+1) of 3.5 Å, so smaller hydrogen radii would hide a geometry rather than
-  fix a threshold.
+  Hydrogens are never part of it: their positions differ between programs, and a short hydrogen
+  contact usually comes from the heavy atoms. The Arnott fibre helix (the builder's A-form up to 0.1.2)
+  had H2′(i)…H6/H8(i+1) at 1.57–1.70 Å because its C2′(i)…C8/C6(i+1) was 3.5 Å (crystal A-RNA 3.8–3.9 Å;
+  the builder's crystal-derived unit since 0.1.3 has 2.2–2.3 Å), so smaller hydrogen radii would hide a
+  geometry rather than fix a threshold. The builder places H2′ from the sugar's own geometry (1.09 Å
+  from C2′, within 7° of the exact tetrahedral direction from C1′, C3′ and O2′).
 - **Hydrogen contacts** (`--hydrogen-check`, off by default; reported in a section and columns of their
   own, `h_atoms h_clashes h_worst_overlap h_clashscore h_radii`, and never a gate or a filter): the
   model's explicit hydrogens on MolProbity's conventions, none added. Radii from Probe (`atomprops.h`):
@@ -2212,7 +2212,8 @@ chain, number and insertion code, and every range is written as for the PDB tool
   (`--hydrogen-radii auto|nuclear|ecloud`); heavy atoms C 1.70, N 1.55, O 1.40, P 1.80 Å. An overlap
   of 0.4 Å or more is a clash; a polar hydrogen may overlap an acceptor by 0.6 Å (a hydrogen bond,
   Probe's `-HBRegular`) before the excess counts; pairs up to four bonds apart are left out; the
-  clashscore is clashes per 1000 atoms. On the fibre helix this flags every H2′(i)…H6/H8(i+1).
+  clashscore is clashes per 1000 atoms. The builder's helices have none (the Arnott fibre helix of
+  0.1.2 and earlier had one at every H2′(i)…H6/H8(i+1)).
 - **Backbone**: O3′(i)–P(i+1) of consecutive nucleotides within each TER segment, as tleap bonds them
   (by name, whatever the distance): up to 2.0 Å a bond (`--link-max`); from 2.0 to 3.0 Å
   (`--link-fail`) a strained bond, a warning that gives the strain the first minimisation has to relax,
@@ -2327,10 +2328,14 @@ chimera and the density fit, run in the background with a progress bar and stop 
 is written, and the step log records the build as cancelled).
 
 **Ideal helices.** An A-form RNA duplex (Watson-Crick complement, or an explicit partner 5'→3' of the
-same length with mismatches / G·U wobbles) or a single strand. Every nucleotide is the Arnott A-RNA fibre
-monomer (the `$ARNA` table of AmberTools' `dat/leap/parm/nucgen.dat`, embedded in MDATK): C3'-endo
-sugars, χ ≈ −166°, 11 bp per turn (twist 32.7°, rise 2.81 Å), Watson-Crick pairs with C1'–C1' 10.9 Å and
-O3'–P 1.59 Å. The **L** helix is the exact mirror image (left-handed, L-nucleotides) with the L names of
+same length with mismatches / G·U wobbles) or a single strand. Every nucleotide is an A-RNA repeat unit
+derived from 95 Watson-Crick paired, stacked steps of 13 RNA duplex crystal structures at 0.95–1.2 Å
+(`tools/derive_arna_unit.py`, data in `tools/arna_unit.json`) carrying the Arnott A-RNA fibre bases (the
+`$ARNA` table of AmberTools' `dat/leap/parm/nucgen.dat`, embedded in MDATK, moved rigidly): C3'-endo sugars
+(phase 13°, amplitude 44°), χ ≈ −160°, 10.8 bp per turn (twist 33.25°, rise 2.655 Å), Watson-Crick pairs
+with C1'–C1' 10.63 Å and O3'–P 1.60 Å; C2′(i)…C6/C8(i+1) 3.79 / 3.91 Å and H2′(i)…H6/H8(i+1) 2.18 / 2.33 Å,
+as in the crystals. Up to 0.1.2 the whole Arnott fibre monomer was used (twist 32.7°, rise 2.81 Å), whose
+C6/C8 sat 0.3 Å too close to the C2′ before it. The **L** helix is the exact mirror image (left-handed, L-nucleotides) with the L names of
 the chosen scheme (*Residue names* below; by default 0A/0C/0G/0U, all ATOM, no terminal variants).
 Chains start with a 5'-OH unless `--phosphate5`; `--hydrogens` adds all hydrogens (heavy atoms only by
 default). G·U pairs get an approximate wobble geometry (bases turned in their plane about C1'); other
@@ -2339,8 +2344,8 @@ at the origin.
 
 **B-form DNA.** `--na dna` (*Nucleic acid: DNA (B-form)* in the window and in the planner step) builds
 DNA with the same options: Watson-Crick duplexes (mismatches and G·T wobbles in an explicit partner) and
-single strands; the Hoogsteen and hh pairings and the pyrimidine-motif triplex below are RNA only. U is read as T. Every nucleotide
-is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
+single strands; the Hoogsteen and hh pairings and the pyrimidine-motif triplex below are RNA only. U is
+read as T. Every nucleotide is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
 of the same `nucgen.dat`, embedded) on NAB's B-DNA screw, with the axis and dyad of the A-RNA helix:
 C3'-exo sugars (pseudorotation phase 192°), χ ≈ −98°, 10 bp per turn (twist 36.0°, rise 3.38 Å),
 Watson-Crick pairs with C1'–C1' 10.9 Å and O3'–P 1.60 Å. As published, its backbone (ε 155°, ζ −95°)
@@ -2850,7 +2855,8 @@ VMD and writes its own restraints:
   (C1′ O4′ N C2′, C2′ C1′ O2′ C3′, C3′ C2′ O3′ C4′, C4′ C3′ O4′ C5′), default
   200 kcal/mol/rad². N is the base atom bonded to C1′: N9 or N1, or C5 for C-nucleosides such as
   pseudouridine.
-  - The targets come from the C3'-endo Arnott A-RNA fibre nucleotide of MDATK's helix builder:
+  - The targets come from the C3'-endo Arnott A-RNA fibre nucleotide (MDATK's Watson-Crick helix
+    nucleotide up to 0.1.2):
     −35.0°, +40.0°, +38.3° and +33.3° for D residues, and the mirror image (opposite signs) for L
     residues.
   - Each residue's hand comes from its name (LA/LC/LG/LU and terminal forms, CCD 0A…) and must
