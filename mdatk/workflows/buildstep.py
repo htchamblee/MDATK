@@ -17,13 +17,15 @@ from .schema import GeneratedFile, Issue, Option, Port, Section
 MODES = [("helix", "Ideal helix"), ("chimera", "D/L chimera"), ("mutate", "Mutate bases"),
          ("fit", "Fit into a density map")]
 NUCLEIC_ACID_CHOICES = [("rna", "RNA (A-form)"), ("dna", "DNA (B-form)")]
+# (the choices RNA is not known to adopt stay, so that settings naming them load; the check refuses them:
+# mdatk.builder.rna_unknown)
 PAIRING_CHOICES = [("wc", "Watson-Crick (cWW), antiparallel A-form"),
-                   ("reverse-wc", "reverse Watson-Crick (tWW), parallel"),
+                   ("reverse-wc", "reverse Watson-Crick (tWW), parallel: not built for RNA"),
                    ("hoogsteen", "Hoogsteen (cWH: A·U, G·C+), parallel"),
-                   ("reverse-hoogsteen", "reverse Hoogsteen (tWH), antiparallel"),
+                   ("reverse-hoogsteen", "reverse Hoogsteen (tWH), antiparallel: not built for RNA"),
                    ("hh", "Hoogsteen/Hoogsteen A·A (tHH, PDB 4JRD), parallel")]
 TRIPLEX_CHOICES = [("none", "none (duplex)"), ("hoogsteen", "pyrimidine motif: Hoogsteen, parallel (U·A-U, C+·G-C)"),
-                   ("reverse-hoogsteen", "purine motif: reverse Hoogsteen, antiparallel (A·A-U, G·G-C)")]
+                   ("reverse-hoogsteen", "purine motif: reverse Hoogsteen, antiparallel: not built for RNA")]
 SCHEME_CHOICES = [("", "default (A/C/G/U, DNA DA …; L: 0A/0C/0G/0U, 0DA …)"),
                   ("amber", "Amber (L: LA …, LDA … + 5'/3')"),
                   ("ccd", "CCD for Coot / Phenix (L: 0A … + 5'/3', 0DA …)"), ("rosetta", "Rosetta"),
@@ -72,12 +74,13 @@ class StructureBuilderTool(Tool):
             Option("partner", "Partner (5'->3')", "text", "", "Same length as strand 1; mismatches and G·U (DNA: "
                    "G·T) wobbles are allowed (reported).", requires={"partner_mode": "explicit"}),
             Option("pairing", "Pairing", "choice", "wc", "Base-pair geometry of the RNA duplex: Watson-Crick "
-                   "(antiparallel A-form, default), reverse Watson-Crick / Hoogsteen / Hoogsteen-Hoogsteen "
-                   "(parallel strands) or reverse Hoogsteen (antiparallel). For the Hoogsteen pairings strand 1 "
-                   "is the purine strand.", choices=PAIRING_CHOICES,
+                   "(antiparallel A-form, default), Hoogsteen (parallel; strand 1 the purine strand, A and G only) "
+                   "or Hoogsteen-Hoogsteen (parallel, A·A only). Reverse Watson-Crick and reverse Hoogsteen are not "
+                   "built: RNA is not known to form them.", choices=PAIRING_CHOICES,
                    requires={"partner_mode": ("auto", "explicit"), "nucleic_acid": "rna"}),
             Option("triplex", "Triplex", "choice", "none", "A third strand in the major groove on the Hoogsteen "
-                   "edge of the strand-1 purines (RNA Watson-Crick duplex only).", choices=TRIPLEX_CHOICES,
+                   "edge of the strand-1 purines (RNA Watson-Crick duplex only; strand 1 A and G only). The purine "
+                   "motif is not built: it forms only when all three strands are DNA.", choices=TRIPLEX_CHOICES,
                    requires={"partner_mode": ("auto", "explicit"), "pairing": "wc", "nucleic_acid": "rna"}),
             Option("third_mode", "Third strand", "radio", "auto", "The canonical motif bases (U / C+ or A / G "
                    "on A / G) or a sequence typed below.", choices=[("auto", "motif"), ("explicit", "explicit")],
@@ -271,12 +274,18 @@ class StructureBuilderTool(Tool):
         """What the steps fed by the PDB port know of the model before it exists (its port data): 'chirality'
         (D or L, of every residue; 'mixed' for a chimera of both hands), 'l_rna' (whether it has L-RNA residues:
         the L residues that need the L-RNA restraint dictionaries and Amber's L-RNA library; L-DNA needs neither)
-        and 'build' ('helix' or 'chimera').  Empty for the other modes and while a chimera design does not
-        parse."""
+        and 'build' ('helix' or 'chimera'); a helix with N3-protonated cytidines (CH: G·C+ Hoogsteen pairs
+        built with hydrogens) also 'protonated_c', their number.  Empty for the other modes and while a chimera
+        design does not parse."""
         if s["mode"] == "helix":
             dna = self._na(s) == "dna"
-            return {"chirality": s["chirality"], "l_rna": s["chirality"] == "L" and not dna,
-                    "dna": dna, "l_dna": s["chirality"] == "L" and dna, "rna": not dna, "build": "helix"}
+            out = {"chirality": s["chirality"], "l_rna": s["chirality"] == "L" and not dna,
+                   "dna": dna, "l_dna": s["chirality"] == "L" and dna, "rna": not dna, "build": "helix"}
+            plus = builder.protonated_cytosines(s["sequence"], self._partner(s), self._pairing(s), self._triplex(s),
+                                                self._third(s), s["chirality"], s["hydrogens"], self._na(s))
+            if plus:
+                out["protonated_c"] = plus
+            return out
         design = self._chimera(s) if s["mode"] == "chimera" else None
         if design is None:
             return {}

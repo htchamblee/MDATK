@@ -391,6 +391,70 @@ def _dna_only(pairing: str, motif: Optional[str]) -> str:
     return f"DNA is built as a Watson-Crick B-form duplex or a single strand: {what} built for RNA only"
 
 
+# Forms RNA is not known to adopt: the RNA builds of these pairings / triplex motifs are refused (MDATK-BUG-108).
+# Their tables and helix fits stay (they may come back for DNA), but no public entry point reaches them.
+RNA_UNKNOWN_PAIRINGS = {
+    "reverse-wc": "parallel reverse Watson-Crick (trans WC/WC) duplexes (Pallan et al. 2007; Habibian et al. "
+                  "2018)",
+    "reverse-hoogsteen": "the antiparallel reverse-Hoogsteen (trans WC/Hoogsteen) duplex (no RNA structure of "
+                         "one is known)",
+}
+RNA_UNKNOWN_TRIPLEXES = {
+    "reverse-hoogsteen": "the purine-motif (reverse-Hoogsteen) triplex, which forms only when all three strands "
+                         "are DNA (Semerad & Maher 1994)",
+}
+
+
+def rna_unknown(pairing: Optional[str] = "wc", triplex: Optional[str] = None) -> Optional[str]:
+    """Why an RNA helix of ``pairing`` / ``triplex`` is not built (a form RNA is not known to adopt), or None
+    when it is built.  The message names the pairing or triplex: "RNA is not known to form ...: the reverse-wc
+    pairing is not built"."""
+    pairing, motif = check_pairing(pairing), check_triplex(triplex)
+    if motif in RNA_UNKNOWN_TRIPLEXES:
+        return f"RNA is not known to form {RNA_UNKNOWN_TRIPLEXES[motif]}: the {motif} triplex is not built"
+    if pairing in RNA_UNKNOWN_PAIRINGS:
+        return f"RNA is not known to form {RNA_UNKNOWN_PAIRINGS[pairing]}: the {pairing} pairing is not built"
+    return None
+
+
+def _positions(items: Sequence[str], limit: int = 8) -> str:
+    return ", ".join(items[:limit]) + (" ..." if len(items) > limit else "")
+
+
+def _level_refusal(seq: str, other: Optional[str], third: str, pairing: str, motif: Optional[str]) -> Optional[str]:
+    """Why the levels of an RNA build cannot be built, or None: hh pairs are A·A only (the parallel poly(rA)
+    duplex of PDB 4JRD; MDATK-BUG-112); the hoogsteen duplex and the hoogsteen (pyrimidine-motif) triplex pair
+    with the Hoogsteen edge of the strand-1 base, which only a purine has (MDATK-BUG-113)."""
+    if other is None:
+        return None
+    if pairing == "hh":  # parallel: level k pairs seq[k] with other[k]
+        bad = [f"strand {s} position {k + 1} is {b}" for k in range(len(seq))
+               for s, b in ((1, seq[k]), (2, other[k])) if b != "A"]
+        if bad:
+            return ("hh (trans Hoogsteen/Hoogsteen) pairs are built for A·A only (the parallel poly(rA) duplex of "
+                    "PDB 4JRD; other bases have no H-bond in its frame and open the helix): " + _positions(bad))
+    hoog = pairing == "hoogsteen" or (pairing == "wc" and motif == "hoogsteen")
+    if hoog:
+        bad = [f"strand 1 position {k + 1} is {b}" for k, b in enumerate(seq) if b not in "AG"]
+        if bad:
+            what = ("a hoogsteen pair uses" if pairing == "hoogsteen"
+                    else "the hoogsteen (pyrimidine-motif) triplex pairs its third strand with")
+            return (f"{what} the Hoogsteen edge of the strand-1 base, which only a purine (A, G) has: strand 1 "
+                    "must be the purine strand (a pyrimidine there has no H-bond and distorts the helix): "
+                    + _positions(bad))
+    return None
+
+
+def _refused(seq: str, other: Optional[str], third: str, pairing: str, motif: Optional[str],
+             na: str = "rna") -> Optional[str]:
+    """The one gate of the public entry points (:func:`build_helix`, :func:`check_helix`): why this RNA build is
+    refused (:func:`rna_unknown`, :func:`_level_refusal`), or None.  The code of the refused forms stays
+    (tests of their geometry replace this function)."""
+    if na == "dna":
+        return None
+    return rna_unknown(pairing, motif) or _level_refusal(seq, other, third, pairing, motif)
+
+
 def parse_sequence(text: str, what: str = "sequence", na: str = "rna") -> Tuple[str, List[str]]:
     """Clean an RNA sequence: whitespace, '5'-'/'-3'' and '-' are ignored, T is read as U (``na`` 'dna': a
     DNA sequence, U read as T).
@@ -571,9 +635,36 @@ def _pairing_messages(seq: str, other: str, pairing: str) -> List[Tuple[str, str
                                "strand-1 purine, so these pairs are built as mismatches: " + ", ".join(pyr[:8])
                     + (" ..." if len(pyr) > 8 else "")))
     if any(a + b in ("GC", "CG") for a, b, k in kinds if k != "mismatch" and pairing == "hoogsteen"):
-        out.append(("info", "G·C+ Hoogsteen pairs need N3-protonated cytosine (C+); written as plain C "
-                            "(protonate or restrain for the simulation)"))
+        out.append(("info", _PLUS_NOTE.format("G·C+ Hoogsteen pairs need N3-protonated cytosine (C+)")))
     return out
+
+
+_PLUS_NOTE = ("{}: with hydrogens (D) written as CH, the CCD's N3-protonated cytidine (which the Amber RNA "
+              "libraries do not have); without hydrogens, or L, as plain C (protonate or restrain for the simulation)")
+
+
+def protonated_cytosines(sequence: str, partner: str = "auto", pairing: str = "wc", triplex: Optional[str] = None,
+                         third: str = "auto", chirality: str = "D", hydrogens: bool = False, na: str = "rna") -> int:
+    """How many N3-protonated cytidines (CH) :func:`build_helix` writes for these settings: the cytosines of the
+    canonical G·C+ Hoogsteen pairs (hoogsteen duplex) and C+·G-C triples (hoogsteen triplex) of a D-RNA model
+    with hydrogens; 0 for every other build, and for settings the build refuses."""
+    try:
+        if not hydrogens or (chirality or "D").strip().upper() != "D" or check_na(na) == "dna":
+            return 0
+        pairing, motif = check_pairing(pairing), check_triplex(triplex)
+        seq, other, _notes = resolve_partner(sequence, partner, pairing)
+        if other is None or (motif and pairing != "wc"):
+            return 0
+        third_seq = resolve_third(seq, third, motif)[0] if motif else ""
+        if _refused(seq, other, third_seq, pairing, motif):
+            return 0
+    except BuildError:
+        return 0
+    if pairing == "hoogsteen":
+        return sum(1 for a, b, k in pairing_kinds(seq, other, pairing) if (a, b, k) == ("G", "C", "canonical"))
+    if motif == "hoogsteen":
+        return sum(1 for a, b, k in triplex_kinds(seq, third_seq, motif) if (a, b, k) == ("G", "C", "canonical"))
+    return 0
 
 
 def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", triplex: Optional[str] = None,
@@ -593,6 +684,9 @@ def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", tripl
         if motif and pairing != "wc":
             raise BuildError("a triplex is built on the Watson-Crick duplex: choose pairing wc")
         third_seq, third_notes = resolve_third(seq, third, motif) if motif else ("", [])
+        refused = _refused(seq, other, third_seq, pairing, motif, "dna" if dna else "rna")
+        if refused:
+            raise BuildError(refused)
     except BuildError as exc:
         return [("error", str(exc))]
     out = [("info", n) for n in notes]
@@ -613,13 +707,12 @@ def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", tripl
                             f"{len(kinds) - good} mismatched"))
         mism = [f"{i + 1}:{b}·{a}" for i, (a, b, k) in enumerate(kinds) if k == "mismatch"]
         if mism:
-            out.append(("warning", "third-strand mismatches (no Hoogsteen-edge pair; strand-1 pyrimidines have "
-                                   "no purine Hoogsteen edge) start from the reference triple, are moved off the "
-                                   "bases they would hit and are reported: "
+            out.append(("warning", "third-strand mismatches (no Hoogsteen-edge pair) start from the reference "
+                                   "triple, are moved off the bases they would hit and are reported: "
                         + ", ".join(mism[:8]) + (" ..." if len(mism) > 8 else "")))
         if motif == "hoogsteen" and any(a == "G" and b == "C" for a, b, k in kinds if k == "canonical"):
-            out.append(("info", "C+·G-C triples need N3-protonated cytosine (C+) in the third strand; written "
-                                "as plain C (protonate or restrain for the simulation)"))
+            out.append(("info", _PLUS_NOTE.format("C+·G-C triples need N3-protonated cytosine (C+) in the third "
+                                                  "strand")))
     kinds = pair_types(seq, other, na)
     n_wc, n_wob = kinds.count("wc"), kinds.count("wobble")
     mism = [f"{k + 1}:{seq[k]}·{other[len(seq) - 1 - k]}" for k, t in enumerate(kinds) if t == "mismatch"]
@@ -728,11 +821,16 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
 
     ``partner``: 'auto' (the partners of ``pairing``: the Watson-Crick complement for wc), 'none' or the
     partner sequence 5'->3' (same length; mismatches and G·U wobbles allowed).  ``pairing`` (``PAIRINGS``):
-    'wc' (default) the antiparallel Arnott A-form duplex; 'reverse-wc' (trans WC/WC), 'hoogsteen' (cis
-    WC/Hoogsteen, strand 1 the purine strand) and 'hh' (trans Hoogsteen/Hoogsteen A·A as PDB 4JRD) are
-    parallel duplexes, 'reverse-hoogsteen' (trans WC/Hoogsteen) antiparallel; see :func:`_helix_strands`.
-    ``triplex`` 'hoogsteen' / 'reverse-hoogsteen' adds a third strand (``third``: 'auto' or 5'->3') on the
-    Hoogsteen edge of the strand-1 purines of the Watson-Crick duplex.
+    'wc' (default) the antiparallel Arnott A-form duplex; 'hoogsteen' (cis WC/Hoogsteen, strand 1 the purine
+    strand: A, G only) and 'hh' (trans Hoogsteen/Hoogsteen A·A as PDB 4JRD: A·A only) are parallel duplexes;
+    see :func:`_helix_strands`.  ``triplex`` 'hoogsteen' adds a third strand (``third``: 'auto' or 5'->3') on
+    the Hoogsteen edge of the strand-1 purines of the Watson-Crick duplex.  Forms RNA is not known to adopt
+    are refused with a :class:`BuildError` (:func:`rna_unknown`: the 'reverse-wc' and 'reverse-hoogsteen'
+    pairings, the 'reverse-hoogsteen' triplex), as are hh levels other than A·A and strand-1 pyrimidines of the
+    Hoogsteen kinds (:func:`_level_refusal`).  With ``hydrogens`` (D) the cytosines of G·C+ Hoogsteen pairs and
+    C+·G-C triples are N3-protonated, CH (the CCD's N3-protonated cytidine, hydrogen HN3).
+    Every build with a partner reports base pairs without a base-base H-bond, every build strained O3'-P link
+    angles (``LINK_ANGLES``).
     ``chirality`` 'D' (right-handed) or 'L' (the mirror image).
     ``chains`` / ``start``: chain ids and first residue numbers of strand 1 and 2 (and 3: also 'A,B,C' /
     '1,1,1').  ``scheme``: residue names as in :mod:`mdatk.pdbtools` (None: ``DEFAULT_SCHEME``);
@@ -759,6 +857,9 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
         raise BuildError("a triplex is built on the Watson-Crick duplex: choose a partner strand and pairing wc")
     third_seq, third_msgs = resolve_third(seq, third, motif) if motif else ("", [])
     msgs += third_msgs
+    refused = _refused(seq, other, third_seq, pairing, motif, na)
+    if refused:
+        raise BuildError(refused)
     ids = _parse_ids(chains, 3 if motif else 2)
     firsts = _parse_ids(start, 3 if motif else 2, int)
     chain1, chain2, first1, first2 = ids[0], ids[1], firsts[0], firsts[1]
@@ -777,6 +878,8 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     # per strand: (chain, first residue number, [(base, atoms)]) 5'->3'
     built: List[Tuple[str, int, List[Tuple[str, List[Tuple[str, np.ndarray]]]]]] = []
     rebuilt = pairing != "wc" or motif is not None
+    plus: List[Tuple[int, int]] = []  # (strand, residue) of the C+ of canonical G·C+ Hoogsteen pairs
+    protonated: set = set()  # those written N3-protonated (CH)
     if not rebuilt:
         # (base, helix level, partner strand, 5' end, 3' end, wobble) per residue, 5'->3'
         strands = [(chain1, first1, [(b, k, False, k == 0, k == n - 1, kinds[k] == "wobble")
@@ -797,12 +900,16 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
                                          for j, (b, h) in enumerate(zip(bases, strand))]))
         if hydrogens:
             _turn_terminal_hydroxyls(built)
+        plus = _protonated_sites(kind, levels, n)
+        if hydrogens and chirality == "D":  # (L: the CCD has no N3-protonated L-cytidine)
+            protonated = _protonate(built, plus)
     s = Structure()
     coords: List[np.ndarray] = []
-    for chain, first, residues in built:
+    for si, (chain, first, residues) in enumerate(built):
         seg = []
         for k, (b, atoms) in enumerate(residues):
-            res = Residue("D" + b if dna else b, chain, first + k, chirality=chirality)  # DNA: named by the scheme
+            name = PROTONATED_C if (si, k) in protonated else "D" + b if dna else b  # DNA: named by the scheme
+            res = Residue(name, chain, first + k, chirality=chirality)
             for name, xyz in atoms:
                 res.atoms.append(Atom("ATOM", name, "", "", _element(name)))
                 coords.append(xyz)
@@ -818,7 +925,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
         xyz -= np.array([0.0, 0.0, 0.5 * (xyz[:, 2].min() + xyz[:, 2].max())])
     for atom, x in zip((a for r in s.residues() for a in r.atoms), xyz):
         atom.tail = _tail(x)
-    geometry = _model_notes(s, levels, kind) if rebuilt else []
+    geometry = _model_notes(s, levels, kind, protonated=bool(protonated), hydrogens=hydrogens) if rebuilt else []
     out_notes = list(msgs)
     renamed = [n_ for n_ in pdbtools.convert_names(s, scheme, terminals=terminals, dna=dna)
                if not n_.startswith("WARNING: 5'-terminal")]
@@ -827,6 +934,8 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
             names = "DA, DC, DG, DT" if chirality == "D" else "0DA, 0DC, 0DG, 0DT (the CCD L-deoxyribonucleotides)"
         else:
             names = "A, C, G, U" if chirality == "D" else "0A, 0C, 0G, 0U (the CCD L-ribonucleotides)"
+            if protonated:
+                names += f", {PROTONATED_C} (the CCD's N3-protonated cytidine, C+)"
         renamed = ["Residue names " + names + ", ATOM records"]
     out_notes += renamed
     if any(r.name in pdbtools.CCD_ATOM_NAMES for r in s.residues()):
@@ -887,6 +996,15 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
                          f"(reference helix: fit residual {fit.cost:.2f}, closest contacts {fit.contact:.2f} Å heavy "
                          f"atoms, {fit.contact_h:.2f} Å H-H)")
     out_notes += geometry
+    if other is not None:  # every base pair: the duplex levels and the third-strand pairs of a triplex
+        segs, pairs = s.segments, []
+        steps = [st.step for st in _HELICES[kind][1:]] if rebuilt else [-1]
+        for t_, (step, bases) in enumerate(zip(steps, ([other, third_seq] if motif else [other])), start=1):
+            for k in range(n):
+                j = k if step > 0 else n - 1 - k
+                pairs.append((segs[0][k], seq[k], segs[t_][j], bases[j]))
+        out_notes += _hbond_notes(pairs)
+    out_notes += _link_angle_notes(s)
     atoms_note = f"{sum(len(r.atoms) for r in s.residues())} atoms" + (
         ", hydrogens included" if hydrogens else ", heavy atoms only")
     if not rebuilt:
@@ -932,8 +1050,40 @@ def _turn_terminal_hydroxyls(built) -> None:
                 atoms[index[h]] = (h, best[1])
 
 
-def _model_notes(s: Structure, levels: Sequence[Sequence[_Level]], kind: str) -> List[str]:
-    """Geometry report (:func:`_geometry_notes`) of a rebuilt duplex or triplex."""
+PROTONATED_C = pdbtools.PROTONATED_C  # 'CH', the wwPDB CCD's N3-protonated cytidine (C+)
+
+
+def _protonated_sites(kind: str, levels: Sequence[Sequence[_Level]], n: int) -> List[Tuple[int, int]]:
+    """(strand, residue index 5'->3') of the cytosines of the canonical G·C+ Hoogsteen pairs of a rebuilt helix:
+    the partner C of the hoogsteen duplex, the third-strand C of the C+·G-C triples."""
+    out = []
+    for t, (st, lvls) in enumerate(zip(_HELICES[kind][1:], levels), start=1):
+        if st.rule != "hoogsteen":
+            continue
+        out += [(t, lv.level if st.step > 0 else n - 1 - lv.level) for lv in lvls
+                if lv.canonical and lv.bases == "GC"]
+    return out
+
+
+def _protonate(built, sites: Sequence[Tuple[int, int]]) -> set:
+    """Give the cytosines at ``sites`` (:func:`_protonated_sites`) their N3 proton (in place, in
+    :func:`build_helix`'s per-strand residue atom lists of a model with hydrogens): HN3, the name of the CCD's
+    CH, in the base plane on the external bisector of C2-N3-C4, N-H ``BOND_H['nh']``, before H41 as in CH.
+    Returns the sites."""
+    for t, j in sites:
+        _b, atoms = built[t][2][j]
+        c = dict(atoms)
+        n3 = c["N3"]
+        h = n3 - BOND_H["nh"] * _unit(_unit(c["C2"] - n3) + _unit(c["C4"] - n3))
+        at = next((i for i, (name, _x) in enumerate(atoms) if name == "H41"), len(atoms))
+        atoms.insert(at, ("HN3", h))
+    return set(sites)
+
+
+def _model_notes(s: Structure, levels: Sequence[Sequence[_Level]], kind: str, protonated: bool = False,
+                 hydrogens: bool = False) -> List[str]:
+    """Geometry report (:func:`_geometry_notes`) of a rebuilt duplex or triplex; ``protonated``: the C+ of
+    the G·C+ Hoogsteen pairs carry their N3 proton (CH), ``hydrogens``: the model has hydrogens."""
     residues = list(s.residues())
     labels = [f"{r.chain}:{r.resseq}" for r in residues]
     bases = [pdbtools.parse_residue_name(r.name).base for r in residues]
@@ -969,9 +1119,16 @@ def _model_notes(s: Structure, levels: Sequence[Sequence[_Level]], kind: str) ->
     out.append(_torsion_note(s))
     plus = [lv for st, lvls in zip(spec[1:], levels) for lv in lvls
             if st.rule == "hoogsteen" and lv.canonical and lv.bases in ("GC", "CG")]
-    if plus:
-        out.append(f"{len(plus)} G·C+ Hoogsteen pair(s): the cytosine is written as plain C (N3 unprotonated); "
-                   "protonate N3 (C+) for the force field or restrain the pair (at neutral pH it is weak)")
+    if plus and protonated:
+        out.append(f"{len(plus)} G·C+ Hoogsteen pair(s): the cytosine is N3-protonated (C+), written as "
+                   f"{PROTONATED_C}, the wwPDB CCD's N3-protonated cytidine, with its N3 hydrogen HN3 from ideal "
+                   "geometry (at neutral pH the pair is weak: restrain it if it must stay). The Amber RNA "
+                   f"libraries have no {PROTONATED_C} unit; without hydrogens the cytosine is written as plain C")
+    elif plus:
+        why = ("the CCD has no N3-protonated L-cytidine: CH is D" if hydrogens else
+               f"build with hydrogens for {PROTONATED_C}, the CCD's N3-protonated cytidine")
+        out.append(f"{len(plus)} G·C+ Hoogsteen pair(s): the cytosine is written as plain C (N3 unprotonated; "
+                   f"{why}); protonate N3 (C+) for the force field or restrain the pair (at neutral pH it is weak)")
     return out
 
 
@@ -1020,6 +1177,68 @@ def _mismatch_notes(s: Structure, seq: str, other: str, kinds: Sequence[str], na
             out.append(f"WARNING: mismatch {r1.chain}:{r1.resseq} {seq[k]} · {r2.chain}:{r2.resseq} "
                        f"{other[n - 1 - k]}: the bases collide (closest heavy atoms {d:.1f} Å)")
     return out
+
+
+# --- geometry checks of every build with links or pairs (MDATK-BUG-111) ---
+HBOND_REPORT = 3.5  # Å: a base pair without an N/O donor-acceptor pair this close has no base-base H-bond
+HBOND_DONORS = {"A": ("N6",), "G": ("N1", "N2"), "C": ("N4",), "U": ("N3",), "T": ("N3",)}  # base N-H / O-H
+HBOND_ACCEPTORS = {"A": ("N1", "N3", "N7"), "G": ("O6", "N3", "N7"), "C": ("O2", "N3"), "U": ("O2", "O4"),
+                   "T": ("O2", "O4")}
+# bond angles of the O3'-P links: (name, ideal, tolerance in degrees).  C3'-O3'-P: 119.7 ± 1.1 degrees in
+# experiment (Parkinson et al. 1996); O3'-P-O5': 104.0 degrees, the ideal of the rebuilt backbone.  The tolerance
+# is wide enough for the ideal helices (A-form RNA 119.4 / 102.0, B-form DNA with its turned phosphates 123.2 /
+# 101.5 degrees) and catches backbones strained to close a link.
+LINK_ANGLES = (("C3'-O3'-P", 119.7, 5.0), ("O3'-P-O5'", 104.0, 5.0))
+
+
+def _base_edges(res: Residue, base: str) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+    """(donor, acceptor) coordinates of the base of ``res``; an N3-protonated cytosine (C+, its N3 hydrogen
+    HN3 present) has N3 as a donor."""
+    c = {k: np.asarray(v) for k, v in res.coords().items()}
+    donors, acceptors = list(HBOND_DONORS[base]), list(HBOND_ACCEPTORS[base])
+    if base == "C" and "HN3" in c:
+        donors.append("N3")
+        acceptors.remove("N3")
+    return [c[x] for x in donors if x in c], [c[x] for x in acceptors if x in c]
+
+
+def _hbond_notes(pairs: Sequence[Tuple[Residue, str, Residue, str]]) -> List[str]:
+    """A warning naming the base pairs (residue, base, partner residue, base) whose bases have no N/O
+    donor-acceptor pair within ``HBOND_REPORT``: no base-base H-bond."""
+    missing = []
+    for r1, b1, r2, b2 in pairs:
+        d1, a1 = _base_edges(r1, b1)
+        d2, a2 = _base_edges(r2, b2)
+        d = min([float(np.linalg.norm(x - y)) for x in d1 for y in a2]
+                + [float(np.linalg.norm(x - y)) for x in a1 for y in d2], default=float("inf"))
+        if d > HBOND_REPORT:
+            missing.append(f"{r1.chain}:{r1.resseq} {b1}·{r2.chain}:{r2.resseq} {b2}"
+                           + (f" ({d:.1f} Å)" if d < 99 else ""))
+    if not missing:
+        return []
+    return [f"WARNING: {len(missing)} base pair(s) without a base-base H-bond (no N/O donor-acceptor pair within "
+            f"{HBOND_REPORT} Å; closest in brackets): " + _positions(missing)]
+
+
+def _link_angle_notes(s: Structure) -> List[str]:
+    """A warning naming the O3'-P links whose C3'-O3'-P or O3'-P-O5' angle is outside ``LINK_ANGLES``."""
+    bad = []
+    for seg in s.segments:
+        for r1, r2 in zip(seg, seg[1:]):
+            c1 = {k: np.asarray(v) for k, v in r1.coords().items()}
+            c2 = {k: np.asarray(v) for k, v in r2.coords().items()}
+            if not all(x in c1 for x in ("C3'", "O3'")) or not all(x in c2 for x in ("P", "O5'")):
+                continue
+            values = {"C3'-O3'-P": _angle(c1["C3'"], c1["O3'"], c2["P"]),
+                      "O3'-P-O5'": _angle(c1["O3'"], c2["P"], c2["O5'"])}
+            for name, ideal, tol in LINK_ANGLES:
+                if abs(float(values[name]) - ideal) > tol:
+                    bad.append(f"{r1.chain}:{r1.resseq}-{r2.chain}:{r2.resseq} {name} {float(values[name]):.1f}°")
+    if not bad:
+        return []
+    limits = ", ".join(f"{name} {ideal:g} ± {tol:g}°" for name, ideal, tol in LINK_ANGLES)
+    return [f"WARNING: {len(bad)} strained link angle(s) outside {limits} (experiment: C3'-O3'-P 119.7 ± 1.1°; the "
+            "backbone is strained to close the link; minimise before use): " + _positions(bad)]
 
 
 # --- other pairings: parallel duplexes, (reverse) Hoogsteen pairs, triplexes -------------------------
@@ -1367,7 +1586,8 @@ _HELICES = {
 # Atom classes: 0 carbon, phosphorus, glycosidic N; 1 N-H donor; 2 acceptor (O, N without H); 3 hydroxyl O
 # (donor and acceptor); 4 polar hydrogen (N-H, O-H); 5 hydrogen on carbon; 6 no contacts (the virtual C+ proton
 # 'H3+', padding); 7 atom H-bonded to the partner base (strand closure).
-_POLAR_H = frozenset({"H1", "H3", "H21", "H22", "H41", "H42", "H61", "H62", "HO2'", "HO5'", "HO3'"})
+_POLAR_H = frozenset({"H1", "H3", "H21", "H22", "H41", "H42", "H61", "H62", "HO2'", "HO5'", "HO3'",
+                      "HN3"})  # (HN3: the N3 proton of CH, the C+ of a G·C+ Hoogsteen pair)
 _DONOR_N = {"A": ("N6",), "G": ("N1", "N2"), "C": ("N4",), "U": ("N3",)}
 _ACCEPTOR_N = {"A": ("N1", "N3", "N7"), "G": ("N3", "N7"), "C": ("N3",), "U": ()}
 # closest distances (Å) of atoms four or more bonds apart: heavy atoms, N/O pairs that can form an H-bond
@@ -2097,7 +2317,7 @@ _MUTATION_RE = re.compile(r"^(?:([^:\s]?):|([^:\s\d\-]?))(-?\d+)([A-Za-z]?)(?:>|
 _ALIASES = {"A": "ADE", "C": "CYT", "G": "GUA", "U": "URA"}
 _SUGAR_EXTRA = frozenset({"P", "OP1", "OP2", "OP3", "O1P", "O2P", "O3P", "HOP2", "HOP3", "H5T", "H3T"})
 _ALL_BASE_NAMES = frozenset(n for names in BASE_NAMES.values() for n in names) | frozenset(
-    h for b in "ACGU" for h, *_ in _H_RULES[b]) | {"H62", "H22", "H42", "C7", "H71", "H72", "H73"}
+    h for b in "ACGU" for h, *_ in _H_RULES[b]) | {"H62", "H22", "H42", "C7", "H71", "H72", "H73", "HN3"}
 
 
 @dataclass
@@ -2142,6 +2362,8 @@ def mutated_name(name: str, base: str) -> str:
     up = name.strip().upper()
     if up in _ALIASES.values() or up == "URI":
         return _ALIASES[base]
+    if up == pdbtools.PROTONATED_C:  # the CCD's N3-protonated cytidine: the new base is a plain D-RNA one
+        return base
     m = re.match(r"^([RL0]?)([ACGU])([53N]?)$", up)
     if m:
         return m.group(1) + base + m.group(3)
@@ -2522,12 +2744,14 @@ def add_commands(sub) -> list:
                         "strand; U is read as T)")
     h.add_argument("--chirality", choices=("D", "L"), default="D", help="D (right-handed) or L (mirror image)")
     h.add_argument("--pairing", choices=PAIRINGS, default="wc", help="wc: antiparallel Watson-Crick A-form "
-                   "(default; DNA: B-form, its only pairing); reverse-wc (trans WC/WC), hoogsteen (cis "
-                   "WC/Hoogsteen, strand 1 the purine strand) and hh (trans Hoogsteen/Hoogsteen A·A, as PDB 4JRD): "
-                   "parallel strands; reverse-hoogsteen (trans WC/Hoogsteen): antiparallel")
+                   "(default; DNA: B-form, its only pairing); hoogsteen (cis WC/Hoogsteen, parallel; strand 1 the "
+                   "purine strand: A and G only) and hh (trans Hoogsteen/Hoogsteen, parallel, as PDB 4JRD: A·A "
+                   "only). reverse-wc (trans WC/WC, parallel) and reverse-hoogsteen (trans WC/Hoogsteen, "
+                   "antiparallel) are not built: RNA is not known to form them")
     h.add_argument("--triplex", choices=("none",) + TRIPLEX_MOTIFS, default="none",
-                   help="add a third strand on the Hoogsteen edge of the strand-1 purines: hoogsteen (pyrimidine "
-                        "motif, parallel) or reverse-hoogsteen (purine motif, antiparallel); needs --pairing wc")
+                   help="add a third strand on the Hoogsteen edge of the strand-1 purines (strand 1: A and G only): "
+                        "hoogsteen (pyrimidine motif, parallel); needs --pairing wc. reverse-hoogsteen (the purine "
+                        "motif) is not built: it forms only when all three strands are DNA")
     h.add_argument("--third-strand", "--third", dest="third", default="auto",
                    help="third strand 5'->3' (same length) or auto (the canonical motif bases)")
     h.add_argument("--chains", default="A,B", help="chain ids of strand 1 and 2 (and 3 of a triplex; default "

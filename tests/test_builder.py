@@ -675,6 +675,14 @@ HBONDS = {
 }
 
 
+@pytest.fixture
+def unrefused(monkeypatch):
+    """The geometry of the forms the public entry points refuse (MDATK-BUG-108 / 112 / 113: RNA reverse-wc,
+    reverse-hoogsteen and the purine-motif triplex, hh levels other than A·A, strand-1 pyrimidines of the
+    Hoogsteen kinds): their code stays, and these tests build them past the refusal."""
+    monkeypatch.setattr(B, "_refused", lambda *a, **k: None)
+
+
 def barnaba_pairs(text):
     """{(chain, resseq, chain, resseq): Leontis-Westhof code} from barnaba (via mdatk.annotate)."""
     pytest.importorskip("barnaba")
@@ -737,6 +745,7 @@ def test_hh_duplex_matches_4jrd():
     assert "REMARK 951 NUCLEOTIDE OF PDB 4JRD" in text
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("pairing, seq, code", [
     ("reverse-wc", "GAUCAGUAGC", "WWt"),
     ("hoogsteen", "AAGAGAAGGA", "HWc"),
@@ -757,6 +766,7 @@ def test_pairings_build_the_intended_pairs(pairing, seq, code):
     assert set(codes) == want and set(codes.values()) == {code}
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("motif, code", [("hoogsteen", "HWc"), ("reverse-hoogsteen", "HWt")])
 def test_triplex_third_strand(motif, code):
     notes = []
@@ -779,6 +789,7 @@ def test_triplex_third_strand(motif, code):
     assert {codes[(a.chain, a.resseq, b.chain, b.resseq)] for a, b in triples} == {code}
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("kw", [dict(pairing="hoogsteen"), dict(pairing="reverse-wc"),
                                 dict(triplex="reverse-hoogsteen")])
 def test_l_pairings_are_mirror_images(kw):
@@ -806,17 +817,16 @@ def test_pairing_mismatches_messages_and_errors():
     text = B.build_helix("AAGA", "UUUU", pairing="hoogsteen", notes=notes)
     assert any(n.startswith("WARNING: mismatch A:3 · B:3: no cHW pair") for n in notes)
     assert len(pt.read_pdb(text).segments) == 2
-    msgs = B.check_helix("AUGA", pairing="hoogsteen")
-    assert any(lvl == "warning" and "2:U·A" in t and "purine strand" in t for lvl, t in msgs)
+    msgs = B.check_helix("AUGA", pairing="hoogsteen")  # strand-1 pyrimidines: refused (MDATK-BUG-113)
+    assert msgs[0][0] == "error" and "purine strand" in msgs[0][1] and "strand 1 position 2 is U" in msgs[0][1]
     assert B.auto_partner("AAGC", "reverse-hoogsteen") == "GGUU"  # antiparallel: reversed
     assert B.auto_partner("AAGC", "hoogsteen") == "UUCG" and B.auto_partner("AGA", "hh") == "AGA"
     msgs = B.check_helix("AAGAG", triplex="hoogsteen", third="UUCUA")
     assert any(lvl == "warning" and "5:A·G" in t for lvl, t in msgs)  # third-strand A on strand-1 G
-    msgs = B.check_helix("AAUAG", triplex="hoogsteen")
-    assert any(lvl == "warning" and "3:U·U" in t for lvl, t in msgs)  # strand-1 pyrimidine
-    notes = []
-    B.build_helix("AAUAG", triplex="hoogsteen", notes=notes)
-    assert any("a strand-1 pyrimidine has no purine Hoogsteen edge" in n for n in notes)
+    msgs = B.check_helix("AAUAG", triplex="hoogsteen")  # strand-1 pyrimidine: refused (MDATK-BUG-113)
+    assert msgs[0][0] == "error" and "strand 1 position 3 is U" in msgs[0][1]
+    with pytest.raises(B.BuildError, match="strand 1 position 3 is U"):
+        B.build_helix("AAUAG", triplex="hoogsteen")
     for kw, match in ((dict(pairing="hh", triplex="hoogsteen"), "Watson-Crick duplex"),
                       (dict(partner="none", pairing="hoogsteen"), "single strand"),
                       (dict(triplex="hoogsteen", third="UU"), "same length"),
@@ -844,7 +854,7 @@ def test_pairing_cli_and_planner_step(tmp_path):
     s = pt.read_pdb(str(out))
     assert [r.name for r in s.segments[1]] == ["0U", "0U", "0C", "0U", "0C"]
     out3 = tmp_path / "tri.pdb"
-    assert main(["build", "helix", "--seq", "AAGAG", "--triplex", "reverse-hoogsteen", "--third-strand", "GAGAA",
+    assert main(["build", "helix", "--seq", "AAGAG", "--triplex", "hoogsteen", "--third-strand", "UUCUC",
                  "--chains", "A,B,T", "--start=1,1,7", "-o", str(out3)]) == 0
     s = pt.read_pdb(str(out3))
     assert s.chain_ids() == ["A", "B", "T"] and [r.resseq for r in s.segments[2]][0] == 7
@@ -862,8 +872,8 @@ def test_pairing_cli_and_planner_step(tmp_path):
                     "Watson-Crick pairs") in issues(sequence="AAGAG", pairing="hoogsteen")
     assert [p.name for p in tool.output_ports(s)] == ["pdb"] and tool.ss_model(s) is None
     assert "--pairing hoogsteen" in tool.command(s, ctx) and "(hoogsteen)" in tool.describe(s)
-    assert not [m for lvl, m in issues(sequence="AAGAG", pairing="hh") if lvl == "error"]
-    assert any(lvl == "warning" and "mismatched" in m for lvl, m in issues(sequence="AAGAG", pairing="hh"))
+    assert not [m for lvl, m in issues(sequence="AAAAA", pairing="hh") if lvl == "error"]
+    assert any(lvl == "error" and "A·A only" in m for lvl, m in issues(sequence="AAGAG", pairing="hh"))  # BUG-112
     s = tool.normalise({"sequence": "AAGAG", "triplex": "hoogsteen", "start1": -3})
     cmd = tool.command(s, ctx)
     assert "--triplex hoogsteen --third-strand auto" in cmd and "--start=-3,1,1" in cmd
@@ -956,6 +966,7 @@ MIXED = [("reverse-wc", None, "GAGGAUCA"), ("reverse-wc", None, "AUGCAU"), ("hoo
          ("wc", "hoogsteen", "GAGGAUCA"), ("wc", "reverse-hoogsteen", "AUGCAU")]
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("pairing, motif, seq", MIXED)
 def test_rebuilt_helices_have_no_close_contacts(pairing, motif, seq):
     text, notes = built(pairing, motif, seq)
@@ -968,6 +979,7 @@ def test_rebuilt_helices_have_no_close_contacts(pairing, motif, seq):
     assert not any(k in report[0] for k in ("(H-H <", "(H-heavy <", "(H-bond H <"))
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("seq", ["UCUCAG", "GAGGAUCA", "AUGCAU"])
 def test_reverse_wc_bases_clear_their_own_sugars(seq):
     """Finding 1: chi about -121 put every base on its own sugar (C6-C3' 2.99 Å, H6-H3' 1.48 Å)."""
@@ -985,6 +997,7 @@ def test_reverse_wc_bases_clear_their_own_sugars(seq):
     assert all(c <= -135 or c >= 170 for c in chis[1:])  # the first one is the 4JRD reference
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("pairing, motif, seq", [("reverse-hoogsteen", None, "AAGAGG"),
                                                  ("reverse-hoogsteen", None, "GAAGAG"), ("wc", "hoogsteen", "GAGGAG")])
 def test_sugar_steps_keep_c2_away_from_the_next_c5(pairing, motif, seq):
@@ -999,6 +1012,7 @@ def test_sugar_steps_keep_c2_away_from_the_next_c5(pairing, motif, seq):
                 assert dist(ca, "H2'", cb, hb) >= 2.0 and dist(ca, "C2'", cb, hb) >= 2.4, (a.label, b.label, hb)
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("pairing, motif, seq", [("reverse-wc", None, "AUGCAU"), ("reverse-wc", None, "GAGGAUCA"),
                                                  ("hoogsteen", None, "GAGGAUCA"),
                                                  ("reverse-hoogsteen", None, "GAGGAUCA"),
@@ -1039,6 +1053,7 @@ def test_closed_strands_keep_the_pair_geometry(pairing, motif, seq):
     assert close_contacts(s) == []
 
 
+@pytest.mark.usefixtures("unrefused")
 def test_contact_report_includes_hydrogens_and_close_heavy_atoms():
     """Finding 4: the report checked heavy atoms below 2.4 Å only.  The Arnott A-form has H2'(i)-H6/H8(i+1)
     of about 1.6 Å, which the report now lists; a C2'(i)-C5'(i+1) contact of 2.7 Å is listed too."""
@@ -1077,6 +1092,7 @@ def tleap_executable():
     return None
 
 
+@pytest.mark.usefixtures("unrefused")
 @pytest.mark.parametrize("pairing, motif, seq", MIXED + [("hh", None, "AAAAAAAA"), ("reverse-wc", None, "UCUCAG"),
                                                          ("reverse-hoogsteen", None, "AAGAGG")])
 def test_tleap_finds_no_close_contacts(tmp_path, pairing, motif, seq):
@@ -1117,14 +1133,18 @@ def test_builder_window_pairings(main_window, tmp_path):
     dlg.helix_out.entry.set_text(str(out))
     dlg.check_current()
     buf = dlg.report.get_buffer()
-    assert "2 mismatched" in buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+    assert "A·A only" in buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)  # MDATK-BUG-112
+    dlg.seq.set_text("AAAAAA")
+    dlg.check_current()
+    assert "0 mismatched" in buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
     dlg.run_current()
     wait_for_builder(dlg)
     s = pt.read_pdb(str(out))
-    assert len(s.segments) == 2 and [r.name for r in s.segments[1]] == list("AAGAGA")
+    assert len(s.segments) == 2 and [r.name for r in s.segments[1]] == list("AAAAAA")
+    dlg.seq.set_text("AAGAGA")
     assert "tHH" in buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
     dlg.pairing.set_active_id("wc")
-    dlg.triplex.set_active_id("reverse-hoogsteen")
+    dlg.triplex.set_active_id("hoogsteen")  # (the purine motif is not built for RNA: MDATK-BUG-108)
     assert dlg.triplex.get_sensitive() and dlg.third.get_sensitive() and dlg.chain3.get_sensitive()
     dlg.chain3.set_text("T")
     out3 = tmp_path / "gui_triplex.pdb"
@@ -1132,7 +1152,7 @@ def test_builder_window_pairings(main_window, tmp_path):
     dlg.run_current()
     wait_for_builder(dlg)
     s = pt.read_pdb(str(out3))
-    assert s.chain_ids() == ["A", "B", "T"] and "".join(r.name for r in s.segments[2]) == "AGAGAA"
+    assert s.chain_ids() == ["A", "B", "T"] and "".join(r.name for r in s.segments[2]) == "UUCUCU"
     dlg.partner_mode.set_active_id("none")
     assert not dlg.pairing.get_sensitive() and not dlg.triplex.get_sensitive()
     dlg.destroy()

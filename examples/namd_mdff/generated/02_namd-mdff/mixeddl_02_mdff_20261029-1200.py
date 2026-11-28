@@ -33,6 +33,7 @@ BACKBONE = ("P", "O5'", "C5'", "C4'", "C3'", "O3'")
 # ('(8(F9.5))': the CMAP parameters of ff19SB)
 _FMT_RE = re.compile(r"\(\s*\d*\s*\(?\s*([aAiIeEfF])\s*(\d+)")
 _NT_RE = re.compile(r"^(LD|[RL0D]?)([ACGTU])([53N]?)$")  # (LD: L-DNA, the LDA LDC LDG LDT of MDATK's library)
+PROTONATED_C = "CH"  # the wwPDB CCD's N3-protonated cytidine (C+ of a G·C+ Hoogsteen pair): a D-RNA C
 # 16:O3' (topology residue number) or A:16:O3' / A:16B:O3' (chain, number and insertion code of the fitted model)
 _ATOM_RE = re.compile(r"(?:([^:\s,]):)?(-?\d+)([A-Za-z]?):([^:\s,]+)")
 # 16, 16-17 (topology residue numbers) or A:16-17 (chain and numbers of the fitted model)
@@ -626,8 +627,10 @@ def grid_reach(grid, vectors):
 
 # ------------------------------------------------------------------------------------- nucleotides
 def residue_hand(label):
-    """'D' / 'L' from an Amber residue label (LA, LA5, 0A, RA, A3, DNA DT, L-DNA LDT ...), None if not a
+    """'D' / 'L' from an Amber residue label (LA, LA5, 0A, RA, A3, DNA DT, L-DNA LDT, CH ...), None if not a
     nucleotide name."""
+    if label.strip().upper() == PROTONATED_C:
+        return "D"
     m = _NT_RE.match(label.strip().upper())
     if not m:
         return None
@@ -635,6 +638,8 @@ def residue_hand(label):
 
 
 def residue_base(label):
+    if label.strip().upper() == PROTONATED_C:
+        return "C"
     m = _NT_RE.match(label.strip().upper())
     return m.group(2) if m else None
 

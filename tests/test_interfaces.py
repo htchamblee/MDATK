@@ -95,12 +95,14 @@ def test_census_of_a_duplex_and_fingerprint_round_trip():
     assert I.census(helix("GGUC", partner="GGCU"), side("A"), side("B")).counts["gu"] == 2
 
 
-def test_mismatches_and_trans_pairs_are_not_watson_crick():
+def test_mismatches_and_trans_pairs_are_not_watson_crick(monkeypatch):
     """The old wc column was one N1/N3 distance: it counted an A·C mismatch (two acceptors) and trans
     Watson-Crick pairs, although its docstring said trans pairs read as zero."""
     mismatch = helix("GACG", partner="CGCC")
     assert old_wc_count(mismatch, "A", "B") == 4
     assert I.census(mismatch, side("A"), side("B")).counts["wc"] == 3
+    # the parallel tWW helix, which build_helix refuses for RNA (MDATK-BUG-108), built past the refusal
+    monkeypatch.setattr(builder, "_refused", lambda *a, **k: None)
     trans = helix("GAGAGA", pairing="reverse-wc")
     assert old_wc_count(trans, "A", "B") == 3
     assert I.census(trans, side("A"), side("B")).counts["wc"] == 0

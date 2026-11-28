@@ -39,7 +39,7 @@ CHARGE_SCALE = 18.2223  # parm7 stores charges in units of e / 18.2223
 # solvent = water residues (by residue name) and monatomic ions (any single-atom residue). Classified
 # by residue, never by atom type name: NA is Amber's aromatic ring nitrogen (G N1, U N3), sodium is Na+
 WATER = {"WAT", "HOH", "TIP3", "SOL"}
-NUCLEOTIDE = re.compile(r"[RLD0]?[ACGU][53N]?")  # residue names of RNA nucleotides, D and L
+NUCLEOTIDE = re.compile(r"[RLD0]?[ACGU][53N]?|CH")  # residue names of RNA nucleotides, D and L (CH: C+)
 MIN_NUCLEOTIDE_ATOMS = 10
 WANTED = {"POINTERS", "AMBER_ATOM_TYPE", "ATOM_TYPE_INDEX", "NONBONDED_PARM_INDEX",
           "LENNARD_JONES_ACOEF", "LENNARD_JONES_BCOEF", "CHARGE", "RESIDUE_LABEL", "RESIDUE_POINTER"}

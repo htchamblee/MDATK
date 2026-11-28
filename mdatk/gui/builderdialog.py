@@ -55,13 +55,17 @@ CHIMERA_SCHEME_LABELS = [  # a chimera may hold both nucleic acids
 PARTNER_LABELS = [("auto", "complement (canonical partners)"), ("none", "none (single strand)"),
                   ("explicit", "explicit sequence")]
 PAIRING_LABELS = [("wc", "Watson-Crick (cWW), antiparallel A-form"),
-                  ("reverse-wc", "reverse Watson-Crick (tWW), parallel"),
+                  ("reverse-wc", "reverse Watson-Crick (tWW), parallel: not built for RNA"),
                   ("hoogsteen", "Hoogsteen (cWH: A·U, G·C+), parallel"),
-                  ("reverse-hoogsteen", "reverse Hoogsteen (tWH), antiparallel"),
+                  ("reverse-hoogsteen", "reverse Hoogsteen (tWH), antiparallel: not built for RNA"),
                   ("hh", "Hoogsteen/Hoogsteen A·A (tHH, PDB 4JRD), parallel")]
 DNA_PAIRING_LABELS = [("wc", "Watson-Crick (cWW), antiparallel B-form")] + PAIRING_LABELS[1:]
 TRIPLEX_LABELS = [("none", "none (duplex)"), ("hoogsteen", "pyrimidine motif: Hoogsteen, parallel"),
-                  ("reverse-hoogsteen", "purine motif: reverse Hoogsteen, antiparallel")]
+                  ("reverse-hoogsteen", "purine motif: reverse Hoogsteen, antiparallel: not built for RNA")]
+# the items of forms RNA is not known to adopt (mdatk.builder.rna_unknown): greyed out, the reason in the tooltip
+UNKNOWN_PAIRINGS = {p: builder.rna_unknown(p) for p, _label in PAIRING_LABELS if builder.rna_unknown(p)}
+UNKNOWN_TRIPLEXES = {m: builder.rna_unknown("wc", m) for m, _label in TRIPLEX_LABELS
+                     if m != "none" and builder.rna_unknown("wc", m)}
 PAGES = ("helix", "chimera", "mutate", "fit")
 DESIGN_HELP = ("SEGMENT LINK SEGMENT [LINK SEGMENT …]\n"
                "Segment: HAND[-NA]:SEQUENCE[/PARTNER]: HAND D or L; NA RNA or DNA (default: below); SEQUENCE "
@@ -114,6 +118,23 @@ def chimera_log_line(opts: dict) -> str:
     if opts.get("link_partners"):
         parts.append("partner strands linked")
     return f"Design: {' '.join(opts['design'].split())} ({'; '.join(parts)})"
+
+
+def grey_items(combo: Gtk.ComboBoxText, reasons) -> None:
+    """Grey out the items of ``combo`` whose ids are keys of ``reasons`` (id -> why): the list shows them
+    insensitive, so that they cannot be chosen (:func:`item_available`)."""
+    combo._mdatk_unavailable = dict(reasons)
+    for cell in combo.get_cells():
+        combo.set_cell_data_func(cell, _item_sensitive, combo)
+
+
+def _item_sensitive(_layout, cell, model, it, combo) -> None:
+    cell.set_property("sensitive", item_available(combo, model.get_value(it, 1)))  # (ComboBoxText: column 1 id)
+
+
+def item_available(combo: Gtk.ComboBoxText, ident: Optional[str]) -> bool:
+    """Whether the item ``ident`` of ``combo`` can be chosen (not greyed out by :func:`grey_items`)."""
+    return ident not in getattr(combo, "_mdatk_unavailable", {})
 
 
 def _relabel(combo: Gtk.ComboBoxText, items) -> None:
@@ -213,14 +234,18 @@ class BuilderWindow(Gtk.Window):
         self.pairing = W.combo(PAIRING_LABELS)
         self.pairing.set_active_id("wc")
         self.pairing.connect("changed", lambda *_: self._sync())
-        f.add("Pairing", self.pairing, "Base-pair geometry of the duplex; for the Hoogsteen pairings strand 1 is "
-              "the purine strand. Mismatches are allowed and reported. RNA only: a DNA helix is the "
-              "Watson-Crick B-form duplex.")
+        grey_items(self.pairing, UNKNOWN_PAIRINGS)
+        f.add("Pairing", self.pairing, "Base-pair geometry of the duplex; for the Hoogsteen pairing strand 1 is "
+              "the purine strand (A, G at every position), hh pairs A·A only. Mismatches of a purine are allowed "
+              "and reported. RNA only: a DNA helix is the Watson-Crick B-form duplex. Greyed out: "
+              + "; ".join(UNKNOWN_PAIRINGS.values()) + ".")
         self.triplex = W.combo(TRIPLEX_LABELS)
         self.triplex.set_active_id("none")
         self.triplex.connect("changed", lambda *_: self._sync())
+        grey_items(self.triplex, UNKNOWN_TRIPLEXES)
         f.add("Triplex", self.triplex, "A third strand in the major groove on the Hoogsteen edge of the strand-1 "
-              "purines (Watson-Crick RNA duplex only)")
+              "purines (Watson-Crick RNA duplex only; strand 1 all purines). Greyed out: "
+              + "; ".join(UNKNOWN_TRIPLEXES.values()) + ".")
         self.third = W.entry("third strand 5'->3' (empty: motif bases)", "Empty: U / C+ (pyrimidine motif) or "
                              "A / G (purine motif) on the strand-1 A / G")
         f.add("Third strand", self.third)
