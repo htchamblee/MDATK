@@ -855,8 +855,8 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
 
     ``partner``: 'auto' (the partners of ``pairing``: the Watson-Crick complement for wc), 'none' or the
     partner sequence 5'->3' (same length; mismatches and G·U wobbles allowed).  ``pairing`` (``PAIRINGS``):
-    'wc' (default) the antiparallel A-form duplex (crystal-derived unit); 'hoogsteen' (cis WC/Hoogsteen, strand 1 the purine
-    strand: A, G only) and 'hh' (trans Hoogsteen/Hoogsteen A·A as PDB 4JRD: A·A only) are parallel duplexes;
+    'wc' (default) the antiparallel A-form duplex (crystal-derived unit); 'hoogsteen' (cis WC/Hoogsteen,
+    strand 1 the purine strand: A, G only) and 'hh' (trans Hoogsteen/Hoogsteen A·A as PDB 4JRD: A·A only) are parallel duplexes;
     see :func:`_helix_strands`.  ``triplex`` 'hoogsteen' adds a third strand (``third``: 'auto' or 5'->3') on
     the Hoogsteen edge of the strand-1 purines of the Watson-Crick duplex.  Forms RNA is not known to adopt
     are refused with a :class:`BuildError` (:func:`rna_unknown`: the 'reverse-wc' and 'reverse-hoogsteen'
