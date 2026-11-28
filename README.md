@@ -2339,7 +2339,7 @@ at the origin.
 
 **B-form DNA.** `--na dna` (*Nucleic acid: DNA (B-form)* in the window and in the planner step) builds
 DNA with the same options: Watson-Crick duplexes (mismatches and G·T wobbles in an explicit partner) and
-single strands; the other pairings and the triplexes below are RNA only. U is read as T. Every nucleotide
+single strands; the Hoogsteen and hh pairings and the pyrimidine-motif triplex below are RNA only. U is read as T. Every nucleotide
 is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
 of the same `nucgen.dat`, embedded) on NAB's B-DNA screw, with the axis and dyad of the A-RNA helix:
 C3'-exo sugars (pseudorotation phase 192°), χ ≈ −98°, 10 bp per turn (twist 36.0°, rise 3.38 Å),
@@ -2391,22 +2391,28 @@ duplex above, unchanged. The Leontis-Westhof rules fix the strand orientation:
 | `--pairing` | pairs (strand 1 · strand 2) | strands | Leontis-Westhof |
 |---|---|---|---|
 | `wc` | A·U, G·C (G·U wobble) | antiparallel | cis WC/WC |
-| `reverse-wc` | A·U, G·C (either strand) | parallel | trans WC/WC (barnaba `WWt`) |
-| `hoogsteen` | A·U, G·C+ (U / C on the Hoogsteen edge of the strand-1 purine) | parallel | cis WC/Hoogsteen (`HWc`) |
-| `reverse-hoogsteen` | A·U, A·A, G·G (partner WC edge on the strand-1 purine Hoogsteen edge) | antiparallel | trans WC/Hoogsteen (`HWt`) |
-| `hh` | A·A (N6–N7 twice) | parallel | trans Hoogsteen/Hoogsteen (`HHt`), as PDB 4JRD |
+| `hoogsteen` | A·U, G·C+ (U / C on the Hoogsteen edge of the strand-1 purine; strand 1 A / G only) | parallel | cis WC/Hoogsteen (`HWc`) |
+| `hh` | A·A only (N6–N7 twice; other bases are refused) | parallel | trans Hoogsteen/Hoogsteen (`HHt`), as PDB 4JRD |
 
-`--partner auto` gives the canonical partner of each strand-1 base (the complement for `reverse-wc` and
-`hoogsteen`, A·U / G·G for `reverse-hoogsteen`, the same base for `hh`); a parallel partner is read
-5'→3' in the same direction as strand 1 (residue *i* pairs with residue *i*). For the Hoogsteen pairings
-strand 1 must be the purine strand. `--triplex hoogsteen` (pyrimidine motif: U·A-U, C+·G-C, third
-strand parallel to strand 1) or `--triplex reverse-hoogsteen` (purine motif: A·A-U, G·G-C, also U·A-U,
-antiparallel) adds a third strand in the major groove on the Hoogsteen edge of the strand-1 purines of a
-Watson-Crick duplex; `--third-strand` gives its sequence 5'→3' (default `auto`: the canonical motif
+`reverse-wc` (parallel trans WC/WC) and `reverse-hoogsteen` (antiparallel trans WC/Hoogsteen) are refused for
+RNA, which is not known to form them (Pallan et al. 2007; Habibian et al. 2018); the builder window greys them
+out, and the command line and the planner step stop with that reason.
+
+`--partner auto` gives the canonical partner of each strand-1 base (the complement for `hoogsteen`, A for
+`hh`); a parallel partner is read 5'→3' in the same direction as strand 1 (residue *i* pairs with residue
+*i*). For `hoogsteen` and the triplex strand 1 must be the purine strand: a strand-1 C or U is refused, with
+its positions. `--triplex hoogsteen` (pyrimidine motif: U·A-U, C+·G-C, third strand parallel to strand 1)
+adds a third strand in the major groove on the Hoogsteen edge of the strand-1 purines of a Watson-Crick
+duplex; `--triplex reverse-hoogsteen` (the purine motif) is refused for RNA: it forms only when all three
+strands are DNA (Semerad & Maher 1994); `--third-strand` gives its sequence 5'→3' (default `auto`: the canonical motif
 bases), `--chains A,B,C` / `--start=1,1,1` its chain id and numbering (default: the next free chain id).
-Mismatches are allowed: they are placed in the frame of the reference pair and reported (strand-1
-pyrimidines have no Hoogsteen edge for the Hoogsteen pairings and the triplex). Protonated C+ is
-written as plain C with a note (protonate N3 or restrain the pair for the simulation).
+Mismatches of a strand-1 purine are allowed: they are placed in the frame of the reference pair and
+reported, and a pair without a base-base H-bond (no N/O donor-acceptor pair within 3.5 Å) is named in a
+warning. With `--hydrogens` the C+ of G·C+ Hoogsteen pairs and C+·G-C triples is N3-protonated and written
+as CH, the wwPDB CCD's N3-protonated cytidine (hydrogen HN3); AmberTools' RNA libraries have no CH unit, so
+the Amber build step asks for a CH library or a build without hydrogens. Without hydrogens, and in L builds
+(the CCD has no L form), it is plain C with a note (protonate N3 or restrain the pair for the
+simulation).
 
 How they are built: every nucleotide is the C3'-endo / anti nucleotide of PDB 4JRD (the poly(rA) parallel
 duplex; its coordinates are embedded, PDB data are CC0) carrying the Arnott base, and each partner base
@@ -2418,9 +2424,10 @@ partner strand with other pairs (G·C, G·G, mismatches) is then closed residue 
 shifts of each nucleoside, H-bonds kept). The Watson-Crick duplex of a triplex is fitted together with
 the third strand (the Arnott A-form duplex leaves no room for it). These are **starting models to be
 minimised**: the parallel and reverse pairings are not A-form RNA, and the notes say how far off the
-model is — O3'–P link range and gaps, heavy-atom contacts closer than 2.4 Å, the H-bond distances, the
+model is — O3'–P link range and gaps, link angles more than 5° off C3'–O3'–P 119.7° / O3'–P–O5' 104.0°,
+heavy-atom contacts closer than 2.4 Å, the H-bond distances, base pairs without a base-base H-bond, the
 mismatches and the mean backbone torsions of each strand next to the 4JRD values. Long mixed sequences
-can take some seconds (reverse-Hoogsteen G·G pairs the longest). The secondary-structure output of the
+can take some seconds. The secondary-structure output of the
 planner step (the dot-bracket for helix restraints) is written for Watson-Crick duplexes only (a
 triplex: the third strand unpaired); the other pairings write none, since the Amber helix restraints
 assume Watson-Crick H-bonds. L builds are the mirror images, as for the A-form helix.
@@ -2428,9 +2435,8 @@ assume Watson-Crick H-bonds. L builds are the mirror images, as for the A-form h
 ```bash
 mdatk build helix --seq AAAAAAAAAA --pairing hh -o polyA_hh.pdb          # parallel A·A, as PDB 4JRD
 mdatk build helix --seq AAGAGAAGGA --pairing hoogsteen -o hoog.pdb       # parallel U·A / C+·G
-mdatk build helix --seq GAUCAGUAGC --pairing reverse-wc --chirality L -o rwc_L.pdb
 mdatk build helix --seq AAGAGAAGGA --triplex hoogsteen -o triplex.pdb    # third strand UUCUCUUCCU
-mdatk build helix --seq AAGAG --triplex reverse-hoogsteen --third-strand GAGAA --chains A,B,T -o t.pdb
+mdatk build helix --seq AAGAG --triplex hoogsteen --chirality L --chains A,B,T -o t_L.pdb
 ```
 
 **Mutations.** `A:5G, B:20C`: the new base is superposed on the old glycosidic frame (C1', N9/N1 and the
@@ -2467,7 +2473,7 @@ Add `-p project.mdatk.toml` to log the step (the fit logs its correlation; a hel
 Arnott fibre model of each nucleic acid it holds and, for the other pairings, PDB 4JRD). The planner
 step writes a short script calling `python3 -m mdatk build …` (the step's *Python*, which must be able
 to import MDATK; with the default `python3`, a step written from the Linux AppImage calls the AppImage
-itself). Its modes are *Ideal helix* (*Nucleic acid* RNA or DNA; *Pairing* and *Triplex* for RNA only),
+itself). Its modes are *Ideal helix* (*Nucleic acid* RNA or DNA; *Pairing* and *Triplex* for RNA only; the reverse pairings and the purine motif greyed out),
 *D/L chimera*, *Mutate bases* and *Fit into a density map*; the residue names, terminal names,
 5'-phosphate and hydrogens of a helix or a chimera are on its page *Names & atoms*. A chain id that
 starts with `-` is written as one word (`--chains=-,B`), so that argparse does not take it for an
