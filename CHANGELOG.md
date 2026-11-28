@@ -5,14 +5,62 @@ All releases of MDATK, newest first. The dates are those of the version commits.
 the step types of 0.0.7 write with the 0.0.7 output; the intended changes are listed in the test and in
 the notes below.
 
-- [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
+- [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
   [0.0.8](#008-2026-10-29) · [0.0.7](#007-2026-10-25) · [0.0.6](#006-2026-10-25) ·
   [0.0.5.1](#0051-2026-10-25) · [0.0.5](#005-2026-10-25) · [0.0.4.1](#0041-2026-10-22) ·
   [0.0.4](#004-2026-10-21) · [0.0.3d](#003d-2026-10-20) · [0.0.3c](#003c-2026-10-18) ·
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
 
-## Unreleased
+## 0.1.3 (2026-11-28)
+
+Structure-builder geometry (the second addendum of the external bug report, MDATK-BUG-107 to 115: all nine
+fixed, each reproduced first and covered by a test in `tests/test_bugreport_builder_{rules,geometry,hydrogens}.py`)
+and the source of the NBfix19 values.
+
+### Watson-Crick A-RNA helices with a crystal-derived repeat unit (115)
+
+- The Arnott fibre monomer on its 11-fold screw put C6/C8 of each nucleotide 0.3 Å too close to C2′ of the one
+  before (with hydrogens H2′(i)…H6/H8(i+1) 1.57–1.70 Å; crystal A-RNA 2.20 ± 0.17 / 2.32 ± 0.23 Å). Every
+  Watson-Crick RNA helix, single strand, chimera segment and mutation template now uses a unit derived from 95
+  paired, stacked steps of 13 RNA duplex crystal structures at 0.95–1.2 Å (`tools/derive_arna_unit.py`, data in
+  `tools/arna_unit.json`; the Arnott bases moved rigidly): twist 33.25°, rise 2.655 Å, C2′(i)…C6/C8(i+1)
+  3.79 / 3.91 Å, H2′…H6/H8 2.18 / 2.33 Å, C1′–C1′ 10.63 Å, O3′–P 1.60 Å, C3′–O3′–P 120.2°, sugar pucker
+  13° / 44°, χ −160°, and no close contacts with hydrogens (31 before in a 12-bp duplex). G·U wobble turns are
+  refitted (−11.8° / 8.7°). B-DNA and the other pairings are unchanged.
+- **Every RNA helix the builder writes changes** (heavy atoms too); `REMARK 951` reads
+  `CRYSTAL A-RNA MONOMER, TWIST 33.25 DEG, RISE 2.655 A`. Chimera junctions are refitted on the new segments; a
+  one-pair L segment between two-pair D segments (`D:GC 3'-5' L:A 3'-5' D:GC` with a 5′-phosphate) now ends
+  with a strained junction angle, and `D:GGCA 3'-5' L:A 3'-5' D:GCCA` no longer stacks at junction 2 (both are
+  warned; one-pair L:G / L:C / L:U segments already failed this way).
+
+### Hoogsteen duplexes and pyrimidine-motif triplexes from RNA crystal structures (107, 109, 110)
+
+- They were unstacked: layers 3.9–5.3 Å apart, twist 25–37°, rise 3.7–4.9 Å, and triplex link angles up to
+  128°. Their geometry now comes from 67 stacked U·A-U / C+·G-C triples of PDB 3P22, 4PLX, 6SVS and 7JNH
+  (`tools/derive_hoogsteen_geometry.py`; means and SDs in its docstring): twist ≈ 30–31°, rise 3.2–3.3 Å, base
+  planes 3.33–3.47 Å apart (crystals 30.7°, 2.9–3.0 Å, 3.3 Å), H-bonds 2.8–3.0 Å, every link angle within 5° of
+  experiment, no close contacts with hydrogens, room for the C+ N3 proton. The fits are stored, so nothing is
+  fitted or downloaded at build time.
+- The reference-helix fits score contacts over 12 levels instead of 3 (109).
+- The strand closure of mixed sequences is smooth and solved to convergence: builds are the same on every
+  machine and linear-algebra kernel within 0.001 Å (before: up to 0.1 Å between OpenBLAS kernels) (110).
+  Mixed Hoogsteen duplexes take longer (12-mer about 7 s instead of 4 s); mixed triplexes are faster.
+
+### Refused builds, new warnings, protonated C+ (108, 111–114)
+
+- RNA is no longer built in forms it is not known to adopt: the `reverse-wc` and `reverse-hoogsteen` pairings and
+  the reverse-Hoogsteen (purine-motif) triplex are refused by the library, the command line (exit 1, nothing
+  written) and the planner step, and greyed out in the builder window, with the reason (Pallan et al. 2007;
+  Habibian et al. 2018; Semerad & Maher 1994) (108).
+- `hh` duplexes are built for A·A pairs only (112); the Hoogsteen duplex and triplex refuse a pyrimidine on
+  strand 1, the purine strand, naming the positions; other mismatches stay warnings (113).
+- New warnings: base pairs without a base-base H-bond (no N/O donor-acceptor pair within 3.5 Å), and link angles
+  more than 5° off C3′–O3′–P 119.7° / O3′–P–O5′ 104.0° (111). Default Watson-Crick builds give neither.
+- With hydrogens, the cytosine of G·C+ Hoogsteen pairs and C+·G-C triples is N3-protonated and written as `CH`,
+  the wwPDB CCD's N3-protonated cytidine (hydrogen `HN3`). MDATK's PDB tools, topology check and preparation
+  read `CH`; the Amber build step says when tleap has no `CH` unit (build without hydrogens, or give a library).
+  Without hydrogens, and in L builds (the CCD has no L form), it stays plain C with a note (114).
 
 ### NBfix19: the paper its values come from is cited
 

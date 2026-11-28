@@ -2420,15 +2420,16 @@ the Amber build step asks for a CH library or a build without hydrogens. Without
 simulation).
 
 How they are built: every nucleotide is the C3'-endo / anti nucleotide of PDB 4JRD (the poly(rA) parallel
-duplex; its coordinates are embedded, PDB data are CC0) carrying the Arnott base, and each partner base
-is placed coplanar on the H-bond donors / acceptors of the two edges (2.9 Å). `hh` is the 4JRD helix
-itself (twist 41.8°, rise 3.79 Å; a poly(A) 10-mer has a phosphorus RMSD of 0.8 Å to 4JRD). For the
-other pairings and the triplexes MDATK fits the helical screw and the backbone torsions that repeat a
-reference level (A·U; A·U-U / A·U-A for the triplexes) with closed O3'–P links and no close contacts; a
-partner strand with other pairs (G·C, G·G, mismatches) is then closed residue by residue (small rigid
-shifts of each nucleoside, H-bonds kept). The Watson-Crick duplex of a triplex is fitted together with
-the third strand (the Arnott A-form duplex leaves no room for it). These are **starting models to be
-minimised**: the parallel and reverse pairings are not A-form RNA, and the notes say how far off the
+duplex; its coordinates are embedded, PDB data are CC0) carrying the Arnott base. `hh` is the 4JRD helix
+itself (twist 41.8°, rise 3.79 Å; a poly(A) 10-mer has a phosphorus RMSD of 0.8 Å to 4JRD). `hoogsteen`
+and the `hoogsteen` triplex take their geometry from RNA triplex crystal structures (PDB 3P22, 4PLX, 6SVS
+and 7JNH: 67 stacked U·A-U / C+·G-C triples, `tools/derive_hoogsteen_geometry.py`): the mean step, the
+partner poses, the base-plane angles and the sugars, fitted with closed O3'–P links, H-bonds of 2.9 Å and
+no close contacts over 12 levels. They have twist ≈ 30–31°, rise 3.2–3.3 Å and base planes 3.3–3.5 Å apart
+(crystals: 30.7°, 2.9–3.0 Å, 3.3 Å); uniform G·C+ / C+·G-C helices have their own fit. Levels with other
+pairs (G·C+ among A·U, mismatches) are then closed by small rigid moves of each level (pairs kept, the
+stacking of each step held), solved to convergence, so the model is the same on every machine (within
+0.001 Å). These are **starting models to be minimised**, and the notes say how far off the
 model is — O3'–P link range and gaps, link angles more than 5° off C3'–O3'–P 119.7° / O3'–P–O5' 104.0°,
 heavy-atom contacts closer than 2.4 Å, the H-bond distances, base pairs without a base-base H-bond, the
 mismatches and the mean backbone torsions of each strand next to the 4JRD values. Long mixed sequences
@@ -3478,11 +3479,10 @@ installed, updated and removed in a temporary data folder next to files MDATK di
   `mdatk/workflows/dictstep.py`.
 - The CCD files of 0A / 0C / 0G / 0U describe the D enantiomer in their SMILES, InChI and ideal
   coordinates; only their chirality restraints are L. MDATK's dictionary step uses its own L SMILES.
-- The parallel, Hoogsteen and reverse-Hoogsteen helices and the triplexes are clash-free starting
-  models, not fibre models: their helix parameters are fitted so that the backbone closes without close
-  contacts (e.g. reverse-wc twist ≈ 22°, rise ≈ 4.2 Å; triplex rise ≈ 5 Å, so stacked bases are
-  ≈ 4.4 Å apart), and some backbone torsions are unusual. Minimise or restrain them before production
-  MD; long sequences take a few seconds per 10 nt to build.
+- The Hoogsteen and hh helices and the triplexes are clash-free starting models: the Hoogsteen duplex and
+  the triplex follow RNA triplex crystal structures (twist ≈ 30–31°, rise 3.2–3.3 Å), but their backbones
+  are closed by a fit and some torsions are unusual. Minimise or restrain them before production MD; long
+  mixed sequences take several seconds to build (a 24-nt mixed Hoogsteen duplex about 12 s).
 - Ideal helices are starting models: hydrogens, OP3 and G·U (DNA: G·T) wobble placements are idealised,
   the B-DNA phosphates are turned 6° from the fibre model (C3′–O3′–P and P–O5′–C5′ about 3 standard
   deviations off their targets), and a self-complementary duplex fitted into a map may come out with its
