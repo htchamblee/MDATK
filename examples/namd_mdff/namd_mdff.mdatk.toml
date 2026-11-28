@@ -7,9 +7,9 @@ format = "mdatk-project"
 # Version of the project file layout.
 format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
-mdatk_version = "0.1.2"
+mdatk_version = "0.1.3"
 # When the settings were last saved.
-saved = 2026-11-28T17:26:31
+saved = 2026-11-28T21:09:21
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""

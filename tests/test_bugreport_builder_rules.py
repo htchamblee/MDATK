@@ -234,11 +234,15 @@ def test_strained_link_angles_are_reported(monkeypatch):
     notes = []
     text = B.build_helix("UUUUUUUU", pairing="hh", notes=notes)
     s = pt.read_pdb(text)
-    worst = max(angle(r1.coords()["C3'"], r1.coords()["O3'"], r2.coords()["P"])
-                for seg in s.segments for r1, r2 in zip(seg, seg[1:]))
-    assert worst > 124.7
+    links = [(r1.coords(), r2.coords()) for seg in s.segments for r1, r2 in zip(seg, seg[1:])]
+    c3op = [angle(a["C3'"], a["O3'"], b["P"]) for a, b in links]
+    o3po5 = [angle(a["O3'"], b["P"], b["O5'"]) for a, b in links]
+    assert max(c3op) > 124.7
+    strained = sum(abs(x - 119.7) > 5 for x in c3op) + sum(abs(x - 104.0) > 5 for x in o3po5)
     found = warnings(notes, "strained link angle(s)")
-    assert len(found) == 1 and "C3'-O3'-P 119.7 ± 5°" in found[0] and f"{worst:.1f}°" in found[0]
+    # every strained angle is counted (the warning lists the first ones by name)
+    assert len(found) == 1 and "C3'-O3'-P 119.7 ± 5°" in found[0]
+    assert found[0].startswith(f"WARNING: {strained} strained link angle(s)")
     hb = warnings(notes, "without a base-base H-bond")
     assert len(hb) == 1 and hb[0].startswith("WARNING: 8 base pair(s)")
     # the check itself, on an ideal strand with one link bent

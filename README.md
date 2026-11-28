@@ -27,7 +27,7 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ## Contents
 
-- [What's new in 0.1.2](#whats-new-in-012)
+- [What's new in 0.1.3](#whats-new-in-013)
 - [Installation](#installation)
   - [Stand-alone downloads (no Python needed)](#stand-alone-downloads-no-python-needed)
   - [Installing from source](#installing-from-source)
@@ -82,7 +82,22 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ---
 
-## What's new in 0.1.2
+## What's new in 0.1.3
+
+- **Watson-Crick A-RNA helices with a crystal-derived repeat unit.** The Arnott fibre helix put each base
+  0.3 Å too close to the sugar before it (H2′…H6/H8 1.57–1.70 Å with hydrogens). The builder now uses a unit
+  derived from 13 RNA duplex crystal structures at 0.95–1.2 Å: twist 33.25°, rise 2.655 Å, H2′…H6/H8
+  2.18 / 2.33 Å as in the crystals, no close contacts. Every RNA helix the builder writes changes.
+- **Stacked Hoogsteen duplexes and pyrimidine-motif triplexes** from RNA triplex crystal structures (PDB 3P22,
+  4PLX, 6SVS, 7JNH): twist ≈ 30–31°, rise 3.2–3.3 Å, base planes 3.3–3.5 Å apart (before: 3.9–5.3 Å), the
+  same model on every machine.
+- **Forms RNA is not known to adopt are refused** (`reverse-wc`, `reverse-hoogsteen`, the purine-motif
+  triplex), `hh` builds A·A only, and the Hoogsteen kinds need purines on strand 1. Builds warn of pairs
+  without a base-base H-bond and of strained link angles. With hydrogens, C+ is written as the CCD's `CH`.
+- **NBfix19's values are cited to the paper they come from** (Mlýnský et al., JCTC 2026; source record in
+  [docs/NBFIX19.md](docs/NBFIX19.md)).
+
+### Also new in 0.1.2
 
 - **Fixes of an external bug report on 0.1.1** (106 items, MDATK-BUG-001 to 106; 103 fixed, 3 by design). Every
   fix was reproduced first and has a regression test; the full list is in [CHANGELOG.md](CHANGELOG.md).
