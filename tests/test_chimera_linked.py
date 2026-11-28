@@ -41,14 +41,16 @@ def ter_count(text):
 
 # --- off: as before -------------------------------------------------------------------------------------
 
-# sha256 of the PDB text and the notes that MDATK 0.0.17 wrote for these builds (before the option existed)
+# sha256 of the PDB text and the notes that MDATK 0.0.17 wrote for these builds (before the option existed); the RNA
+# builds re-recorded for 0.1.3, whose Watson-Crick A-RNA segments are the crystal-derived unit of MDATK-BUG-115
+# (0.0.17-0.1.2: 4661b746... and 48c45ed8...), with the option off as before
 BEFORE = [
     ("D-DNA:GCA 3'-5' L-DNA:GCA", {"scheme": "amber"},
      "a876d631fcbb5e6dec702d7f0aa645defb10752b99934b442136d02188da0109"),
     ("D-RNA:GC 5'-3' L-RNA:GC", {"hydrogens": True},
-     "4661b7462163d9665b67d5d3addad4604b6b193d38148c0dfb75521fad02447f"),
+     "391e9cc4eba183f59d0b9ff3fa42ecff3862ffc21896f7ef7da869d94044153d"),
     ("D:GC 3'-3' L:GC", {"scheme": "amber", "chains": "P,Q,R,S"},
-     "48c45ed8a1aa53bf2db44b4b23b0393c0810532b9394036b4a3beb10b2a4a6a2"),
+     "49cd431b32bee3bf4da713dffc7a1d62944124ac9d4b166544a11f93569caa8d"),
 ]
 
 

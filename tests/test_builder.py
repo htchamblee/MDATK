@@ -1055,14 +1055,18 @@ def test_closed_strands_keep_the_pair_geometry(pairing, motif, seq):
 
 @pytest.mark.usefixtures("unrefused")
 def test_contact_report_includes_hydrogens_and_close_heavy_atoms():
-    """Finding 4: the report checked heavy atoms below 2.4 Å only.  The Arnott A-form has H2'(i)-H6/H8(i+1)
-    of about 1.6 Å, which the report now lists; a C2'(i)-C5'(i+1) contact of 2.7 Å is listed too."""
+    """Finding 4: the report checked heavy atoms below 2.4 Å only.  The Arnott A-form had H2'(i)-H6/H8(i+1)
+    of about 1.6 Å (MDATK-BUG-115; the crystal-derived unit 2.2-2.3 Å, no contact), which the report now lists
+    (here put back: H2' of residue 1 1.6 Å from H8 of residue 2); a C2'(i)-C5'(i+1) contact of 2.7 Å is listed too."""
     s = pt.read_pdb(B.build_helix("GGCAUC", partner="none", hydrogens=True))
     residues = list(s.residues())
     labels = [r.label for r in residues]
     bases = [pt.parse_residue_name(r.name).base for r in residues]
     res_atoms = [[(a.name, np.array(a.xyz)) for a in r.atoms] for r in residues]
     segments = [list(range(len(residues)))]
+    assert B._close_contacts(res_atoms, segments, bases) == []
+    h8 = dict(res_atoms[1])["H8"]
+    res_atoms[0] = [(n, h8 + 1.6 * B._unit(x - h8) if n == "H2'" else x) for n, x in res_atoms[0]]
     found = B._close_contacts(res_atoms, segments, bases)
     assert any({a[1], b[1]} in ({"H2'", "H6"}, {"H2'", "H8"}) and what.startswith("H-H") and d < 2.0
                for d, what, a, b in found)

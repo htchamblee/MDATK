@@ -306,7 +306,9 @@ def test_occupancy_and_contour(tmp_path):
     assert occ == 0.0 and outside > 0  # atoms outside the map count as not in density
     near = ensemble.map_values(dmap, ensemble.heavy_atom_coords(keyed, ensemble.parse_selection("A:4-7")),
                                "nearest")
-    assert np.allclose(near, inside, atol=0.25 * np.nanmax(inside))
+    # within 0.3 of the largest value (1 Å voxels at 4 Å resolution: 0.27 on the crystal-derived A-form of
+    # MDATK-BUG-115, 0.245 on the Arnott fiber helix)
+    assert np.allclose(near, inside, atol=0.3 * np.nanmax(inside))
     assert ensemble.contour_level(np.array([np.nan])) is None
 
 

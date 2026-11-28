@@ -217,8 +217,8 @@ class BuilderWindow(Gtk.Window):
         self.na = W.combo(NA_LABELS)
         self.na.set_active_id("rna")
         self.na.connect("changed", lambda *_: self._on_na())
-        f.add("Nucleic acid", self.na, "RNA: the Arnott A-form, every pairing and the triplexes; DNA: the Arnott "
-              "B-form, Watson-Crick duplexes and single strands")
+        f.add("Nucleic acid", self.na, "RNA: the A-form (crystal-derived), every pairing and the triplexes; DNA: the "
+              "Arnott B-form, Watson-Crick duplexes and single strands")
         self.seq = W.entry("e.g. GGCAUCGAUGCC", "Strand 1, 5'->3' (RNA: T is read as U; DNA: U is read as T)")
         f.add("Sequence (5'->3')", self.seq)
         self.partner_mode = W.combo(PARTNER_LABELS)
@@ -277,8 +277,9 @@ class BuilderWindow(Gtk.Window):
         self.helix_out = W.file_chooser_button("Output PDB", Gtk.FileChooserAction.SAVE, patterns=[PDB_FILES])
         o.add("Output PDB", self.helix_out)
         box.pack_start(W.frame("Output", o), False, False, 0)
-        box.pack_start(W.hint(f"RNA, Watson-Crick: Arnott A-RNA fiber geometry, C3'-endo sugars, 11 bp per turn "
-                              f"(twist {builder.TWIST:.1f}°, rise {builder.RISE:.2f} Å). Other pairings and "
+        box.pack_start(W.hint(f"RNA, Watson-Crick: an A-RNA unit from high-resolution crystal structures (Arnott "
+                              f"bases), C3'-endo sugars, 10.8 bp per turn (twist {builder.TWIST:.2f}°, rise "
+                              f"{builder.RISE:.3f} Å). Other pairings and "
                               "triplexes: the PDB 4JRD nucleotide with fitted helices and backbones (starting "
                               "models: minimise; the report lists link gaps, clashes and mismatches). DNA: Arnott "
                               "B-DNA fiber geometry, C3'-exo sugars, 10 bp per turn (twist "

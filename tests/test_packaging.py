@@ -499,9 +499,10 @@ def test_rnado_art_keeps_the_a_form_geometry():
     model = art.load_model(art.SEQUENCE)
     p = model.trace[0][:-1]  # the P atoms of strand 1, 5'->3'
     phi = np.degrees(np.unwrap(np.arctan2(p[:, 1], p[:, 0])))
-    # right-handed: 5'->3' runs down (-z) turning clockwise seen from above, 32.7 degrees and 2.81 A a step
-    assert np.diff(phi) == pytest.approx(-32.7, abs=0.05)
-    assert np.diff(p[:, 2]) == pytest.approx(-2.81, abs=0.01)
+    # right-handed: 5'->3' runs down (-z) turning clockwise seen from above, 33.25 degrees and 2.655 A a step (the
+    # builder's crystal-derived A-RNA screw, MDATK-BUG-115; the Arnott fiber's was 32.7 degrees, 2.81 A)
+    assert np.diff(phi) == pytest.approx(-33.25, abs=0.05)
+    assert np.diff(p[:, 2]) == pytest.approx(-2.655, abs=0.01)
     funnel = art.Funnel(*model.z_range)
     q = funnel.apply(p)
     assert np.arctan2(q[:, 1], q[:, 0]) == pytest.approx(np.arctan2(p[:, 1], p[:, 0]))
@@ -514,10 +515,10 @@ def test_rnado_art_keeps_the_a_form_geometry():
     assert ((off_axis > 4.0) & (off_axis < 6.0)).all()
     c1 = model.c1[0] - model.c1[1][::-1]
     tilt = np.degrees(np.arcsin(np.abs(c1[:, 2]) / np.linalg.norm(c1, axis=1)))
-    assert ((tilt > 14) & (tilt < 24)).all()
+    assert ((tilt > 12) & (tilt < 24)).all()  # C1'-C1' 13.5 degrees (crystal 13.3 +- 0.9; Arnott fiber 19)
 
-    # along a vertical line on the near side the P ribbons leave the narrow major groove (11.3 A) and the
-    # wide minor groove (19.6 A) between them, as VIEW_AZIMUTH documents
+    # along a vertical line on the near side the P ribbons leave the narrow major groove (10.8 A) and the
+    # wide minor groove (17.9 A) between them, as VIEW_AZIMUTH documents (Arnott fiber: 11.3 / 19.6 A)
     near = math.radians(90 - art.VIEW_AZIMUTH)
     crossings = []
     for strand in model.trace:
@@ -527,5 +528,5 @@ def test_rnado_art_keeps_the_a_form_geometry():
         crossings += list(s[:-1][hit][:, 2])
     gaps = np.diff(sorted(crossings))
     assert len(gaps) >= 3
-    assert all(abs(g - 11.3) < 0.6 or abs(g - 19.6) < 0.6 for g in gaps)
-    assert any(abs(g - 11.3) < 0.6 for g in gaps) and any(abs(g - 19.6) < 0.6 for g in gaps)
+    assert all(abs(g - 10.8) < 0.6 or abs(g - 17.9) < 0.6 for g in gaps)
+    assert any(abs(g - 10.8) < 0.6 for g in gaps) and any(abs(g - 17.9) < 0.6 for g in gaps)

@@ -230,7 +230,9 @@ def test_dssr_hydrogen_bonds_give_the_same_phosphate_contacts_as_the_geometry(tm
         return sorted((r["kind"], r["atoms"]) for r in rr if r["kind"] in ("bph", "ohph"))
 
     geo, _ = interfaces.interface_records(s, side_a, side_b, engine="builtin", hbond=3.3)  # stand-in's cut
-    assert hb(geo) == [("ohph", "O2'@C:2 OP1@A:3"), ("ohph", "O2'@C:2 OP2@A:3"), ("ohph", "O2'@C:3 OP1@A:4")]
+    # (the contacts of this packing of the crystal-derived A-form helices, MDATK-BUG-115; three on the Arnott fiber's)
+    assert hb(geo) == [("ohph", "O2'@C:1 OP1@A:2"), ("ohph", "O2'@C:2 OP1@A:3"), ("ohph", "O2'@C:2 OP2@A:3"),
+                       ("ohph", "O2'@C:3 OP1@A:4")]
     for style in ("v1", "v2"):  # atom ids 'O2'@A.G2' and 'A.G2@O2''
         monkeypatch.setenv("FAKE_DSSR_STYLE", style)
         rows, _ = interfaces.interface_records(s, side_a, side_b, engine="dssr", dssr_exe=exe)

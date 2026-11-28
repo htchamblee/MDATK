@@ -2,15 +2,22 @@
 that keep the glycosidic frame, and rigid-body fitting of a model into a density map.
 
 Ideal helices (:func:`build_helix`)
-    Every nucleotide is the Arnott A-RNA fiber monomer (Arnott, Hukins & Dover 1972; the ``$ARNA``
-    "ARNOTT ARNA MONOMER UNIT" of AmberTools' ``dat/leap/parm/nucgen.dat``, the fiber table of NAB /
-    LEaP's nucgen), embedded below in its cylindrical coordinates (r, phi, z): C3'-endo sugars
-    (pseudorotation phase about 14 degrees), chi about -166 degrees, 11 residues per turn (twist 32.7
-    degrees, rise 2.81 A).  Residue k of a strand is the monomer turned by -k * 32.7 degrees about the
-    helix axis (z) and moved by -k * 2.81 A, so strand 1 runs 5'->3' towards -z; the partner strand
-    is the two-fold image about the x axis (the fiber dyad), which gives Watson-Crick pairs with
-    C1'-C1' 10.9 A and O3'-P links of 1.59 A on both strands.  The nucgen table has no hydrogens on
-    carbon and no hydroxyl hydrogens; with ``hydrogens=True`` every hydrogen is placed from ideal
+    Every nucleotide is an A-RNA repeat unit derived from high-resolution crystal structures
+    (``tools/derive_arna_unit.py``: the 95 Watson-Crick paired, stacked steps of 13 RNA duplexes at
+    0.95-1.2 A; the mean nucleotide on the screw that fits them best, regularised to their mean bond
+    geometry), embedded below in cylindrical coordinates (r, phi, z, ``_WC_BACKBONE``) with the bases
+    of the Arnott A-RNA fiber monomer (Arnott, Hukins & Dover 1972; the ``$ARNA`` "ARNOTT ARNA MONOMER
+    UNIT" of AmberTools' ``dat/leap/parm/nucgen.dat``) moved rigidly onto it: C3'-endo sugars
+    (pseudorotation phase about 13 degrees, amplitude 44), chi about -160 degrees, 10.8 residues per
+    turn (twist 33.25 degrees, rise 2.655 A).  Residue k of a strand is the monomer turned by -k * 33.25
+    degrees about the helix axis (z) and moved by -k * 2.655 A, so strand 1 runs 5'->3' towards -z; the
+    partner strand is the two-fold image about the x axis (the dyad), which gives Watson-Crick pairs with
+    C1'-C1' 10.63 A (propeller about -16 degrees) and O3'-P links of 1.60 A on both strands, and
+    C2'(i)-C6/C8(i+1) 3.79 / 3.91 A, H2'(i)-H6/H8(i+1) 2.18 / 2.33 A as in the crystal structures
+    (3.80 +- 0.12 / 3.90 +- 0.19, 2.23 +- 0.15 / 2.30 +- 0.23 A).  The Arnott fiber's own sugar-phosphate
+    backbone and 11-fold screw (twist 32.7 degrees, rise 2.81 A, C1'-C1' 10.9 A) put C6 / C8 of the next
+    nucleotide 0.3 A too close to C2' (H2'-H6/H8 1.57-1.70 A, MDATK-BUG-115).  The unit has no
+    hydrogens; with ``hydrogens=True`` every hydrogen is placed from ideal
     bond geometry (the amino and imino hydrogens too, with the PDB v3 / Amber names).  G-U pairs of
     an explicit partner get an approximate wobble geometry (both bases turned in their plane about
     C1', see ``WOBBLE_TURN``); other mismatches keep the Watson-Crick frame and are reported when
@@ -93,8 +100,10 @@ import numpy as np
 from . import pdbtools
 from .pdbtools import Atom, PDBError, Residue, Structure
 
-TWIST = 32.7  # degrees per residue: 11-fold Arnott A-RNA
-RISE = 2.81  # Å per residue
+# the Watson-Crick A-RNA screw, from high-resolution crystal structures (see _WC_BACKBONE; the Arnott fiber's 11-fold
+# screw was 32.7 degrees, 2.81 Å)
+TWIST = 33.25  # degrees per residue (10.8 residues per turn)
+RISE = 2.655  # Å per residue
 NUCLEIC_ACIDS = ("rna", "dna")  # A-form RNA (every pairing) or B-form DNA (Watson-Crick duplexes, single strands)
 DNA_TWIST = 36.0  # degrees per residue: 10-fold B-DNA (NAB's B-DNA helix)
 DNA_RISE = 3.38  # Å per residue
@@ -114,7 +123,10 @@ class BuildError(PDBError):
 
 # Arnott A-RNA monomer unit in cylindrical coordinates (name, r Å, phi degrees, z Å), copied from the
 # $ARNA block of AmberTools dat/leap/parm/nucgen.dat; names in PDB v3 form (OA/OB -> OP1/OP2 by the
-# D-sugar chirality at P, O1' -> O4').  Base hydrogens of the table are not used (see _hydrogens).
+# D-sugar chirality at P, O1' -> O4').  Base hydrogens of the table are not used (see _hydrogens).  Its bases
+# (with C1') are the bases of every RNA nucleotide the builder makes; the Watson-Crick helix moves them rigidly
+# (_WC_BASE_TURN, _WC_BASE_SHIFT) onto the crystal-derived backbone _WC_BACKBONE, which replaces the fiber's
+# sugar-phosphate backbone (MDATK-BUG-115).
 _BACKBONE = (("P", 8.71, 70.5, -3.75), ("OP1", 9.59, 71.2, -4.94), ("OP2", 7.50, 76.6, -3.80),
              ("O5'", 8.49, 60.1, -3.48), ("C5'", 9.75, 55.8, -3.35), ("C4'", 9.68, 46.9, -3.10),
              ("O4'", 9.15, 45.3, -1.77), ("C3'", 8.86, 41.4, -4.02), ("O3'", 9.54, 40.1, -5.25),
@@ -137,6 +149,21 @@ _BASES = {
 }
 BACKBONE_NAMES = tuple(n for n, *_ in _BACKBONE)
 BASE_NAMES = {b: tuple(n for n, *_ in atoms) for b, atoms in _BASES.items()}
+# The Watson-Crick A-RNA repeat unit (MDATK-BUG-115).  On the Arnott fiber screw C6 / C8 of nucleotide i+1 came 0.3 Å
+# closer to C2' of nucleotide i than in crystal A-RNA (C2'(i)-C6/C8(i+1) 3.47-3.61 Å, H2'(i)-H6/H8(i+1) 1.57-1.70 Å;
+# crystal 3.85 +- 0.17 and 2.25 +- 0.21 Å).  tools/derive_arna_unit.py derives this unit from the 95 Watson-Crick
+# paired, stacked steps (both strands) of 13 RNA duplex crystal structures at 0.95-1.2 Å (tools/arna_unit.json: the
+# entries, residues, means and SDs): the mean nucleotide on the screw (TWIST, RISE) and the dyad that fits the
+# steps best (0.29 Å per atom), then regularised: the Arnott bases with C1' moved rigidly (rotation: axis, degrees;
+# then shift, Å) and the sugar-phosphate backbone (cylindrical coordinates as _BACKBONE), all within 0.08 Å of the
+# mean, at the mean bond lengths and angles of the same nucleotides (O3'-P to the next nucleotide included) and the
+# mean C2'(i)-C6/C8(i+1), C1'-C1' and Watson-Crick H-bond distances
+_WC_BASE_TURN = ((-0.104326, -0.988617, 0.108405), 15.2699)
+_WC_BASE_SHIFT = (-0.4180, -0.1386, -1.1506)
+_WC_BACKBONE = (("P", 9.063, 70.82, -3.307), ("OP1", 10.172, 71.03, -4.288), ("OP2", 7.865, 76.41, -3.562),
+                ("O5'", 8.728, 60.90, -3.063), ("C5'", 9.902, 55.99, -2.891), ("C4'", 9.670, 47.60, -2.498),
+                ("O4'", 8.937, 46.92, -1.250), ("C3'", 8.922, 41.81, -3.434), ("O3'", 9.727, 40.23, -4.571),
+                ("C2'", 8.835, 34.01, -2.512), ("O2'", 10.164, 31.36, -2.300))
 # hydrogens: (name, parent, rule, reference atoms) - see _hydrogens
 _H_RULES = {
     "sugar": (("H5'", "C5'", "ch2", ("O5'", "C4'")), ("H5''", "C5'", "ch2", ("O5'", "C4'")),
@@ -156,9 +183,12 @@ BOND_H = {"ch": 1.09, "ch2": 1.09, "sp2": 1.08, "nh": 1.01, "nh2": 1.01, "oh": 0
 HO2_TORSION = 180.0  # C3'-C2'-O2'-HO2' (degrees), the hydroxyl hydrogen pointing away from O3'
 METHYL_TORSIONS = {"H71": 180.0, "H72": 60.0, "H73": -60.0}  # C4-C5-C7-H (degrees): staggered thymine methyl
 P_OP3 = 1.48  # Å, P-OP3 of a 5'-phosphate (along the bond to the missing previous O3')
-# G-U wobble in the fiber frame: in-plane turns (degrees, about C1' and the base normal N->C4 x N->C8 /
-# N->C2 x N->C6) giving G O6-U N3 2.8 Å and G N1-U O2 3.1 Å (least squares to 2.85 Å on this template)
-WOBBLE_TURN = {"G": -13.3, "U": 11.4}
+# G-U wobble in the Watson-Crick helix frame: in-plane turns (degrees, about C1' and the base normal N->C4 x N->C8 /
+# N->C2 x N->C6), the least squares of G O6-U N3 and G N1-U O2 to 2.85 Å with the heavy atoms of both bases kept
+# 0.05 Å outside the model check's clash distance as DNA_WOBBLE_TURN (unconstrained, -14.1 / 12.1 degrees turn the
+# U's C6 onto its own O5', 2.73 Å): G O6-U N3 2.82 Å, G N1-U O2 2.94 Å (on the Arnott fiber monomer: -13.3 / 11.4
+# degrees, 2.82 / 3.09 Å, outside the clash distance unconstrained)
+WOBBLE_TURN = {"G": -11.8, "U": 8.7}
 GLYCOSIDIC = {"A": ("N9", "C4", "C8"), "G": ("N9", "C4", "C8"), "C": ("N1", "C2", "C6"),
               "U": ("N1", "C2", "C6"), "T": ("N1", "C2", "C6")}
 COMPLEMENT = {"A": "U", "U": "A", "G": "C", "C": "G"}
@@ -223,7 +253,7 @@ _DNA_H_RULES = {
 # (chi -98: C6-O5' 2.60 Å) and onto C2' of its 5' neighbour (C7 2.67 Å), clashes of a model check.  So the fit
 # also keeps the heavy atoms of both bases 0.05 Å outside the model check's clash distance (van der Waals contact
 # - 0.4 Å) from their own sugar-phosphate, the neighbours on both strands and the partner backbone, phosphates as
-# built (DNA_PHOSPHATE_TURN; the A-form's WOBBLE_TURN is outside it as it is): G O6-T N3 2.73 Å, G N1-T O2
+# built (DNA_PHOSPHATE_TURN; the A-form's WOBBLE_TURN is fitted the same way): G O6-T N3 2.73 Å, G N1-T O2
 # 3.14 Å, at most 0.29 Å off
 DNA_WOBBLE_TURN = {"G": -10.1, "T": 3.5}
 DNA_COMPLEMENT = {"A": "T", "T": "A", "G": "C", "C": "G"}
@@ -310,12 +340,16 @@ def _dna_phosphate() -> Tuple[Tuple[str, Tuple[float, float, float]], ...]:
 
 @lru_cache(maxsize=None)
 def _template(base: str, na: str = "rna") -> Tuple[Tuple[str, Tuple[float, float, float]], ...]:
-    """The monomer of ``base`` in the helix frame: heavy atoms, then hydrogens (cached, read-only); DNA with the
-    turned phosphate of :func:`_dna_phosphate`."""
-    backbone, bases = (_DNA_BACKBONE, _DNA_BASES) if na == "dna" else (_BACKBONE, _BASES)
-    heavy = {n: _cartesian(r, p, z) for n, r, p, z in backbone + bases[base]}
+    """The monomer of ``base`` in the helix frame: heavy atoms, then hydrogens (cached, read-only); RNA the
+    Watson-Crick A-RNA unit (``_WC_BACKBONE``), DNA with the turned phosphate of :func:`_dna_phosphate`."""
     if na == "dna":
+        heavy = {n: _cartesian(r, p, z) for n, r, p, z in _DNA_BACKBONE + _DNA_BASES[base]}
         heavy.update((n, np.array(x)) for n, x in _dna_phosphate())
+    else:  # the crystal-derived backbone and the Arnott base (with C1') moved onto it
+        turn, shift = _turn_matrix(np.array(_WC_BASE_TURN[0]), _WC_BASE_TURN[1]), np.array(_WC_BASE_SHIFT)
+        arnott = {n: _cartesian(r, p, z) @ turn.T + shift for n, r, p, z in _BACKBONE[-1:] + _BASES[base]}
+        backbone = {n: _cartesian(r, p, z) for n, r, p, z in _WC_BACKBONE}
+        heavy = {n: backbone[n] if n in backbone else arnott[n] for n in BACKBONE_NAMES + BASE_NAMES[base]}
     hyd = _hydrogens(heavy, base, na)
     return tuple((n, tuple(x)) for n, x in list(heavy.items()) + list(hyd.items()))
 
@@ -821,7 +855,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
 
     ``partner``: 'auto' (the partners of ``pairing``: the Watson-Crick complement for wc), 'none' or the
     partner sequence 5'->3' (same length; mismatches and G·U wobbles allowed).  ``pairing`` (``PAIRINGS``):
-    'wc' (default) the antiparallel Arnott A-form duplex; 'hoogsteen' (cis WC/Hoogsteen, strand 1 the purine
+    'wc' (default) the antiparallel A-form duplex (crystal-derived unit); 'hoogsteen' (cis WC/Hoogsteen, strand 1 the purine
     strand: A, G only) and 'hh' (trans Hoogsteen/Hoogsteen A·A as PDB 4JRD: A·A only) are parallel duplexes;
     see :func:`_helix_strands`.  ``triplex`` 'hoogsteen' adds a third strand (``third``: 'auto' or 5'->3') on
     the Hoogsteen edge of the strand-1 purines of the Watson-Crick duplex.  Forms RNA is not known to adopt
@@ -963,7 +997,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
         s.header.append(f"REMARK 951 STRAND {chain1} {seq}")
     elif not rebuilt:
         s.header = [f"REMARK 951 MDATK IDEAL A-FORM RNA ({hand}), {what}",
-                    f"REMARK 951 ARNOTT A-RNA FIBER MONOMER, TWIST {TWIST:.1f} DEG, RISE {RISE:.2f} A, "
+                    f"REMARK 951 CRYSTAL A-RNA MONOMER, TWIST {TWIST:.2f} DEG, RISE {RISE:.3f} A, "
                     f"HELIX AXIS Z",
                     f"REMARK 951 STRAND {chain1} {seq}"]
     else:
@@ -1639,7 +1673,7 @@ _REPORT_LIMITS = _limit_matrix(CONTACT_REPORT)
 
 @lru_cache(maxsize=None)
 def _residue_graph(base: str) -> Tuple[Dict[str, int], np.ndarray]:
-    """Atom index and bond-path lengths (99: none) of a nucleotide with its hydrogens (Arnott template)."""
+    """Atom index and bond-path lengths (99: none) of a nucleotide with its hydrogens (the template's bonds)."""
     t = template(base, hydrogens=True)
     names = list(t)
     xyz = np.array([t[n] for n in names])
@@ -2743,8 +2777,8 @@ def add_commands(sub) -> list:
     h.add_argument("--partner", default="auto", help="auto (Watson-Crick complement), none (single strand) or "
                    "the partner sequence 5'->3' (same length; mismatches / G·U, DNA: G·T allowed)")
     h.add_argument("--na", "--nucleic-acid", dest="na", choices=NUCLEIC_ACIDS, default="rna",
-                   help="rna: the Arnott A-form (default); dna: the Arnott B-form (Watson-Crick duplex or single "
-                        "strand; U is read as T)")
+                   help="rna: the A-form (default; crystal-derived unit); dna: the Arnott B-form (Watson-Crick "
+                        "duplex or single strand; U is read as T)")
     h.add_argument("--chirality", choices=("D", "L"), default="D", help="D (right-handed) or L (mirror image)")
     h.add_argument("--pairing", choices=PAIRINGS, default="wc", help="wc: antiparallel Watson-Crick A-form "
                    "(default; DNA: B-form, its only pairing); hoogsteen (cis WC/Hoogsteen, parallel; strand 1 the "
