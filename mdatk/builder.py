@@ -1410,7 +1410,10 @@ def _core_template(base: str) -> Tuple[Tuple[str, Tuple[float, float, float]], .
     from .spatial import kabsch
 
     jrd = {n: _cartesian(r, p, z) for n, r, p, z in _JRD_NUCLEOTIDE}
-    arn = template(base, hydrogens=False)
+    # the Arnott base (and C1') from the unchanged fiber tables, not template(): the non-WC kinds use the Arnott
+    # base on the 4JRD nucleotide, independent of the Watson-Crick A-RNA repeat unit (whose rigidly moved base
+    # differs from it by rounding only, which their fits would carry into every coordinate)
+    arn = {n: _cartesian(r, p, z) for n, r, p, z in _BACKBONE + _BASES[base]}
     old, new = ["C1'"] + list(GLYCOSIDIC["A"]), ["C1'"] + list(GLYCOSIDIC[base])
     rot, mc, rc = kabsch(np.array([arn[a] for a in new]), np.array([jrd[a] for a in old]),
                          np.array([2.0, 2.0, 1.0, 1.0]))
