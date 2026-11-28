@@ -414,7 +414,35 @@ def literal(value, digits=5):
     return repr(value)
 
 
+def refit(kind: str, rounds: int = 40) -> Tuple[float, ...]:
+    """The builder's helix fit of ``kind`` (builder._solve_fit with the constants now in builder.py) from
+    several starts (the stored _HELIX_START, the experimental helix with A-form and with trans-gamma
+    strand-1 backbones), each repeated until it no longer moves; the parameters of the lowest cost."""
+    n_s = len(B._HELICES[kind])
+    starts = [np.array(B._HELIX_START[kind], dtype=float)]
+    for gamma in (58.0, 100.0, 180.0):
+        starts.append(np.concatenate([np.zeros(6 * n_s), [0.0, gamma, 174.0] + [0.0, 58.0, 174.0] * (n_s - 1)]))
+    best = None
+    for k, p in enumerate(starts):
+        cost = math.inf
+        for _ in range(rounds):
+            new, c = B._solve_fit(kind, p)
+            done = np.abs(new - p).max() < 1e-4
+            p, cost = new, c
+            if done:
+                break
+        screw = B._unpack_fit(kind, p)[0]
+        print(f"# {kind} start {k}: cost {cost:.4f}, twist {screw.twist:.2f}°, rise {screw.rise:.3f} Å")
+        if best is None or cost < best[0] - 1e-6:
+            best = (cost, p)
+    return tuple(round(float(v), 4) for v in best[1])
+
+
 if __name__ == "__main__":
+    if "--fit" in sys.argv:  # the helix fits of builder.EXPERIMENTAL_KINDS (from the constants in builder.py)
+        for kind in B.EXPERIMENTAL_KINDS:
+            print(f"    {kind!r}: {refit(kind)},")
+        sys.exit(0)
     constants = report(sys.argv[1] if len(sys.argv) > 1 else ".")
     print("\n_EXPERIMENT = {")
     for kind, v in constants.items():
