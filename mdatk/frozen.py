@@ -1,4 +1,4 @@
-"""Support for the stand-alone builds (PyInstaller: Linux AppImage, Windows).
+"""Support for the stand-alone builds (PyInstaller: Linux AppImage, Windows, macOS).
 
 From a source checkout or a pip installation every function here is a no-op or
 returns ``None`` (except :func:`child_env` in RNAdo started by the analysis
@@ -8,6 +8,8 @@ window, below).  In a frozen build:
   imported) puts the bundled tools folder (FFmpeg) at the front of ``PATH``,
   so the bundled FFmpeg is found before one on ``PATH``, and gives programs
   started later the library path the user had before the bundle changed it.
+  On macOS it also sets ``DYLD_LIBRARY_PATH`` so the bundle's ``.dylib`` files
+  are found (GTK 3 / PyGObject / their dependencies).
 * :func:`child_env` is the environment for external programs (generated
   scripts, the file manager): the bundle's GTK / GObject-introspection
   settings point into the bundle and must not leak into the user's programs.
@@ -103,6 +105,22 @@ def setup() -> None:
             os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
         else:
             del os.environ["LD_LIBRARY_PATH"]
+    # macOS: set DYLD_LIBRARY_PATH so the bundle's .dylib files (GTK 3, PyGObject, ... ) are found.
+    # The bootloader on macOS already sets it up, but we re-add it for programs started from MDATK
+    # (generated scripts, external tools) and for the case the launcher script did not set it.
+    if sys.platform == "darwin":
+        bundle = bundle_dir()
+        if bundle:
+            internal = os.path.join(bundle, "_internal")
+            if os.path.isdir(internal):
+                current_dyld = os.environ.get("DYLD_LIBRARY_PATH", "")
+                if not _inside(internal, current_dyld.split(os.pathsep)[0] if current_dyld else "") and \
+                        internal not in (p for p in current_dyld.split(os.pathsep) if p):
+                    os.environ["DYLD_LIBRARY_PATH"] = (
+                        internal + os.pathsep + current_dyld if current_dyld else internal
+                    )
+            # GTK_DATA_PREFIX: tell GTK 3 where the bundle root is (needed for the Cocoa backend).
+            os.environ.setdefault("GTK_DATA_PREFIX", bundle)
     # The builds leave the optional netCDF4 out (scipy reads and writes Amber NetCDF);
     # MDAnalysis would warn about it on every start.
     amber_log = logging.getLogger("MDAnalysis.coordinates.AMBER")

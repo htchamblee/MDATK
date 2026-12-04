@@ -1,22 +1,22 @@
 # -*- mode: python -*-
-# PyInstaller spec of the stand-alone MDATK builds (Linux AppImage and Windows).
+# PyInstaller spec of the stand-alone MDATK builds (Linux AppImage, Windows, macOS).
 #
 #   pyinstaller --noconfirm --distpath DIST --workpath WORK packaging/mdatk.spec
 #
 # Produces the folder DIST/mdatk with
 #   mdatk      the command line interface (console program)
-#   mdatk-gui  Windows only: the GTK 3 interface without a console window, same as "mdatk gui"
-#              (on Linux the AppImage's AppRun starts "mdatk gui")
-#   rnado-gui  RNAdo, the workflow planner, as a program of its own (no console window on Windows):
-#              "rnado-gui [PROJECT] [ARGS]" = "python -m mdatk.gui.rnado [PROJECT] [ARGS]"; the
-#              analysis window starts it from here (mdatk.gui.launch.rnado_command)
+#   mdatk-gui  GTK 3 interface without a console window on Windows and macOS (same as "mdatk gui");
+#              on Linux the AppImage's AppRun starts "mdatk gui"
+#   rnado-gui  RNAdo, the workflow planner, as a program of its own (no console window on Windows
+#              and macOS): "rnado-gui [PROJECT] [ARGS]" = "python -m mdatk.gui.rnado [PROJECT] [ARGS]";
+#              the analysis window starts it from here (mdatk.gui.launch.rnado_command)
 # All three share one Analysis, so the bundle holds every library once. The RNAdo logo and icons
 # (mdatk/assets) are bundled as package data. The build scripts then add FFmpeg
 # (DIST/mdatk/_internal/tools) and the licence notices.
 #
 # Environment:
-#   MDATK_ICON_DIR       folder with mdatk.ico and rnado.ico (Windows program icons), from
-#                        packaging/make_icon.py
+#   MDATK_ICON_DIR       folder with mdatk.ico and rnado.ico (Windows program icons), or PNGs for macOS
+#                        from packaging/make_icon.py
 #   MDATK_NO_BARNABA=1   build without the barnaba base-pair engine
 #   MDATK_NO_TRIM=1      keep everything PyInstaller collects (to measure what trimming saves)
 import os
@@ -29,13 +29,18 @@ from trim import EXCLUDES, keep_entry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 TRIM = not os.environ.get("MDATK_NO_TRIM")
 
 
 def program_icon(name):
-    """The .ico of a Windows program (MDATK_ICON_DIR); None elsewhere or when it was not made."""
+    """The .ico of a Windows program or .png of a macOS program (MDATK_ICON_DIR); None when it was not made."""
     path = os.path.join(os.environ.get("MDATK_ICON_DIR", ""), name)
-    return path if WINDOWS and os.path.isfile(path) else None
+    if WINDOWS and os.path.isfile(path):
+        return path
+    if MACOS and os.path.isfile(path):
+        return path
+    return None
 
 
 ICON = program_icon("mdatk.ico")
@@ -138,6 +143,20 @@ exes.append(EXE(
     console=False,
     icon=RNADO_ICON,
 ))
+# macOS: mdatk-gui is a GUI program (no console window), like on Windows
+if MACOS:
+    exes.append(EXE(
+        pyz,
+        scripts_for("mdatk-gui"),
+        [],
+        exclude_binaries=True,
+        name="mdatk-gui",
+        debug=False,
+        strip=False,
+        upx=False,
+        console=False,
+        icon=ICON,
+    ))
 
 coll = COLLECT(
     *exes,

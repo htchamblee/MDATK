@@ -1,4 +1,4 @@
-# Stand-alone builds of MDATK: Linux AppImage and Windows 10/11 x64 (beta).
+# Stand-alone builds of MDATK: Linux AppImage, Windows 10/11 x64 (beta) and macOS 13+ (beta).
 #
 # - Push of a tag v* (e.g. v0.0.4.1, also made by publishing a release with a new tag): builds
 #   both, tests them and attaches them to the GitHub release for the tag (created if needed).
@@ -195,10 +195,80 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  macos-intel:
+    name: macOS Intel x86_64
+    runs-on: macos-13
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Homebrew dependencies
+        run: |
+          brew install gtk+3 pygobject3 pkg-config cairo adwaita-icon-theme file
+
+      - name: Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pyinstaller mdtraj future
+          python3 -m pip install --no-deps barnaba
+          python3 -m pip list
+
+      - name: Build the macOS bundle
+        run: |
+          python3 packaging/macos/build_macos.sh --out dist
+
+      - name: Smoke test
+        run: |
+          python3 packaging/smoke_test.py dist/MDATK-*-darwin-x86_64/mdatk --work smoke \
+            --render --bundled-ffmpeg --barnaba
+
+      - name: Upload the macOS Intel build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mdatk-macos-intel
+          path: dist/MDATK-*-darwin-x86_64/
+          if-no-files-found: error
+          compression-level: 0
+
+  macos-arm64:
+    name: macOS Apple Silicon arm64
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Homebrew dependencies
+        run: |
+          brew install gtk+3 pygobject3 pkg-config cairo adwaita-icon-theme file
+
+      - name: Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pyinstaller mdtraj future
+          python3 -m pip install --no-deps barnaba
+          python3 -m pip list
+
+      - name: Build the macOS bundle
+        run: |
+          python3 packaging/macos/build_macos.sh --out dist
+
+      - name: Smoke test
+        run: |
+          python3 packaging/smoke_test.py dist/MDATK-*-darwin-arm64/mdatk --work smoke \
+            --render --bundled-ffmpeg --barnaba
+
+      - name: Upload the macOS ARM build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mdatk-macos-arm64
+          path: dist/MDATK-*-darwin-arm64/
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: GitHub release
     # tags only, and only when every build and test passed: no half-empty releases
-    needs: [appimage, rhel9, ubuntu2204, windows]
+    needs: [appimage, rhel9, ubuntu2204, windows, macos-intel, macos-arm64]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -234,6 +304,17 @@ jobs:
             echo "(installer) or \`MDATK-${version}-windows-x64.zip\` (unzip, run \`mdatk-gui.exe\`)."
             echo "The generated workflow scripts are bash scripts: run them on Linux, a cluster or in WSL."
             echo "Only the automated smoke test (CLI demo, analysis and video on a CI machine) has passed."
+            echo
+            echo "**macOS 13+ (Intel \& Apple Silicon) - beta**: `MDATK-${version}-darwin-x86_64` and `MDATK-${version}-darwin-arm64` (flat bundle folders)."
+            echo "Run `mdatk-gui`, `rnado-gui` or `mdatk <command>` from the bundle folder."
+            echo "No Homebrew or Python environment needed at runtime."
+            echo "Smoke-tested (CLI, video) on GitHub Actions macos-13 and macos-14 runners."
+            echo
+            echo "**macOS usage**: unzip the bundle and run the launcher scripts (`mdatk-gui`, `rnado-gui`,"
+            echo "  `mdatk <command>`), or add them to your PATH."
+            echo "  `ln -s \$(pwd)/MDATK-*/mdatk-gui ~/bin/mdatk-gui`"
+            echo "  `ln -s \$(pwd)/MDATK-*/rnado-gui ~/bin/rnado`"
+            echo "  `ln -s \$(pwd)/MDATK-*/mdatk ~/bin/mdatk`"
             echo
             echo "Licences: MDATK is GPL v3. The builds include third-party software (Python, GTK 3,"
             echo "NumPy, SciPy, Matplotlib, MDAnalysis, Barnaba, a GPL build of FFmpeg ...); their"

@@ -10,7 +10,8 @@ Writes ``DIST/mdatk/licenses/``:
   distribution (found through PyInstaller's module lists in the work folder)
 * ``system/<package>/``: copyright files of bundled system libraries (Debian /
   Ubuntu: ``dpkg -S`` and ``/usr/share/doc/<pkg>/copyright``; RHEL / Rocky: ``rpm -qf``
-  and ``rpm -qL``; MSYS2: ``pacman -Qo`` and ``share/licenses/<pkg>``)
+  and ``rpm -qL``; MSYS2: ``pacman -Qo`` and ``share/licenses/<pkg>``; macOS/Homebrew:
+  ``brew ls --files`` and ``brew info --json=v1``)
 * ``ffmpeg/``: FFmpeg's licence and where its source code is
 * ``THIRD_PARTY_NOTICES.txt``: one line per component with its licence
 
@@ -166,6 +167,21 @@ def _pacman_owner(path: str) -> Optional[str]:
     return out.splitlines()[0] if out else None
 
 
+def _brew_owner(path: str) -> Optional[str]:
+    """Find the Homebrew formula that owns a file, or None."""
+    real = os.path.realpath(path)
+    # brew ls --files <formula> lists every file the formula owns
+    # We iterate over installed formulae and check if our path matches one of their files.
+    # This is O(n) in formulae but fast enough for the ~100 installed formulae on macOS.
+    formulas = _run(["brew", "ls", "--formulae"]).strip().splitlines()
+    for formula in formulas:
+        files = _run(["brew", "ls", "--files", formula]).strip().splitlines()
+        for f in files:
+            if f == real or real.startswith(f + "/"):
+                return formula
+    return None
+
+
 def _rpm_owner(path: str) -> Optional[str]:
     for cand in dict.fromkeys((os.path.realpath(path), path)):
         out = _run(["rpm", "-qf", "--queryformat", "%{NAME}\n", cand]).strip()
@@ -175,8 +191,9 @@ def _rpm_owner(path: str) -> Optional[str]:
 
 
 def _owner_function():
-    """Function file -> owning system package (MSYS2 pacman, Debian dpkg or RPM), or None."""
-    for tool, owner in (("pacman", _pacman_owner), ("dpkg", _dpkg_owner), ("rpm", _rpm_owner)):
+    """Function file -> owning system package (MSYS2 pacman, Debian dpkg, RPM, or Homebrew brew), or None."""
+    for tool, owner in (("pacman", _pacman_owner), ("dpkg", _dpkg_owner), ("rpm", _rpm_owner),
+                         ("brew", _brew_owner)):
         if shutil.which(tool):
             return owner
     return None
@@ -216,6 +233,37 @@ def _system_licence(pkg: str, dest: str) -> Tuple[str, int]:
                 n += _copy([os.path.join(folder, f) for f in os.listdir(folder)
                             if os.path.isfile(os.path.join(folder, f))], dest)
         return (m.group(1).strip() if m else "see package"), n
+    if shutil.which("brew"):
+        # Homebrew: use `brew info --json=v1` for licence information.
+        # Licence files are in the formula's Cellar directory or in its Cellar/Formula folder.
+        json_out = _run(["brew", "info", "--json=v1", pkg])
+        lic = "see package"
+        if json_out.strip():
+            try:
+                info = json.loads(json_out)[0]
+                # Homebrew 5+ uses `license` field; older versions use `licenses`
+                licenses = info.get("license", {})
+                if isinstance(licenses, dict):
+                    lic = licenses.get("spdx", licenses.get("id", "see package"))
+                elif isinstance(licenses, list):
+                    lic = ", ".join(l.get("spdx", l.get("id", "")) for l in licenses if l)
+                elif isinstance(licenses, str):
+                    lic = licenses
+            except (json.JSONDecodeError, KeyError, IndexError):
+                pass
+        n = 0
+        prefix = _run(["brew", "--prefix", pkg]).strip()
+        if prefix and os.path.isdir(prefix):
+            for fname in os.listdir(prefix):
+                fpath = os.path.join(prefix, fname)
+                if os.path.isfile(fpath) and LICENSE_NAME.search(fname):
+                    n += _copy([fpath], dest)
+            # Also check for a LICENSE or COPYING file at the formula root
+            for candidate in ("LICENSE", "COPYING", "LICENCE", "AUTHORS", "NOTICE", "COPYRIGHT"):
+                fpath = os.path.join(prefix, candidate)
+                if os.path.isfile(fpath):
+                    n += _copy([fpath], dest)
+        return lic if lic != "see package" else "see package", n
     if not shutil.which("dpkg") and shutil.which("rpm"):
         lic = _run(["rpm", "-q", "--queryformat", "%{LICENSE}", pkg]).strip()
         files = [f for f in _run(["rpm", "-qL", pkg]).splitlines() if os.path.isfile(f)]
