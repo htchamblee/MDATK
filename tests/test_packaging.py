@@ -101,6 +101,61 @@ def test_frozen_setup_and_child_env(fake_bundle, monkeypatch):
     assert "LD_LIBRARY_PATH" not in os.environ
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX paths")
+def test_child_env_keeps_the_bundle_out_of_the_macos_library_paths(fake_bundle, monkeypatch):
+    """A bundle folder in DYLD_LIBRARY_PATH (macOS) would make the user's programs (a conda cpptraj, Homebrew
+    tools) load the bundle's libz, libpng, libffi ... instead of their own: child_env leaves it out."""
+    internal = str(fake_bundle)
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", f"{internal}:/opt/amber/lib")
+    monkeypatch.setenv("DYLD_FALLBACK_LIBRARY_PATH", internal)
+    env = frozen.child_env()
+    assert env["DYLD_LIBRARY_PATH"] == "/opt/amber/lib" and "DYLD_FALLBACK_LIBRARY_PATH" not in env
+    frozen.setup()  # sets no DYLD_* variable of its own
+    assert os.environ["DYLD_LIBRARY_PATH"] == f"{internal}:/opt/amber/lib"
+
+
+def _workflow_job(name):
+    yaml = pytest.importorskip("yaml")
+    with open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)["jobs"][name]
+
+
+def test_macos_build_script_runs_on_a_stock_mac():
+    """Shell syntax, no GNU-only tools (macOS: no realpath -m, no sha256sum), PyInstaller's own programs (no
+    launcher copied over them) and a zip that keeps permissions and links."""
+    path = os.path.join(ROOT, "packaging", "macos", "build_macos.sh")
+    subprocess.run(["bash", "-n", path], check=True)
+    text = open(path, encoding="utf-8").read()
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    assert "realpath" not in code and "sha256sum" not in code and "launch_macos" not in code
+    assert "shasum -a 256" in code and "ditto -c -k --keepParent" in code
+    assert not os.path.exists(os.path.join(ROOT, "packaging", "macos", "launch_macos.sh"))
+
+
+def test_macos_release_job(tmp_path):
+    job = _workflow_job("macos-arm64")
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    assert job["runs-on"] != "macos-13"
+    assert "bash packaging/macos/build_macos.sh" in runs and "python3 packaging/macos/build_macos.sh" not in runs
+    assert "pip install ." in runs  # MDATK's dependencies (MDAnalysis ...) are in the bundle
+    upload = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")][0]
+    assert upload["with"]["path"].endswith(".zip")
+    release = _workflow_job("release")
+    assert "macos-arm64" in release["needs"] and "macos-intel" not in release["needs"]
+    # the notes: names in backticks are written, not run as commands
+    notes = [s for s in release["steps"] if s.get("name") == "Checksums and release notes"][0]["run"]
+    folder = tmp_path / "release"
+    folder.mkdir()
+    for name in ("x86_64.AppImage", "windows-x64.zip", "darwin-arm64.zip"):
+        (folder / f"MDATK-9.9.9-{name}").write_text("x")
+    proc = subprocess.run(["bash", "-e", "-c", notes], cwd=tmp_path, capture_output=True, text=True,
+                          env=dict(os.environ, GITHUB_REF_NAME="v9.9.9"))
+    assert proc.returncode == 0 and proc.stderr == "", proc.stderr
+    text = (tmp_path / "release_notes.md").read_text()
+    assert "`MDATK-9.9.9-darwin-arm64.zip`" in text and "xattr -dr com.apple.quarantine" in text
+    assert "MDATK-9.9.9-darwin-arm64.zip" in (folder / "SHA256SUMS.txt").read_text()
+
+
 def test_runner_guard(monkeypatch, tmp_path):
     script = tmp_path / "step.sh"
     script.write_text("echo hi\n")

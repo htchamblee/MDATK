@@ -8,8 +8,9 @@ window, below).  In a frozen build:
   imported) puts the bundled tools folder (FFmpeg) at the front of ``PATH``,
   so the bundled FFmpeg is found before one on ``PATH``, and gives programs
   started later the library path the user had before the bundle changed it.
-  On macOS it also sets ``DYLD_LIBRARY_PATH`` so the bundle's ``.dylib`` files
-  are found (GTK 3 / PyGObject / their dependencies).
+  On macOS nothing more is needed: PyInstaller points the bundle's ``.dylib``
+  files at each other (``@rpath`` / ``@loader_path``), so ``DYLD_LIBRARY_PATH``
+  is neither set nor needed.
 * :func:`child_env` is the environment for external programs (generated
   scripts, the file manager): the bundle's GTK / GObject-introspection
   settings point into the bundle and must not leak into the user's programs.
@@ -40,7 +41,9 @@ _HOOK_VARS = ("GI_TYPELIB_PATH", "GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE", "GT
               "GTK_EXE_PREFIX", "GTK_PATH", "PANGO_LIBDIR", "PANGO_SYSCONFDIR", "MPLCONFIGDIR")
 # Passed on unless they point into the bundle.
 _BUNDLE_VARS = ("GDK_PIXBUF_MODULEDIR", "GSETTINGS_SCHEMA_DIR", "FONTCONFIG_FILE", "FONTCONFIG_PATH")
-_PATH_LISTS = ("LD_LIBRARY_PATH", "XDG_DATA_DIRS", "PATH")
+# (DYLD_*: macOS; MDATK does not set them, but a bundle folder in them would make the user's programs load the
+# bundle's libraries instead of their own)
+_PATH_LISTS = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "XDG_DATA_DIRS", "PATH")
 # The user's PYTHONPATH ("" when unset) in a program that mdatk.gui.launch started with its own.
 ORIG_PYTHONPATH = "MDATK_ORIG_PYTHONPATH"
 
@@ -105,22 +108,6 @@ def setup() -> None:
             os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
         else:
             del os.environ["LD_LIBRARY_PATH"]
-    # macOS: set DYLD_LIBRARY_PATH so the bundle's .dylib files (GTK 3, PyGObject, ... ) are found.
-    # The bootloader on macOS already sets it up, but we re-add it for programs started from MDATK
-    # (generated scripts, external tools) and for the case the launcher script did not set it.
-    if sys.platform == "darwin":
-        bundle = bundle_dir()
-        if bundle:
-            internal = os.path.join(bundle, "_internal")
-            if os.path.isdir(internal):
-                current_dyld = os.environ.get("DYLD_LIBRARY_PATH", "")
-                if not _inside(internal, current_dyld.split(os.pathsep)[0] if current_dyld else "") and \
-                        internal not in (p for p in current_dyld.split(os.pathsep) if p):
-                    os.environ["DYLD_LIBRARY_PATH"] = (
-                        internal + os.pathsep + current_dyld if current_dyld else internal
-                    )
-            # GTK_DATA_PREFIX: tell GTK 3 where the bundle root is (needed for the Cocoa backend).
-            os.environ.setdefault("GTK_DATA_PREFIX", bundle)
     # The builds leave the optional netCDF4 out (scipy reads and writes Amber NetCDF);
     # MDAnalysis would warn about it on every start.
     amber_log = logging.getLogger("MDAnalysis.coordinates.AMBER")
