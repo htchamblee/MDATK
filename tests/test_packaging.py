@@ -106,6 +106,7 @@ def test_child_env_keeps_the_bundle_out_of_the_macos_library_paths(fake_bundle, 
     """A bundle folder in DYLD_LIBRARY_PATH (macOS) would make the user's programs (a conda cpptraj, Homebrew
     tools) load the bundle's libz, libpng, libffi ... instead of their own: child_env leaves it out."""
     internal = str(fake_bundle)
+    monkeypatch.setenv("PATH", "/usr/bin")  # setup() puts the fake bundle's ffmpeg in front: undone after the test
     monkeypatch.setenv("DYLD_LIBRARY_PATH", f"{internal}:/opt/amber/lib")
     monkeypatch.setenv("DYLD_FALLBACK_LIBRARY_PATH", internal)
     env = frozen.child_env()
