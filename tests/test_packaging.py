@@ -136,7 +136,7 @@ def test_macos_build_script_runs_on_a_stock_mac():
 def test_macos_release_job(tmp_path):
     job = _workflow_job("macos-arm64")
     runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert job["runs-on"] != "macos-13"
+    assert job["runs-on"] not in ("macos-13", "macos-14")  # retired runner images
     assert "bash packaging/macos/build_macos.sh" in runs and "python3 packaging/macos/build_macos.sh" not in runs
     assert "pip install ." in runs  # MDATK's dependencies (MDAnalysis ...) are in the bundle
     upload = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")][0]

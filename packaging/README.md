@@ -6,7 +6,7 @@ This folder builds MDATK as programs that need no Python, conda or virtual envir
 |---|---|---|
 | Linux x86-64 | `MDATK-<version>-x86_64.AppImage` | built on Rocky Linux 9, runs on Ubuntu 22.04 / RHEL 9 and newer |
 | Windows 10/11 x64 | `MDATK-<version>-windows-x64.zip`, `MDATK-<version>-windows-x64-setup.exe` | **beta, untested** on real machines (CI smoke test only) |
-| macOS 14+ Apple Silicon | `MDATK-<version>-darwin-arm64.zip` (a bundle folder, no `.app`) | **beta, untested** on real machines; no FFmpeg bundled |
+| macOS 15+ Apple Silicon | `MDATK-<version>-darwin-arm64.zip` (a bundle folder, no `.app`) | **beta, untested** on real machines; no FFmpeg bundled |
 
 All are [PyInstaller](https://pyinstaller.org) "one-folder" bundles of the MDATK source tree
 with Python 3.12, GTK 3 + PyGObject, NumPy, SciPy, Matplotlib, MDAnalysis, Barnaba (+ mdtraj)
@@ -98,7 +98,7 @@ Inno Setup 6 (`ISCC.exe`) is installed. Test from PowerShell or cmd, **not** fro
 
 ### macOS
 
-On a Mac of the architecture to build for (releases: Apple Silicon, macOS 14), from the repository
+On a Mac of the architecture to build for (releases: Apple Silicon, macOS 15), from the repository
 folder, with a Python 3.12 that is not Homebrew's own (python.org or `actions/setup-python`):
 
 ```bash
@@ -136,7 +136,7 @@ manual dispatch:
    container (no GTK installed) and on Ubuntu 22.04.
 3. **windows** (windows-2022, MSYS2 UCRT64): build zip + installer, smoke test (`--version`,
    `demo`, `analyze`, headless `render`) with only the bundle's DLLs.
-4. **macos-arm64** (macos-14, beta): build the bundle and its zip, smoke test (`--version`, `demo`,
+4. **macos-arm64** (macos-15, beta): build the bundle and its zip, smoke test (`--version`, `demo`,
    `analyze`, `render` with Homebrew's ffmpeg, installed after the build, the GUI and RNAdo).
 5. **release** (tags only): attaches the AppImage, the Windows files, the macOS zip and `SHA256SUMS.txt` to the
    GitHub release; the notes mark Windows as *beta, untested*. It runs only when all jobs above
@@ -249,7 +249,7 @@ LGPL-only; that applies to the C++ version, not to these GPL v3 Python builds.
 - AppImages need FUSE 2 or 3 (`fusermount`) to mount; without it run
   `./MDATK-*.AppImage --appimage-extract-and-run` or set `APPIMAGE_EXTRACT_AND_RUN=1`.
 - The macOS build is untested on real machines: a bundle folder (no `.app` or `.dmg`), Apple
-  Silicon only (CI has no Intel build), macOS 14 or newer (Homebrew's libraries of the build
+  Silicon only (CI has no Intel build), macOS 15 or newer (Homebrew's libraries of the build
   machine), not notarized (clear the quarantine mark once), and without FFmpeg unless one is given.
 - Matplotlib's font cache is rebuilt at every start (PyInstaller keeps it in a temporary
   folder); this costs a second or two.

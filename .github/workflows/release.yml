@@ -197,7 +197,7 @@ jobs:
 
   macos-arm64:
     name: macOS Apple Silicon arm64 (beta)
-    runs-on: macos-14
+    runs-on: macos-15  # macos-13 and macos-14 are retired ("configuration ... is not supported")
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -281,7 +281,7 @@ jobs:
             echo "The generated workflow scripts are bash scripts: run them on Linux, a cluster or in WSL."
             echo "Only the automated smoke test (CLI demo, analysis and video on a CI machine) has passed."
             echo
-            echo "**macOS** (Apple Silicon, macOS 14 or newer) - beta: \`MDATK-${version}-darwin-arm64.zip\`"
+            echo "**macOS** (Apple Silicon, macOS 15 or newer) - beta: \`MDATK-${version}-darwin-arm64.zip\`"
             echo '```'
             echo "xattr -dr com.apple.quarantine MDATK-${version}-darwin-arm64   # once, after unzipping (not notarized)"
             echo "MDATK-${version}-darwin-arm64/mdatk-gui      # the interface"
