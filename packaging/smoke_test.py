@@ -1,10 +1,10 @@
-"""Smoke test of a stand-alone MDATK build (AppImage, bundle folder, Windows, or macOS).
+"""Smoke test of a stand-alone MDATK build (AppImage, bundle folder of Linux or macOS, or Windows mdatk.exe).
 
     python packaging/smoke_test.py EXE [--work DIR] [--render] [--barnaba] [--gui SECONDS]
                                        [--rnado SECONDS] [--bundled-ffmpeg] [--version X.Y.Z]
 
-EXE is the AppImage, ``dist/mdatk/mdatk`` (Linux bundle), ``dist\\mdatk\\mdatk.exe`` (Windows),
-or ``dist/MDATK-*/mdatk`` (macOS).  Runs, in order:
+EXE is the AppImage, ``dist/mdatk/mdatk`` (Linux, or the macOS bundle folder) or
+``dist\\mdatk\\mdatk.exe``.  Runs, in order:
 
 * ``EXE --version``
 * ``EXE demo DIR --no-solvent`` (a small synthetic system) and ``EXE analyze`` on it
@@ -40,12 +40,11 @@ def _env(no_ffmpeg: bool) -> Dict[str, str]:
     env.pop("PYTHONPATH", None)  # the build must not need the build machine's packages
     env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")  # AppImage without FUSE (containers, CI)
     if no_ffmpeg:
-        exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
         dirs = [d for d in env.get("PATH", "").split(os.pathsep) if d]
-        keep = [d for d in dirs if not os.path.isfile(os.path.join(d, exe_name))]
+        keep = [d for d in dirs if not os.path.isfile(os.path.join(d, exe))]
         if os.name != "nt" and len(keep) < len(dirs):
-            # The AppImage's AppRun and macOS launcher need a few utilities (sh, readlink, etc.)
-            # that live next to the system ffmpeg; keep them in a temp dir.
+            # the AppImage's AppRun needs a few utilities that live next to the system ffmpeg
             tools = tempfile.mkdtemp(prefix="mdatk-smoke-path-")
             for name in ("sh", "readlink", "dirname", "basename"):
                 found = shutil.which(name)
@@ -53,13 +52,6 @@ def _env(no_ffmpeg: bool) -> Dict[str, str]:
                     os.symlink(found, os.path.join(tools, name))
             keep.append(tools)
         env["PATH"] = os.pathsep.join(keep)
-        # On macOS, also remove the system ffmpeg's parent directory from DYLD_LIBRARY_PATH
-        if sys.platform == "darwin":
-            dyld = env.get("DYLD_LIBRARY_PATH", "")
-            if dyld:
-                dirs_dyld = [d for d in dyld.split(os.pathsep) if d]
-                keep_dyld = [d for d in dirs_dyld if not os.path.isfile(os.path.join(d, exe_name))]
-                env["DYLD_LIBRARY_PATH"] = os.pathsep.join(keep_dyld)
     return env
 
 
@@ -112,21 +104,10 @@ def gui(cmd: List[str], seconds: float, env: Dict[str, str], name: str = "gui") 
 
 
 def rnado_command(exe: str) -> List[str]:
-    """How a build starts RNAdo: ``AppImage rnado`` (AppRun), bundle's rnado-gui, or Windows rnado-gui.exe."""
+    """How a build starts RNAdo: ``AppImage rnado`` (AppRun), or the bundle's rnado-gui program."""
     if exe.endswith(".AppImage"):
         return [exe, "rnado"]
-    exe_dir = os.path.dirname(exe)
-    # macOS bundle: the launcher scripts are in the same directory as EXE
-    for name in ("rnado-gui", "rnado-gui.exe"):
-        path = os.path.join(exe_dir, name)
-        if os.path.isfile(path):
-            return [path]
-    # Windows: mdatk.exe is inside dist/mdatk/
-    rnado = os.path.join(exe_dir, "rnado-gui.exe")
-    if os.path.isfile(rnado):
-        return [rnado]
-    # Fallback: the mdatk executable itself
-    return [exe]
+    return [os.path.join(os.path.dirname(exe), "rnado-gui.exe" if os.name == "nt" else "rnado-gui")]
 
 
 def main(argv=None) -> int:
