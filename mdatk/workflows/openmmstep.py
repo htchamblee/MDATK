@@ -17,8 +17,14 @@ writes DCD frames, checkpoints (an interrupted run continues from its last one),
 Amber restart, and logs platform, device, atoms, time step and speed in lines the cluster profiles learn
 from.
 
-The system comes from a 'System' section whose only choice is the Amber topology; a polarisable (AMOEBA)
-system source is planned as a second choice.
+The system comes from the 'System' section: the Amber topology, or AMOEBA (the polarisable multipole force field
+amoeba2018.xml of OpenMM: Tinker's amoebabio18, with AMOEBA03 or AMOEBA14 water) built by the helper from a
+PDB with every hydrogen (its 'setup' command): the nucleotides read under OpenMM's standard names (L residues
+under the D names, whose parameters describe the mirror image exactly; the helper checks that they do) and
+written back under their own, solvated in a truncated octahedron (or a cube or dodecahedron) with NaCl / KCl
+and optional Mg2+, mutual polarisation, PME with 7 A real-space electrostatics and 12 A van der Waals cutoffs,
+no constraints (1 fs, or 2 fs by multiple time stepping).  Its outputs are a system PDB (the topology for the
+analysis), OpenMM states and DCD frames.
 """
 
 from __future__ import annotations
@@ -47,8 +53,25 @@ ENERGY_DONE = "MDATK-OpenMM energy check: (passed|OpenMM only)"
 IMPORT_CHECK = "# (the OpenMM import check)"  # a placeholder line of the generator, replaced or removed
 GPU_PLATFORMS = ("CUDA", "OpenCL")
 # file tags of the step's own files: a stage (or segment) run of the same name would overwrite them
-RESERVED_TAGS = ("openmm", "openmm-md", "openmm-prod", "energy", "dry", "dry-prod", "final", "job")
-SYSTEM_SOURCES = [("amber", "Amber topology (parm7 + rst7)")]  # a polarisable AMOEBA system: a later choice
+RESERVED_TAGS = ("openmm", "openmm-md", "openmm-prod", "energy", "dry", "dry-prod", "final", "job", "setup",
+                 "system")
+SYSTEM_SOURCES = [("amber", "Amber topology (parm7 + rst7)"),
+                  ("amoeba", "AMOEBA (polarisable multipoles, amoeba2018) from a PDB")]
+AMBER = {"source": "amber"}
+AMOEBA = {"source": "amoeba"}
+# an AMOEBA system names its water HOH and its ions NA, K, CL, MG (OpenMM's names); the Amber names stay in, so a
+# mask written for an Amber system means the same here
+AMOEBA_SOLVENT_MASK = "!:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+"
+AMOEBA_STRIP = ":HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+"
+# residues (other than nucleotides and single ions) amoeba2018.xml has templates for: amino acids with their
+# protonation variants and caps (terminal variants are matched by their atoms), water
+AMOEBA_RESIDUES = frozenset({"ALA", "ARG", "ASH", "ASN", "ASP", "CYD", "CYS", "CYX", "GLH", "GLN", "GLU", "GLY",
+                             "HID", "HIE", "HIS", "ILE", "LEU", "LYD", "LYS", "MET", "PHE", "PRO", "SER", "THR",
+                             "TRP", "TYD", "TYR", "VAL", "ACE", "NME", "HOH", "WAT"})
+BOX_SHAPES = [("octahedron", "Truncated octahedron"), ("cube", "Cube"), ("dodecahedron", "Rhombic dodecahedron")]
+# OpenMM's largest cutoff as a fraction of the width of a box OpenMM's Modeller makes: half its smallest diagonal
+# element (cube w; dodecahedron w, w, w/sqrt(2); octahedron w, 2 sqrt(2) w / 3, sqrt(6) w / 3)
+CUTOFF_PER_WIDTH = {"cube": 0.5, "dodecahedron": 0.5 * 2 ** 0.5 / 2, "octahedron": 0.5 * 6 ** 0.5 / 3}
 
 _MD = {"kind": "md"}
 _MIN = {"kind": "min"}
@@ -225,25 +248,98 @@ class OpenMMMDTool(Tool):
     tag = "openmm-md"
     description = ("OpenMM runs the MD stages (minimisation, heating, equilibration, production) on the Amber "
                    "build's topology, read by OpenMM itself: CP, NBfix19 / 0BPh, L-RNA types and dihedrals, Mg²⁺ "
-                   "pair terms, 12-6-4, four-site waters and HMR stay exactly as built.")
+                   "pair terms, 12-6-4, four-site waters and HMR stay exactly as built; or with the polarisable "
+                   "AMOEBA force field on a PDB it solvates itself (D and L RNA).")
     inputs = [Port("topology", "Topology (parm7)", ("parm7",),
                    tooltip="The solvated topology of the Amber build (or another step's topology output)."),
               Port("coordinates", "Coordinates (rst7)", ("rst7",),
                    tooltip="The build's rst7, or the final restart of an Amber or OpenMM MD step (ASCII or NetCDF)."),
               Port("restraints", "Restraints (DISANG)", ("dist",), optional=True,
                    tooltip="Needed by stages with 'Helix distance restraints' (an 'Amber · helix restraints' step).")]
+    amoeba_inputs = [
+        Port("structure", "Structure (PDB)", ("pdb",),
+             tooltip="The structure with every hydrogen (the structure builder with 'Hydrogens', a PDB tools step, a "
+                     "file), solvated by the step; or the System PDB of another AMOEBA step ('Solvate and add ions' "
+                     "off) with its Final state."),
+        Port("state", "Starting state (OpenMM XML)", ("state",), optional=True,
+             tooltip="The Final state of another AMOEBA step (positions, velocities, box), with its System PDB as "
+                     "the structure: this step continues it."),
+        Port("restraints", "Restraints (DISANG)", ("dist",), optional=True,
+             tooltip="Needed by stages with 'Helix distance restraints': an 'Amber · helix restraints' file, whose "
+                     "atoms are found by the residue numbers and names of its comments.")]
     sections = [
         Section("system", "System", [
             Option("source", "System from", "radio", "amber",
                    "Where the OpenMM system comes from. Amber topology: OpenMM's AmberPrmtopFile reads the parm7 "
                    "and the coordinates of the Amber build, so every modification MDATK applies there is kept "
-                   "(fixed-charge force fields).", choices=SYSTEM_SOURCES),
+                   "(fixed-charge force fields). AMOEBA: the polarisable multipole force field of OpenMM's "
+                   "amoeba2018.xml (Tinker's amoebabio18: RNA, DNA, proteins, AMOEBA water, ions) on a PDB with "
+                   "every hydrogen, solvated by the step (see the AMOEBA section); roughly ten times slower.",
+                   choices=SYSTEM_SOURCES),
             Option("cutoff", "Cutoff (cut)", "float", 10.0, "Real-space cutoff of PME and of the Lennard-Jones "
                    "terms (Å), no switching, with the long-range dispersion correction (as pmemd); 10 Å as the "
-                   "Amber MD stages.", minimum=6.0, maximum=30.0, step=0.5, digits=1, unit="Å"),
+                   "Amber MD stages.", minimum=6.0, maximum=30.0, step=0.5, digits=1, unit="Å", requires=AMBER),
             Option("ewald_tol", "Ewald error tolerance", "float", 0.0005, "OpenMM's PME accuracy (it chooses the "
-                   "grid and the splitting from it; 5e-4 is its default).", minimum=1e-6, maximum=0.01, digits=6),
+                   "grid and the splitting from it; 5e-4 is its default).", minimum=1e-6, maximum=0.01, digits=6,
+                   requires=AMBER),
         ], tooltip="Where the system comes from and how its non-bonded terms are computed."),
+        Section("amoeba", "AMOEBA", [
+            Option("amoeba_water", "Water", "radio", "amoeba03",
+                   "AMOEBA03 (Ren & Ponder 2003), the water of amoeba2018.xml, with which its ions and nucleic acids "
+                   "were parametrised (Zhang et al. 2018); or AMOEBA14 (Laury et al. 2015), the revised water, its "
+                   "parameters from Tinker's water14.prm (the ions and the RNA keep theirs).",
+                   choices=[("amoeba03", "AMOEBA03"), ("amoeba14", "AMOEBA14")]),
+            Option("solvate", "Solvate and add ions", "bool", True,
+                   "Put the structure into a box of water with ions (OpenMM's Modeller). Off: the structure is a "
+                   "solvated AMOEBA system with its box (the System PDB of another AMOEBA step, with its state)."),
+            Option("box_shape", "Box", "radio", "octahedron", "Truncated octahedron (default; 77 % of a cube's "
+                   "volume for the same distances), cube or rhombic dodecahedron (71 %).", choices=BOX_SHAPES,
+                   requires={"solvate": True}),
+            Option("padding", "Padding", "float", 13.0, "Smallest distance from the solute (its bounding sphere) "
+                   "to the box faces, as tleap's buffer: periodic images of the solute stay twice this apart "
+                   "(OpenMM's Modeller padding is that image distance, 2 × this). 13 Å after Zhang et al. 2018.",
+                   minimum=5.0, maximum=50.0, step=0.5, digits=1, unit="Å", requires={"solvate": True}),
+            Option("salt", "Salt", "radio", "NaCl", "Cation of the salt (and of the neutralising ions).",
+                   choices=[("NaCl", "NaCl"), ("KCl", "KCl")], requires={"solvate": True}),
+            Option("ionic_strength", "Ionic strength", "float", 0.1, "Salt concentration (0.1 M NaCl as Zhang et "
+                   "al. 2018; 0: neutralising ions only).", minimum=0.0, maximum=5.0, step=0.05, digits=3,
+                   unit="M", requires={"solvate": True}),
+            Option("neutralize", "Neutralise", "bool", True, "Add counter-ions so the system has no net charge.",
+                   requires={"solvate": True}),
+            Option("mg_count", "Mg²⁺ ions", "int", 0, "Mg²⁺ ions (amoeba2018's Mg²⁺), each with two Cl⁻, put in "
+                   "place of waters chosen at random away from the solute and from the other ions.", minimum=0,
+                   maximum=10000, requires={"solvate": True}),
+            Option("mg_solute_dist", "Mg²⁺ / Cl⁻ from the solute", "float", 6.0, "Smallest distance of an added "
+                   "Mg²⁺ or Cl⁻ from any solute atom.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
+                   requires={"solvate": True}),
+            Option("ion_dist", "Mg²⁺ / Cl⁻ from other ions", "float", 6.0, "Smallest distance of an added Mg²⁺ "
+                   "or Cl⁻ from every other ion.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
+                   requires={"solvate": True}),
+            Option("mg_seed", "Mg²⁺ placement seed", "int", 1, "Seed of the random choice of the waters replaced "
+                   "(the same seed places the ions in the same places).", minimum=0, maximum=2**31 - 1,
+                   requires={"solvate": True}),
+            Option("polarization", "Polarisation", "radio", "mutual", "Mutual: the induced dipoles iterated to "
+                   "convergence (AMOEBA as parametrised). Extrapolated: OpenMM's OPT extrapolation (faster; an "
+                   "approximation of the mutual dipoles, whose energies differ slightly).",
+                   choices=[("mutual", "Mutual"), ("extrapolated", "Extrapolated (OPT)")]),
+            Option("induced_eps", "Induced-dipole convergence", "float", 1e-5, "OpenMM's mutualInducedTargetEpsilon: "
+                   "iterations stop when the RMS change of the induced dipoles falls below this (Debye); 1e-5 is "
+                   "OpenMM's default and a tight value for MD (Tinker's default polar-eps is 1e-6).",
+                   minimum=1e-8, maximum=1e-2, digits=8, unit="D", requires={"polarization": "mutual"}),
+            Option("elec_cutoff", "Electrostatics cutoff", "float", 7.0, "Real-space cutoff of the multipole PME "
+                   "(7 Å as Zhang et al. 2018).", minimum=5.0, maximum=20.0, step=0.5, digits=1, unit="Å"),
+            Option("vdw_cutoff", "van der Waals cutoff", "float", 12.0, "Cutoff of the buffered 14-7 van der "
+                   "Waals terms (12 Å as Zhang et al. 2018; tapered over its last 10 %, with the long-range "
+                   "correction).", minimum=6.0, maximum=20.0, step=0.5, digits=1, unit="Å"),
+            Option("amoeba_ewald_tol", "Ewald error tolerance", "float", 1e-4, "OpenMM's PME accuracy for the "
+                   "multipoles (1e-4: its default for AMOEBA).", minimum=1e-6, maximum=0.01, digits=6),
+            Option("mts", "Multiple time stepping (2 fs)", "bool", False, "Lets MD stages run at dt = 0.002 ps with "
+                   "OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the multipole and van der Waals forces once per "
+                   "2 fs, the valence terms in inner steps. Without it AMOEBA runs at 1 fs (no constraints)."),
+            Option("mts_inner", "Inner time step", "radio", "0.5", "Time step of the valence terms (bonds, angles, "
+                   "torsions; flexible water) inside the 2 fs step.",
+                   choices=[("1.0", "1 fs"), ("0.5", "0.5 fs"), ("0.25", "0.25 fs")], requires={"mts": True}),
+        ], requires=AMOEBA, tooltip="The AMOEBA system: water, box, ions, polarisation, cutoffs and time step."),
         Section("engine", "Engine", [
             Option("platform", "Platform", "radio", "CUDA", "OpenMM platform: CUDA on NVIDIA GPUs (the clusters' "
                    "OpenMM module is a CUDA build), OpenCL, the CPU, or the slow Reference platform (tests).",
@@ -262,8 +358,8 @@ class OpenMMMDTool(Tool):
             Option("python", "Python", "text", "python3", "The Python that has OpenMM (after the Environment's "
                    "module load / conda activate).", placeholder="python3"),
             Option("input_velocities", "Input coordinates have velocities", "bool", False,
-                   "Tick when the starting rst7 is a restart of an earlier MD run, so the first MD stage can "
-                   "continue it."),
+                   "Tick when the starting rst7 (AMOEBA: the starting state, chosen as a file) is a restart of an "
+                   "earlier MD run, so the first MD stage can continue it."),
             Option("restraint_ref", "Positional restraint reference", "radio", "previous",
                    "Coordinates positional restraints hold the atoms to (Amber's -ref).",
                    choices=[("previous", "Previous stage"), ("initial", "Starting coordinates")]),
@@ -277,12 +373,13 @@ class OpenMMMDTool(Tool):
             Option("energy_check", "Single-point energy check first", "bool", True,
                    "Before the first stage, OpenMM's energy terms of the starting coordinates (bonds, angles, "
                    "dihedrals, van der Waals incl. the NBfix / Mg²⁺ pairs, electrostatics) are logged and, where "
-                   "sander is found, compared with sander's for the same topology: a mismatch stops the step."),
+                   "sander is found, compared with sander's for the same topology: a mismatch stops the step. "
+                   "(An AMOEBA system's setup always logs the energy of every force.)", requires=AMBER),
             Option("sander", "sander program", "text", "sander", "AmberTools sander for the comparison.",
-                   requires={"energy_check": True}),
+                   requires={"energy_check": True, "source": "amber"}),
             Option("require_sander", "Stop without sander", "bool", False,
                    "Without sander the check logs OpenMM's energies only; tick to make the comparison a must.",
-                   requires={"energy_check": True}),
+                   requires={"energy_check": True, "source": "amber"}),
         ], tooltip="Which OpenMM platform runs the stages and how."),
         Section("stages", "Stages", STAGE_OPTIONS, repeat=True, item_label="name", templates=_STAGE_TEMPLATES,
                 default_items=("min1", "min2", "heat", "eq", "eq-free", "prod"),
@@ -292,13 +389,13 @@ class OpenMMMDTool(Tool):
                    "The helper strips the strip mask from the last coordinates of the main script (before the "
                    "production script) and writes a PDB - for a visual check of the equilibrated structure."),
             Option("strip_mask", "Strip mask", "text", DEFAULT_STRIP, "Amber mask of the atoms left out of the dry "
-                   "PDB."),
+                   f"PDB (with AMOEBA, the default stands for {AMOEBA_STRIP}: OpenMM names the ions NA, K, CL, MG)."),
             Option("dry_traj", "Dry, imaged production trajectory", "bool", False,
                    "cpptraj autoimage + strip of the production trajectories (DCD) and the matching dry topology, "
                    "concatenated into dry-prod.nc; made by the main script once the production has finished (it "
-                   "needs cpptraj where the main script runs)."),
+                   "needs cpptraj where the main script runs). Amber topology only.", requires=AMBER),
             Option("dry_mask", "Strip mask (trajectory)", "text", DEFAULT_STRIP,
-                   "cpptraj mask removed from the dry production trajectory."),
+                   "cpptraj mask removed from the dry production trajectory.", requires=AMBER),
         ]),
         env_section("module load OpenMM/8.2.0-foss-2023a-CUDA-12.1.1   or   conda activate openmm",
                     [SEPARATE_CONDA]),
@@ -309,7 +406,15 @@ class OpenMMMDTool(Tool):
     stage_tag = staticmethod(AmberMDTool.stage_tag)
     _choice = staticmethod(AmberMDTool._choice)
     dry_label = staticmethod(AmberMDTool.dry_label)  # (no per-stage dry labels here: always "")
-    roles = AmberMDTool.roles
+
+    def roles(self, s):
+        """The Amber MD step's stage roles; an AMOEBA system has no dry, imaged trajectory (cpptraj needs the
+        parm7)."""
+        return AmberMDTool.roles(self, dict(s, dry_traj=False) if self.amoeba(s) else s)
+
+    @staticmethod
+    def amoeba(s) -> bool:
+        return s.get("source") == "amoeba"
 
     def normalise(self, settings, issues=None):
         """As every step's; a stage's 'Run in the separate script' / 'Pass the trajectory on' written as true /
@@ -328,6 +433,9 @@ class OpenMMMDTool(Tool):
             settings["stages"] = records
         return super().normalise(settings, issues)
 
+    def input_ports(self, s):
+        return list(self.amoeba_inputs) if self.amoeba(s) else list(self.inputs)
+
     def topology_data(self, ctx) -> Dict[str, Any]:
         """The topology's port data, completed from the file when it exists (a topology chosen as a file)."""
         data = dict(ctx.data("topology"))
@@ -338,22 +446,32 @@ class OpenMMMDTool(Tool):
         return data
 
     def _segments(self, s, ctx) -> List[Dict[str, Any]]:
-        """The stages expanded into runs (segments), with their files."""
+        """The stages expanded into runs (segments), with their files (an AMOEBA run writes no rst7)."""
         runs = []
+        amoeba = self.amoeba(s)
         for k, st in enumerate(s["stages"]):
             tag = self.stage_tag(st, k)
             nseg = st["segments"] if st["kind"] == "md" else 1
             for seg in range(1, nseg + 1):
                 rtag = f"{tag}-{seg:03d}" if nseg > 1 else tag
                 runs.append({"stage": st, "index": k, "seg": seg, "nseg": nseg, "tag": tag, "rtag": rtag,
-                             "out": ctx.name(rtag, "out"), "rst": ctx.name(rtag, "rst7"),
+                             "out": ctx.name(rtag, "out"), "rst": "" if amoeba else ctx.name(rtag, "rst7"),
                              "xml": ctx.name(rtag, "xml"), "chk": ctx.name(rtag, "chk"),
                              "dcd": ctx.name(rtag, "dcd") if st["kind"] == "md" and st["ntwx"] > 0 else ""})
         return runs
 
+    def _start_data(self, s, ctx) -> Dict[str, Any]:
+        """What the input the first stage starts from says (velocities, temp0): the coordinates, or an AMOEBA
+        system's starting state (none: the setup's coordinates, without velocities)."""
+        if self.amoeba(s):
+            return dict(ctx.data("state"), velocities=ctx.data("state").get("velocities", s["input_velocities"])) \
+                if ctx.has("state") else {"velocities": False}
+        return dict(ctx.data("coordinates"),
+                    velocities=ctx.data("coordinates").get("velocities", s["input_velocities"]))
+
     def _restart_modes(self, s, ctx) -> List[str]:
         """'new' or 'continue' for every stage ('' for minimisations), as amber-md's (irest, ntx)."""
-        has_vel = bool(ctx.data("coordinates").get("velocities", s["input_velocities"]))
+        has_vel = bool(self._start_data(s, ctx)["velocities"])
         modes = []
         for st in s["stages"]:
             if st["kind"] == "min":
@@ -367,21 +485,38 @@ class OpenMMMDTool(Tool):
             has_vel = True
         return modes
 
-    def _solute_mask(self, ctx) -> str:
+    def _solute_mask(self, s, ctx) -> str:
+        if self.amoeba(s):
+            return AMOEBA_SOLVENT_MASK
         nres = ctx.data("topology").get("solute_residues")
         return f":1-{nres}" if nres else SOLVENT_MASK
 
-    def posres_mask(self, st, ctx) -> str:
-        return (st.get("posres_mask") or "").strip() or self._solute_mask(ctx)
+    def posres_mask(self, st, ctx, s=None) -> str:
+        return (st.get("posres_mask") or "").strip() or self._solute_mask(s or {}, ctx)
+
+    def strip_mask(self, s) -> str:
+        """The dry PDB's strip mask; the default (Amber's names) stands for the AMOEBA names in an AMOEBA system."""
+        mask = s["strip_mask"].strip()
+        return AMOEBA_STRIP if self.amoeba(s) and mask == DEFAULT_STRIP else mask
 
     # ----------------------------------------------------------- ports
     def output_ports(self, s):
         roles = self.roles(s)
-        ports = [Port("topology", "Topology (parm7)", ("parm7",)),
-                 Port("restart", "Final restart (rst7)", ("rst7",),
-                      tooltip="Coordinates, velocities (after an MD stage) and box of the last stage, as an ASCII "
-                              "Amber restart: for another OpenMM or Amber MD step"),
-                 Port("pdb", "Final structure (PDB)", ("pdb",), tooltip="Every atom of the last stage's final frame")]
+        if self.amoeba(s):
+            ports = [Port("system", "System (PDB)", ("pdb",),
+                          tooltip="The solvated AMOEBA system with the structure's residue names (L residues keep "
+                                  "theirs) and box: the topology of the trajectory for MDATK's analysis and VMD, "
+                                  "and the structure of another AMOEBA step that continues this one"),
+                     Port("state", "Final state (OpenMM XML)", ("state",),
+                          tooltip="Positions, velocities (after an MD stage) and box of the last stage: for another "
+                                  "AMOEBA step (with the System PDB)"),
+                     Port("pdb", "Final structure (PDB)", ("pdb",), tooltip="Every atom of the last stage's final frame")]
+        else:
+            ports = [Port("topology", "Topology (parm7)", ("parm7",)),
+                     Port("restart", "Final restart (rst7)", ("rst7",),
+                          tooltip="Coordinates, velocities (after an MD stage) and box of the last stage, as an ASCII "
+                                  "Amber restart: for another OpenMM or Amber MD step"),
+                     Port("pdb", "Final structure (PDB)", ("pdb",), tooltip="Every atom of the last stage's final frame")]
         if roles.exported:
             ports.append(Port("trajectory", "Trajectory (DCD)", ("dcd",), multiple=True))
         if s.get("dry_pdb") and roles.main:
@@ -394,23 +529,33 @@ class OpenMMMDTool(Tool):
     def output_values(self, s, ctx):
         runs = self._segments(s, ctx)
         out: Dict[str, PortValue] = {}
-        top = ctx.value("topology")
-        if top is not None and top.paths:
-            out["topology"] = PortValue(list(top.paths), "parm7", dict(top.data))
+        amoeba = self.amoeba(s)
+        # what MDATK knows of the hands of the structure's residues travels on (the names are kept)
+        hands = {k: v for k, v in ctx.data("structure").items()
+                 if k in ("chirality", "l_rna", "l_dna", "dna", "rna")} if amoeba else {}
+        if amoeba:
+            out["system"] = PortValue([ctx.own("system", "pdb")], "pdb", dict(hands, amoeba_system=True, box=True))
+        else:
+            top = ctx.value("topology")
+            if top is not None and top.paths:
+                out["topology"] = PortValue(list(top.paths), "parm7", dict(top.data))
         if runs:
             last = runs[-1]["stage"]
             data = {"velocities": last["kind"] == "md", "box": True}
             if last["kind"] == "md":
                 data["temp0"] = last["temp0"]
-            out["restart"] = PortValue([ctx.own(runs[-1]["rtag"], "rst7")], "rst7", data)
-            out["pdb"] = PortValue([ctx.own("final", "pdb")], "pdb", {"box": True})
+            if amoeba:
+                out["state"] = PortValue([ctx.own(runs[-1]["rtag"], "xml")], "state", data)
+            else:
+                out["restart"] = PortValue([ctx.own(runs[-1]["rtag"], "rst7")], "rst7", data)
+            out["pdb"] = PortValue([ctx.own("final", "pdb")], "pdb", dict(hands, box=True))
         roles = self.roles(s)
         tags = [self.stage_tag(st, k) for k, st in enumerate(s["stages"])]
         if roles.exported:
             out["trajectory"] = PortValue([ctx.from_own(r["dcd"]) for r in runs if r["index"] in roles.exported],
                                           "dcd", {"stages": [tags[k] for k in roles.exported]})
         if s["dry_pdb"] and roles.main:
-            out["dry_pdb"] = PortValue([ctx.own("dry", "pdb")], "pdb")
+            out["dry_pdb"] = PortValue([ctx.own("dry", "pdb")], "pdb", dict(hands))
         if DRY_PROD in roles.dry:
             out["dry_topology"] = PortValue([ctx.own("dry", "parm7")], "parm7", {"box": False})
             out["dry_trajectory"] = PortValue([ctx.own("dry-prod", "nc")], "nc",
@@ -441,7 +586,7 @@ class OpenMMMDTool(Tool):
         if clash:
             out.append(Issue("error", f"stages would write the same files ({', '.join(clash)}): a stage name matches "
                                       "another stage's segment runs (<stage>-001 ...); rename one", ("stages",)))
-        out += self._system_checks(s, ctx)
+        out += self._amoeba_checks(s, ctx, tags) if self.amoeba(s) else self._system_checks(s, ctx)
         needs = [k for k, st in enumerate(stages) if st["distres"]]
         if needs and not ctx.has("restraints"):
             out.append(Issue("error", f"stages {', '.join(tags[k] for k in needs)} use helix distance restraints but "
@@ -493,9 +638,10 @@ class OpenMMMDTool(Tool):
         prev_kind = None
         temps = []
         jumps = False
-        crd = ctx.data("coordinates")
-        prev_temp = crd.get("temp0") if crd.get("velocities", s["input_velocities"]) else None
-        prev_name = "the input restart"
+        crd = self._start_data(s, ctx)
+        prev_temp = crd.get("temp0") if crd["velocities"] else None
+        prev_name = "the input state" if self.amoeba(s) else "the input restart"
+        amoeba = self.amoeba(s)
         no_frames = []
         for k, st in enumerate(stages):
             key = f"stages.{k}."
@@ -510,19 +656,21 @@ class OpenMMMDTool(Tool):
             if st["restart"] == "continue" and prev_kind == "min":
                 out.append(Issue("error", f"{label}: cannot continue velocities after a minimisation (use Auto or New)",
                                  (key + "restart",)))
-            if st["restart"] == "continue" and prev_kind is None and not crd.get("velocities", s["input_velocities"]):
+            if st["restart"] == "continue" and prev_kind is None and not crd["velocities"]:
                 out.append(Issue("error", f"{label}: the starting coordinates have no velocities to continue (tick "
                                           "'Input coordinates have velocities' or use New)",
                                  (key + "restart", "input_velocities")))
-            if st["dt"] > 0.001 and not st["shake"]:
+            if amoeba:
+                out += self._amoeba_dt(s, st, label, key)
+            elif st["dt"] > 0.001 and not st["shake"]:
                 out.append(Issue("error", f"{label}: dt > 0.001 ps needs the bonds to hydrogen constrained",
                                  (key + "dt", key + "shake")))
-            if st["dt"] > 0.0025 and not top.get("hmr"):
+            if st["dt"] > 0.0025 and not top.get("hmr") and not amoeba:
                 lvl = "warning" if top.get("hmr") is None else "error"
                 out.append(Issue(lvl, f"{label}: dt = {st['dt']:g} ps needs hydrogen mass repartitioning in the "
                                       "topology" + (" (the script stops if the topology has none)" if lvl == "warning"
                                                     else ""), (key + "dt",)))
-            if st["dt"] > 0.0045:
+            if st["dt"] > 0.0045 and not amoeba:
                 out.append(Issue("error", f"{label}: dt above 0.004 ps is unstable", (key + "dt",)))
             if st["gamma_ln"] <= 0:
                 out.append(Issue("error", f"{label}: the Langevin integrator needs a friction above 0",
@@ -530,8 +678,11 @@ class OpenMMMDTool(Tool):
             if st["ensemble"] == "npt" and mode == "new" and st["tempi"] < 50:
                 out.append(Issue("warning", f"{label}: heating from {st['tempi']:g} K at constant pressure can "
                                             "collapse the box; heat in NVT first", (key + "ensemble",)))
-            if st["ensemble"] == "npt" and st["ntp"] == "2" and (top.get("box_shape") == "oct" or top.get("octahedral")):
-                out.append(Issue("warning", f"{label}: anisotropic pressure scaling deforms a truncated octahedron "
+            shaped = (s["solvate"] and s["box_shape"] != "cube") if amoeba else (top.get("box_shape") == "oct"
+                                                                                  or top.get("octahedral"))
+            if st["ensemble"] == "npt" and st["ntp"] == "2" and shaped:
+                shape = "rhombic dodecahedron" if amoeba and s["box_shape"] == "dodecahedron" else "truncated octahedron"
+                out.append(Issue("warning", f"{label}: anisotropic pressure scaling deforms a {shape} "
                                             "(it scales the box vectors' x, y and z separately); use isotropic",
                                  (key + "ntp",)))
             if st["ramp"]:
@@ -606,23 +757,28 @@ class OpenMMMDTool(Tool):
 
     def _mask_checks(self, s, ctx, tags) -> List[Issue]:
         """The masks the helper evaluates (positional restraints, the dry PDB's strip mask), with the topology
-        when it exists."""
+        when it exists (an AMOEBA system: its structure, before water and ions are added)."""
         out: List[Issue] = []
-        path = ctx.existing("topology") if not getattr(ctx, "preview", False) else ""
+        amoeba = self.amoeba(s)
+        preview = getattr(ctx, "preview", False)
+        path = "" if preview else ctx.existing("structure" if amoeba else "topology")
         mtop = None
         if path:
             try:
-                mtop = _helper.MaskTopology.from_parm7(path)
+                mtop = _helper.MaskTopology.from_pdb(path) if amoeba else _helper.MaskTopology.from_parm7(path)
             except (OSError, ValueError, IndexError, _helper.RunError) as exc:
-                out.append(Issue("error", f"cannot read the topology: {exc}", ("input:topology",)))
-        masks = [(f"stages.{k}.posres_mask", f"stage {tags[k]}: restraint mask", self.posres_mask(st, ctx), True)
+                out.append(Issue("error", f"cannot read the {'structure' if amoeba else 'topology'}: {exc}",
+                                 ("input:structure" if amoeba else "input:topology",)))
+        masks = [(f"stages.{k}.posres_mask", f"stage {tags[k]}: restraint mask", self.posres_mask(st, ctx, s), True)
                  for k, st in enumerate(s["stages"]) if st["posres"]]
         if s["dry_pdb"] and self.roles(s).main:
-            masks.append(("strip_mask", "strip mask", s["strip_mask"], False))
+            masks.append(("strip_mask", "strip mask", self.strip_mask(s), False))
+        empty = _helper.MaskTopology([], [], [], [], [], typed=not amoeba)
         for key, what, mask, needs_atoms in masks:
-            problem = _helper.mask_problem(mask)
-            if problem:
-                out.append(Issue("error", f"{what}: {problem}", (key,)))
+            try:
+                _helper.mask_select(mask, empty)
+            except _helper.RunError as exc:
+                out.append(Issue("error", f"{what}: {exc}", (key,)))
                 continue
             if mtop is not None:
                 try:
@@ -631,21 +787,221 @@ class OpenMMMDTool(Tool):
                     out.append(Issue("error", f"{what}: {exc}", (key,)))
                     continue
                 if needs_atoms and not n:
-                    out.append(Issue("error", f"{what} {mask} selects no atom of the topology", (key,)))
+                    if amoeba:
+                        out.append(Issue("warning", f"{what} {mask} selects no atom of the structure (water and "
+                                                    "ions come with the setup: the run stops if it selects none "
+                                                    "then)", (key,)))
+                    else:
+                        out.append(Issue("error", f"{what} {mask} selects no atom of the topology", (key,)))
                 elif needs_atoms:
-                    out.append(Issue("info", f"{what} {mask}: {n} atoms", (key,)))
+                    out.append(Issue("info", f"{what} {mask}: {n} atoms" + (" of the structure" if amoeba else ""),
+                                     (key,)))
         if s["dry_traj"] and DRY_PROD in self.roles(s).dry and not s["dry_mask"].strip():
             out.append(Issue("error", "the dry trajectory needs a strip mask", ("dry_mask",)))
+        return out
+
+    # ----------------------------------------------------------- AMOEBA checks
+    def _amoeba_dt(self, s, st, label, key) -> List[Issue]:
+        """The time step of an AMOEBA MD stage: no constraints and flexible water, so 1 fs; 2 fs with multiple time
+        stepping only."""
+        dt = st["dt"]
+        if dt > 0.0020001:
+            return [Issue("error", f"{label}: dt = {dt:g} ps: AMOEBA runs at most 2 fs (0.002 ps, with 'Multiple time "
+                                   "stepping'), 1 fs without", (key + "dt",))]
+        if dt > 0.0010001 and not s["mts"]:
+            return [Issue("error", f"{label}: dt = {dt:g} ps: AMOEBA runs without constraints (flexible water) at "
+                                   "0.001 ps; 0.002 ps only with 'Multiple time stepping' (AMOEBA section)",
+                          (key + "dt", "mts"))]
+        if dt > 0.0010001:
+            inner = float(s["mts_inner"])
+            n = dt * 1000.0 / inner
+            if abs(n - round(n)) > 1e-6:
+                return [Issue("error", f"{label}: dt = {dt:g} ps is no multiple of the inner time step ({inner:g} fs)",
+                              (key + "dt", "mts_inner"))]
+        return []
+
+    def _structure_file(self, s, path) -> List[Issue]:
+        """What the AMOEBA setup would refuse in the structure on disk: CH, D/L chimeras, missing hydrogens,
+        5'-phosphates, residues without a template, a box too small for the cutoffs."""
+        out: List[Issue] = []
+        key = ("input:structure",)
+        name = os.path.basename(path)
+        try:
+            atoms = _helper.read_pdb_atoms(path)
+            links = _helper.pdb_records(path, ("LINK",))
+            cryst = _helper.pdb_records(path, ("CRYST1",))
+        except (OSError, _helper.RunError) as exc:
+            return [Issue("error", f"cannot read the structure: {exc}", key)]
+        if not atoms:
+            return [Issue("error", f"{name} has no atoms", key)]
+        residues = _helper.structure_residues(atoms)
+        for problem in _helper.structure_problems(atoms, residues, links):
+            out.append(Issue("error", f"{name}: {problem}", key))
+        nts = [r for r in residues if r["nucleotide"]]
+        bare = [_helper.residue_label(r) for r in residues if not r["hydrogens"] and len(r["atoms"]) > 1]
+        if bare:
+            out.append(Issue("error", f"{name}: {len(bare)} residue(s) without hydrogens ({_helper._listing(bare)}): "
+                                      "AMOEBA needs every hydrogen (MDATK's structure builder writes them with "
+                                      "'Hydrogens')", key))
+        starts = [r for k, r in enumerate(residues) if r["nucleotide"]
+                  and (k == 0 or residues[k - 1]["chain"] != r["chain"] or atoms[residues[k - 1]["atoms"][-1]]["ter"])]
+        phos = [_helper.residue_label(r) for r in starts if {"P", "OP3"} & {atoms[i]["name"] for i in r["atoms"]}]
+        if phos:
+            out.append(Issue("error", f"{name}: 5'-phosphate on {_helper._listing(phos)}: amoeba2018's 5' ends "
+                                      "(RA5 ...) are 5'-OH (build without the 5'-phosphate)", key))
+        unknown = sorted({r["name"] for r in residues if not r["nucleotide"] and len(r["atoms"]) > 1
+                          and r["name"].upper() not in AMOEBA_RESIDUES and r["name"].upper() != _helper.PROTONATED_C})
+        if unknown:
+            out.append(Issue("error", f"{name}: amoeba2018 has no template for residue{'s' * (len(unknown) > 1)} "
+                                      f"{', '.join(unknown)}", key))
+        hands = {h for r in nts for h in (r["hand"],) if h}
+        if "L" in hands:
+            out.append(Issue("info", f"{name}: {sum(1 for r in nts if r['hand'] == 'L')} L nucleotides: AMOEBA "
+                                     "describes them with the D templates (their parameters are mirror-symmetric; the "
+                                     "setup checks it); their names are kept in every output", key))
+        waters = sum(1 for r in residues if r["name"].upper() in ("HOH", "WAT"))
+        longest = max(s["elec_cutoff"], s["vdw_cutoff"])
+        if s["solvate"]:
+            if waters:
+                out.append(Issue("info", f"{name} has {waters} waters: they stay, the new water is put around them",
+                                 key))
+            xyz = [a["xyz"] for a in atoms]
+            centre = [0.5 * (min(p[i] for p in xyz) + max(p[i] for p in xyz)) for i in range(3)]
+            radius = max(sum((p[i] - centre[i]) ** 2 for i in range(3)) ** 0.5 for p in xyz)
+            width = max(2 * radius + 2 * s["padding"], 2 * 2 * s["padding"])
+            limit = CUTOFF_PER_WIDTH[s["box_shape"]] * width
+            if longest > limit + 1e-6:
+                out.append(Issue("error", f"the {s['box_shape']} box of {name} with {s['padding']:g} Å padding takes "
+                                          f"cutoffs up to {limit:.1f} Å (half its smallest width), less than "
+                                          f"{longest:g} Å: a larger padding or a shorter cutoff",
+                                 ("padding", "vdw_cutoff", "elec_cutoff")))
+        elif not cryst:
+            out.append(Issue("error", f"{name} has no box (CRYST1): tick 'Solvate and add ions', or give the System "
+                                      "PDB of an AMOEBA step", key + ("solvate",)))
+        else:
+            try:
+                f = cryst[0]
+                dims = [float(f[6:15]), float(f[15:24]), float(f[24:33]), float(f[33:40]), float(f[40:47]),
+                        float(f[47:54])]
+                limit = _helper.largest_cutoff(*dims)
+            except (ValueError, IndexError, ZeroDivisionError):
+                limit = None
+            if limit is not None and longest > limit + 1e-6:
+                out.append(Issue("error", f"the box of {name} takes cutoffs up to {limit:.2f} Å, less than "
+                                          f"{longest:g} Å", ("vdw_cutoff", "elec_cutoff")))
+        return out
+
+    def _amoeba_restraints(self, s, ctx, tags) -> List[Issue]:
+        """Helix distance restraints of an AMOEBA system: the DISANG atom numbers belong to the Amber topology the
+        restraint step read; the helper finds the atoms by the residue numbers and names of the file's comments."""
+        needs = [k for k, st in enumerate(s["stages"]) if st["distres"]]
+        if not needs or not ctx.has("restraints"):
+            return []
+        keys = tuple(f"stages.{k}.distres" for k in needs) + ("input:restraints",)
+        out = [Issue("info", "helix distance restraints with AMOEBA: the atoms are found by the residue numbers and "
+                             "atom names of the DISANG comments ('# 1 N1 -- 8 N3', as the Amber restraint step "
+                             "writes them), counted in the order of the structure's residues: the Amber topology "
+                             "the restraints were made from must list the solute residues in that order (an Amber "
+                             "build of the same PDB does)", keys)]
+        dist = "" if getattr(ctx, "preview", False) else ctx.existing("restraints")
+        if not dist:
+            return out
+        try:
+            restraints = _helper.read_disang(dist)
+            idents = _helper.disang_identities(dist)
+        except (OSError, _helper.RunError) as exc:
+            return out + [Issue("error", f"cannot read the restraints: {exc}", keys)]
+        if len(idents) != len(restraints):
+            return out + [Issue("error", f"{os.path.basename(dist)}: {len(restraints)} restraints but {len(idents)} "
+                                         "'# RES ATOM -- RES ATOM' comments: an AMOEBA system finds the atoms only "
+                                         "from those comments (MDATK's restraint step writes one per restraint)",
+                                keys)]
+        structure = "" if getattr(ctx, "preview", False) else ctx.existing("structure")
+        if structure:
+            try:
+                _helper.map_disang(restraints, idents, _helper.MaskTopology.from_pdb(structure), dist)
+            except (OSError, _helper.RunError) as exc:
+                out.append(Issue("error", str(exc), keys))
+        return out
+
+    def _amoeba_checks(self, s, ctx, tags) -> List[Issue]:
+        out: List[Issue] = []
+        key = ("input:structure",)
+        data = ctx.data("structure")
+        if data.get("build") == "chimera" and data.get("chirality") == "mixed":
+            out.append(Issue("error", "the structure is a D/L chimera (D and L residues joined in one chain): out of "
+                                      "scope for the AMOEBA source for now", key))
+        if data.get("protonated_c"):
+            out.append(Issue("error", f"the structure has {data['protonated_c']} N3-protonated cytidine(s) "
+                                      f"{_helper.PROTONATED_C} (the C+ of G·C+ Hoogsteen pairs built with hydrogens): "
+                                      "amoeba2018 has no template for it (refused for now)", key))
+        if data.get("build") and not data.get("hydrogens"):
+            out.append(Issue("error", "the structure builder writes no hydrogens with these settings: AMOEBA needs "
+                                      "every one (tick its 'Hydrogens')", key))
+        if data.get("phosphate5"):
+            out.append(Issue("error", "the structure builder keeps the 5'-phosphates: amoeba2018's 5' ends are 5'-OH "
+                                      "(untick its '5'-phosphate')", key))
+        if data.get("amoeba_system") and s["solvate"]:
+            out.append(Issue("error", "the structure is the system of another AMOEBA step, already solvated: untick "
+                                      "'Solvate and add ions'", key + ("solvate",)))
+        if s["solvate"] and ctx.has("state"):
+            out.append(Issue("error", "a starting state belongs to a solvated system: untick 'Solvate and add ions' "
+                                      "and give that system's PDB as the structure", ("solvate", "input:state")))
+        if not s["solvate"] and not ctx.has("state") and data.get("amoeba_system"):
+            out.append(Issue("info", "no starting state: the stages start from the System PDB's coordinates (3 "
+                                     "decimals)", ("input:state",)))
+        path = "" if getattr(ctx, "preview", False) else ctx.existing("structure")
+        if path:
+            out += self._structure_file(s, path)
+        elif not s["solvate"] and not data.get("amoeba_system"):
+            out.append(Issue("warning", "without 'Solvate and add ions' the structure must be a solvated system with "
+                                        "its box (CRYST1), e.g. the System PDB of another AMOEBA step", key))
+        elif not data.get("build") and not data.get("amoeba_system"):
+            out.append(Issue("info", "AMOEBA needs every hydrogen: the setup stops, naming the residue, when no AMOEBA "
+                                     "template matches one", key))
+        out += self._amoeba_restraints(s, ctx, tags)
+        out.append(Issue("info", "AMOEBA (amoeba2018.xml: mutual polarisation, multipole PME) is roughly an order of "
+                                 "magnitude slower than fixed-charge MD of the same system: plan the stage lengths "
+                                 "and wall times accordingly", ("source",)))
+        if s["amoeba_water"] == "amoeba14":
+            out.append(Issue("warning", "AMOEBA14 water with amoeba2018's ions and nucleic acids, which were "
+                                        "parametrised with AMOEBA03 water (Zhang et al. 2018): a combination nobody "
+                                        "has validated", ("amoeba_water",)))
+        if s["polarization"] == "extrapolated":
+            out.append(Issue("warning", "extrapolated polarisation (OPT) approximates the mutual induced dipoles: the "
+                                        "energies and forces differ slightly from the force field's, and the energy "
+                                        "is not the one the dipoles minimise; AMOEBA was parametrised with mutual "
+                                        "polarisation", ("polarization",)))
+        if s["platform"] in ("CPU", "Reference"):
+            out.append(Issue("warning", f"AMOEBA on the {s['platform']} platform is for tests only: OpenMM computes the "
+                                        "AMOEBA forces there with its reference code (one thread)", ("platform",)))
+        if s["mts"]:
+            out.append(Issue("info", f"multiple time stepping: stages with dt = 0.002 ps evaluate the multipole and "
+                                     f"van der Waals forces every 2 fs and the valence terms every {s['mts_inner']} "
+                                     "fs (OpenMM's MTSLangevinIntegrator); stages with dt = 0.001 ps run the Langevin "
+                                     "middle integrator", ("mts", "mts_inner")))
+        flexible = [tags[k] for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["shake"]]
+        if flexible:
+            out.append(Issue("info", "AMOEBA runs without constraints and with flexible water, as it was "
+                                     f"parametrised: 'Constrain bonds to hydrogen' and tol of {_stage_list(flexible)} "
+                                     "are not used", tuple(f"stages.{k}.shake" for k, st in enumerate(s["stages"])
+                                                           if st["kind"] == "md" and st["shake"])))
+        if s["mg_count"] and not s["solvate"]:
+            out.append(Issue("info", "Mg²⁺ ions are added with 'Solvate and add ions' only", ("mg_count",)))
+        if s["elec_cutoff"] > s["vdw_cutoff"]:
+            out.append(Issue("info", "the electrostatics cutoff is longer than the van der Waals one (Zhang et al. 2018: "
+                                     "7 and 12 Å)", ("elec_cutoff", "vdw_cutoff")))
         return out
 
     def _engine_checks(self, s, ctx) -> List[Issue]:
         out: List[Issue] = []
         stages = s["stages"]
-        if s["platform"] == "Reference":
+        amoeba = self.amoeba(s)
+        if s["platform"] == "Reference" and not amoeba:
             out.append(Issue("warning", "the Reference platform is meant for tests: it is far too slow for MD of a "
                                         "solvated system", ("platform",)))
-        elif s["platform"] == "CPU" and any(st["kind"] == "md" and st["nstlim"] * st["dt"] * st["segments"] > 10_000
-                                            for st in stages):
+        elif s["platform"] == "CPU" and not amoeba and any(
+                st["kind"] == "md" and st["nstlim"] * st["dt"] * st["segments"] > 10_000 for st in stages):
             out.append(Issue("info", "the CPU platform is slow for long runs; consider CUDA", ("platform",)))
         if s["platform"] in GPU_PLATFORMS and s["precision"] == "single":
             out.append(Issue("info", "single precision: OpenMM recommends mixed precision for MD (energy "
@@ -656,7 +1012,7 @@ class OpenMMMDTool(Tool):
                 out.append(Issue("error", f"{key.replace('_', ' ')}: give GPU numbers such as 0 or 0,1", (key,)))
         if not s["python"].strip():
             out.append(Issue("error", "give the Python that has OpenMM", ("python",)))
-        if not s["energy_check"]:
+        if not s["energy_check"] and not amoeba:
             out.append(Issue("info", "no energy check: nothing compares OpenMM's energies of this topology with "
                                      "sander's before the stages run", ("energy_check",)))
         if not (s.get("conda_env", "").strip() or s.get("env_setup", "").strip() or s.get("env_file", "").strip()):
@@ -669,11 +1025,14 @@ class OpenMMMDTool(Tool):
 
     def describe(self, s):
         names = [self.stage_tag(st, k) for k, st in enumerate(s.get("stages", []))]
-        return f"OpenMM {s.get('platform')}: " + " → ".join(names)
+        return f"OpenMM {s.get('platform')}" + (" AMOEBA" if self.amoeba(s) else "") + ": " + " → ".join(names)
 
     # ----------------------------------------------------------- resources, programs, cluster
     def resources(self, s):
         out = ["openmm"]
+        if self.amoeba(s):
+            return out + ["amoeba_bio2018", "amoeba_water14" if s.get("amoeba_water") == "amoeba14"
+                          else "amoeba_water03"]
         if s.get("energy_check"):
             out.append("ambertools")
         roles = self.roles(s)
@@ -684,6 +1043,8 @@ class OpenMMMDTool(Tool):
     def programs(self, s):
         python = (s.get("python") or "python3").strip().split()[0]
         out = [(python, r'(^|[\s;(&|])"?\$PYTHON"?\s')]
+        if self.amoeba(s):
+            return out
         if s.get("energy_check") and s.get("require_sander"):
             sander = (s.get("sander") or "sander").strip().split()[0]
             out.append((sander, r'(^|[\s;(&|])"?\$SANDER"?\s+-O\b'))
@@ -708,9 +1069,15 @@ class OpenMMMDTool(Tool):
     # cluster job scripts (mdatk.workflows.cluster): the input whose file gives the system's atoms
     cluster_atoms_port = "topology"
 
+    def cluster_system_file(self, s, ctx) -> str:
+        """The file that holds the whole system, when it is the step's own: an AMOEBA system's PDB, written by
+        the setup (its atoms are known once the main script has run it); "" for the Amber topology (the input)."""
+        return ctx.own("system", "pdb") if self.amoeba(s) else ""
+
     def cluster_work(self, s, separate_only: bool):
         """What a cluster job of the step runs, for its wall time: the MD stages as (ns, time step in ps), the
-        number of minimisations and the engine whose earlier speeds apply; None on a CPU platform."""
+        number of minimisations and the engine whose earlier speeds apply (AMOEBA runs at a tenth of fixed-charge
+        speeds or less: its own engine); None on a CPU platform."""
         if s.get("platform") not in GPU_PLATFORMS:
             return None
         separate = self.roles(s).separate
@@ -723,7 +1090,7 @@ class OpenMMMDTool(Tool):
                 continue
             dt = float(st.get("dt") or 0.002)
             md.append((st.get("nstlim", 0) * max(1, int(st.get("segments") or 1)) * dt / 1000.0, dt))
-        return md, minimisations, "openmm"
+        return md, minimisations, "openmm-amoeba" if self.amoeba(s) else "openmm"
 
     def cluster_outputs(self, s, ctx) -> List[str]:
         """The logs of the MD runs of the separate script: in a cluster job they ran on the cluster, and their
@@ -732,22 +1099,46 @@ class OpenMMMDTool(Tool):
         return [r["out"] for r in self._segments(s, ctx) if separate[r["index"]] and r["stage"]["kind"] == "md"]
 
     def finish_marks(self, s, ctx):
-        return [(ctx.own(r["rtag"], "out"), FINISHED_PATTERN) for r in self._segments(s, ctx)]
+        marks = [(ctx.own(r["rtag"], "out"), FINISHED_PATTERN) for r in self._segments(s, ctx)]
+        return ([(ctx.own("setup", "out"), FINISHED_PATTERN)] if self.amoeba(s) else []) + marks
 
     # ----------------------------------------------------------- files
+    def amoeba_settings(self, s, ctx) -> Dict[str, Any]:
+        """The AMOEBA part of the helper's settings."""
+        return {"forcefield": _helper.AMOEBA_FORCEFIELD, "water": s["amoeba_water"],
+                "structure": ctx.inp("structure"), "state": ctx.inp("state"),
+                "system_pdb": ctx.name("system", "pdb"), "setup_out": ctx.name("setup", "out"),
+                "setup_state": ctx.name("setup", "xml"), "solvate": bool(s["solvate"]), "box_shape": s["box_shape"],
+                "padding": s["padding"], "salt": s["salt"], "ionic_strength": s["ionic_strength"],
+                "neutralize": bool(s["neutralize"]), "mg_count": s["mg_count"] if s["solvate"] else 0,
+                "mg_solute_dist": s["mg_solute_dist"], "ion_dist": s["ion_dist"], "mg_seed": s["mg_seed"],
+                "polarization": s["polarization"], "induced_eps": s["induced_eps"], "elec_cutoff": s["elec_cutoff"],
+                "vdw_cutoff": s["vdw_cutoff"], "ewald_tol": s["amoeba_ewald_tol"], "mts": bool(s["mts"]),
+                "mts_inner": float(s["mts_inner"])}
+
+    def start_file(self, s, ctx) -> str:
+        """The coordinates the first stage starts from: the input restart, or an AMOEBA system's starting state
+        (the input state, else the setup's)."""
+        if self.amoeba(s):
+            return ctx.inp("state") or ctx.name("setup", "xml")
+        return ctx.inp("coordinates")
+
     def helper_settings(self, s, ctx) -> Dict[str, Any]:
         """What the run helper reads: the system, the engine and every stage run."""
         runs = self._segments(s, ctx)
         modes = self._restart_modes(s, ctx)
-        crd = ctx.inp("coordinates")
+        amoeba = self.amoeba(s)
+        crd = self.start_file(s, ctx)
         cfg: Dict[str, Any] = {
             "version": f"{PROJECT_ABBREV} {__version__}", "source": s["source"],
-            "topology": ctx.inp("topology"), "coordinates": crd, "disang": ctx.inp("restraints"),
-            "platform": s["platform"], "precision": s["precision"],
+            "topology": ctx.name("system", "pdb") if amoeba else ctx.inp("topology"), "coordinates": crd,
+            "disang": ctx.inp("restraints"), "platform": s["platform"], "precision": s["precision"],
             "device_index": ",".join(gpu_ids(s["device_index"])) if s["platform"] in GPU_PLATFORMS else "",
             "threads": int(s["threads"]) if s["platform"] == "CPU" else 0, "cutoff": s["cutoff"],
-            "ewald_tol": s["ewald_tol"], "resume": bool(s["resume"]), "strip_mask": s["strip_mask"].strip(),
+            "ewald_tol": s["ewald_tol"], "resume": bool(s["resume"]), "strip_mask": self.strip_mask(s),
             "energy": {"json": ctx.name("energy", "json")}, "runs": []}
+        if amoeba:
+            cfg["amoeba"] = self.amoeba_settings(s, ctx)
         prev = ""
         for r in runs:
             st = r["stage"]
@@ -756,17 +1147,18 @@ class OpenMMMDTool(Tool):
             velocities = (modes[r["index"]] if first_seg else "continue") if md else ""
             ramp = bool(md and st["ramp"] and first_seg)
             source = prev or crd
+            shake = bool(md and st["shake"] and not amoeba)
             cfg["runs"].append({
                 "tag": r["rtag"], "title": st["title"] or st["name"] or r["rtag"], "kind": st["kind"],
                 "input": source, "ref": crd if s["restraint_ref"] == "initial" else source,
                 "out": r["out"], "rst7": r["rst"], "state": r["xml"], "chk": r["chk"], "dcd": r["dcd"],
                 "pdb": ctx.name("final", "pdb") if r is runs[-1] else "",
                 "steps": st["nstlim"] if md else 0, "dt": st["dt"] if md else 0.0,
-                "constraints": bool(md and st["shake"]), "velocities": velocities, "tempi": st["tempi"],
+                "constraints": shake, "velocities": velocities, "tempi": st["tempi"],
                 "temp0": st["temp0"], "ramp": ramp, "ramp_steps": st["ramp_steps"] if ramp else 0,
                 "gamma_ln": st["gamma_ln"], "ensemble": st["ensemble"] if md else "", "pres0": st["pres0"],
-                "mcbarint": st["mcbarint"], "ntp": st["ntp"], "tol": st["tol"] if md and st["shake"] else None,
-                "seed": st["ig"], "posres": bool(st["posres"]), "posres_mask": self.posres_mask(st, ctx),
+                "mcbarint": st["mcbarint"], "ntp": st["ntp"], "tol": st["tol"] if shake else None,
+                "seed": st["ig"], "posres": bool(st["posres"]), "posres_mask": self.posres_mask(st, ctx, s),
                 "posres_wt": st["posres_wt"], "distres": bool(st["distres"]), "ntpr": st["ntpr"],
                 "ntwx": st["ntwx"] if md else 0, "ntwr": st["ntwr"] if md else 0, "iwrap": bool(st["iwrap"]),
                 "maxcyc": st["maxcyc"], "min_tol": st["min_tol"]})
@@ -791,26 +1183,31 @@ class OpenMMMDTool(Tool):
         n = ctx.name
         files: List[GeneratedFile] = []
         helper = n("openmm", "py")
+        amoeba = self.amoeba(s)
         files.append(GeneratedFile(helper, embed(
             _helper, {"SETTINGS": self.helper_settings(s, ctx)}, "main(sys.argv[1:], SETTINGS)",
-            f"OpenMM MD stages on an Amber topology - written by {PROJECT_ABBREV} {__version__}.\n\n"
-            "Usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | pdb COORDS OUT.pdb | "
-            "drypdb COORDS OUT.pdb | mask MASK"), "helper", "runs the stages with OpenMM (needs Python with OpenMM)"))
-        if s["energy_check"]:
+            (f"OpenMM MD stages with AMOEBA - written by {PROJECT_ABBREV} {__version__}.\n\n"
+             "Usage: python3 THIS_SCRIPT setup | run TAG | pdb COORDS OUT.pdb | drypdb COORDS OUT.pdb | mask MASK")
+            if amoeba else
+            (f"OpenMM MD stages on an Amber topology - written by {PROJECT_ABBREV} {__version__}.\n\n"
+             "Usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | pdb COORDS OUT.pdb | "
+             "drypdb COORDS OUT.pdb | mask MASK")), "helper", "runs the stages with OpenMM (needs Python with OpenMM)"))
+        if s["energy_check"] and not amoeba:
             files.append(GeneratedFile(n("energy", "mdin"), self._energy_mdin(s), "input",
                                        "sander single point for the energy check"))
         runs = self._segments(s, ctx)
         roles = self.roles(s)
         sep = roles.separate
         prod_split = roles.split
-        top = ctx.inp("topology")
-        crd = ctx.inp("coordinates")
+        top = n("system", "pdb") if amoeba else ctx.inp("topology")
+        crd = self.start_file(s, ctx)
         python = s["python"].strip() or "python3"
         platform = s["platform"]
 
         def preamble(title, script, separate=False):
             lines = script_header(title, ctx, s, script, [
-                f"OpenMM on the Amber topology; platform {platform}"
+                (f"OpenMM with AMOEBA ({_helper.AMOEBA_FORCEFIELD}); platform {platform}" if amoeba else
+                 f"OpenMM on the Amber topology; platform {platform}")
                 + (f" ({s['precision']} precision)" if platform in GPU_PLATFORMS else "") + "."], separate=separate)
             if platform in GPU_PLATFORMS and s["gpu"].strip():
                 lines += [f"export CUDA_VISIBLE_DEVICES={','.join(gpu_ids(s['gpu']))}", ""]
@@ -843,7 +1240,10 @@ class OpenMMMDTool(Tool):
             tests = [f"finished {r['out']}" for r in runs if sep[r["index"]]]
             head, waiting = separate_check(prod_name, tests, what, flag)
             main += head
-        energy_lines = self._energy_lines(s, ctx, crd) if s["energy_check"] else []
+        if amoeba:
+            energy_lines = self._setup_lines(s, ctx)
+        else:
+            energy_lines = self._energy_lines(s, ctx, crd) if s["energy_check"] else []
         seen_prod = False
         first = True
         for r in runs:
@@ -864,7 +1264,8 @@ class OpenMMMDTool(Tool):
             else:
                 target.append(cmd)
             target += [f'finished {r["out"]} || {{ echo "ERROR: the OpenMM run {r["rtag"]} did not finish; see '
-                       f'{r["out"]}" >&2; exit 1; }}', require_file(r["rst"], f"OpenMM ({r['rtag']})"), ""]
+                       f'{r["out"]}" >&2; exit 1; }}', require_file(r["rst"] or r["xml"], f"OpenMM ({r['rtag']})"),
+                       ""]
         if prod_split:
             main += skip_when_done(before, what)
             if after:
@@ -873,7 +1274,7 @@ class OpenMMMDTool(Tool):
         main_runs = [r for r in runs if not (prod_split and sep[r["index"]])]
         if main_runs and s["dry_pdb"]:
             dry = n("dry", "pdb")
-            main += [f"# A dry PDB of {main_runs[-1]['rtag']} (without {s['strip_mask'].strip()}) for visual checks",
+            main += [f"# A dry PDB of {main_runs[-1]['rtag']} (without {self.strip_mask(s)}) for visual checks",
                      f'"$PYTHON" $HELPER drypdb {main_runs[-1]["xml"]} {dry}', require_file(dry, "the helper"), ""]
         prod_group = roles.dry.get(DRY_PROD)
         if prod_group:
@@ -893,6 +1294,23 @@ class OpenMMMDTool(Tool):
         if prod_split:
             files.append(GeneratedFile(prod_name, "\n".join(checked(prod)), "run-separate", f"runs {what}"))
         return files
+
+    def _setup_lines(self, s, ctx) -> List[str]:
+        """The AMOEBA setup before the first stage: the structure checked, solvated, the system PDB written (once:
+        a script run again skips it)."""
+        out = ctx.name("setup", "out")
+        system = ctx.name("system", "pdb")
+        cmd = '"$PYTHON" $HELPER setup'
+        lines = ["# AMOEBA system: the structure's templates and hands checked, " + (
+            "water and ions added, " if s["solvate"] else "") + f"the system PDB written ({system})"]
+        if s["resume"]:
+            lines += [f"if finished {out} && [ -s {system} ]; then", '  echo "setup: already finished - skipping"',
+                      "else", f"  {cmd}", "fi"]
+        else:
+            lines.append(cmd)
+        lines += [f'finished {out} || {{ echo "ERROR: the AMOEBA setup did not finish; see {out}" >&2; exit 1; }}',
+                  require_file(system, "the AMOEBA setup"), ""]
+        return lines
 
     def _energy_lines(self, s, ctx, crd: str) -> List[str]:
         n = ctx.name

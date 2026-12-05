@@ -38,7 +38,10 @@ class Queue:
     directives: str = ""  # the lines that choose it, e.g. #SBATCH --partition=gpu
 
 
-ENGINES = ("pmemd", "openmm")  # the MD engines whose speeds are learnt: pmemd.cuda, and OpenMM on a GPU
+# the MD engines whose speeds are learnt: pmemd.cuda, OpenMM on a GPU with a fixed-charge (Amber) system, and OpenMM
+# with AMOEBA (polarisable: an order of magnitude slower on the same GPU)
+ENGINES = ("pmemd", "openmm", "openmm-amoeba")
+ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA"}
 
 
 @dataclass
@@ -180,13 +183,15 @@ _OMM_DEVICE = re.compile(r"^MDATK-OpenMM device:\s*(.+?)\s*$", re.M)
 _OMM_ATOMS = re.compile(r"^MDATK-OpenMM atoms:\s*(\d+)", re.M)
 _OMM_DT = re.compile(r"^MDATK-OpenMM dt_ps:\s*([0-9.]+(?:[eE][-+]?\d+)?)", re.M)
 _OMM_SPEED = re.compile(r"^MDATK-OpenMM speed:.*?=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*s/ns", re.M)
+_OMM_AMOEBA = re.compile(r"^MDATK-OpenMM system: AMOEBA", re.M)
 OPENMM_GPU_PLATFORMS = ("CUDA", "OpenCL", "HIP")
 
 
 def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
     """The speed of a finished MD run of the OpenMM step on a GPU platform (its log); None for anything else (a
     minimisation, a CPU run, a run that has not finished).  A run continued from a checkpoint logs the speed of
-    each part: the last one counts."""
+    each part: the last one counts.  A run of an AMOEBA system (its log says 'system: AMOEBA') is engine
+    'openmm-amoeba'."""
     if _OPENMM_FINISHED not in text:
         return None
     platform, device, atoms, dt, speeds = (_OMM_PLATFORM.search(text), _OMM_DEVICE.search(text),
@@ -195,7 +200,8 @@ def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
         return None
     try:
         bench = Benchmark(device.group(1), int(atoms.group(1)), float(dt.group(1)), float(speeds[-1]),
-                          _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path), "openmm")
+                          _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path),
+                          "openmm-amoeba" if _OMM_AMOEBA.search(text) else "openmm")
     except (ValueError, OSError):
         return None
     return bench if bench.s_per_ns > 0 and bench.atoms > 0 and bench.dt > 0 else None
@@ -291,7 +297,8 @@ def queue_for(profile: ClusterProfile, seconds: float) -> Tuple[Queue, int]:
 def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, float]], minimisations: int = 0,
              engine: str = "pmemd") -> Optional[Estimate]:
     """The wall time of a job that runs MD stages ``md`` ((ns, dt in ps) each) and ``minimisations`` energy
-    minimisations on a system of ``atoms`` atoms with ``engine`` (pmemd.cuda: "pmemd", OpenMM: "openmm"); None
+    minimisations on a system of ``atoms`` atoms with ``engine`` (pmemd.cuda: "pmemd", OpenMM: "openmm", OpenMM
+    with AMOEBA: "openmm-amoeba"); None
     without an earlier run of that engine on the profile's GPU."""
     total_ns, md_s, used = 0.0, 0.0, []
     for ns, dt in md:
@@ -309,7 +316,7 @@ def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, floa
     queue, jobs = queue_for(profile, seconds)
     rate = md_s / total_ns if total_ns else 0.0
     gpu = used[0].gpu if used else profile.gpu
-    what = "OpenMM on " if engine == "openmm" else ""
+    what = f"{ENGINE_LABELS[engine]} on " if engine in ENGINE_LABELS else ""
     basis = (f"{atoms:,} atoms, {total_ns:g} ns at {rate:.1f} s/ns ({what}{gpu}; from {len(used)} earlier run"
              f"{'s' if len(used) != 1 else ''} of {', '.join(f'{b.atoms:,}' for b in used)} atoms) "
              f"+ {overhead / 60:g} min, + {cushion:g}% = {hms(seconds)}")

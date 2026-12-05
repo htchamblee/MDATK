@@ -1141,6 +1141,77 @@ REFERENCE_DATA = [
                      'the paper itself not read'),
     },
     {
+        "key": 'shi2013amoeba',
+        "text": (
+            'Shi Y., Xia Z., Zhang J., Best R., Wu C., Ponder J. W., Ren P. J. Chem. Theory Comput. 2013, 9, '
+            '4046-4063. doi:10.1021/ct4003702'
+        ),
+        "bibtex": (
+            '@article{shi2013amoeba,\n  author = {Shi, Y. and Xia, Z. and Zhang, J. and Best, R. and Wu, C. and '
+            'Ponder, J. W. and Ren, P.},\n  title = {{Polarizable Atomic Multipole-Based AMOEBA Force Field for '
+            'Proteins}},\n  journal = {Journal of Chemical Theory and Computation},\n  year = {2013},\n  volume = '
+            '{9},\n  number = {9},\n  pages = {4046--4063},\n  doi = {10.1021/ct4003702}\n}'
+        ),
+        "doi": '10.1021/ct4003702',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/ct4003702 (title, authors in order, journal, '
+                     'volume 9, issue 9, pages 4046-4063, issued 2013-08-14 online, 2013-09-10 in print); the paper '
+                     'itself not read'),
+    },
+    {
+        "key": 'zhang2018amoeba',
+        "text": (
+            'Zhang C., Lu C., Jing Z., Wu C., Piquemal J.-P., Ponder J. W., Ren P. J. Chem. Theory Comput. 2018, '
+            '14, 2084-2108. doi:10.1021/acs.jctc.7b01169'
+        ),
+        "bibtex": (
+            '@article{zhang2018amoeba,\n  author = {Zhang, C. and Lu, C. and Jing, Z. and Wu, C. and Piquemal, '
+            'J.-P. and Ponder, J. W. and Ren, P.},\n  title = {{AMOEBA Polarizable Atomic Multipole Force Field '
+            'for Nucleic Acids}},\n  journal = {Journal of Chemical Theory and Computation},\n  year = {2018},\n  '
+            'volume = {14},\n  number = {4},\n  pages = {2084--2108},\n  doi = {10.1021/acs.jctc.7b01169}\n}'
+        ),
+        "doi": '10.1021/acs.jctc.7b01169',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/acs.jctc.7b01169 (title, authors in order, '
+                     'journal, volume 14, issue 4, pages 2084-2108, issued 2018-02-13 online, 2018-04-10 in print); '
+                     'the paper itself not read'),
+    },
+    {
+        "key": 'ren2003amoeba',
+        "text": (
+            'Ren P., Ponder J. W. J. Phys. Chem. B 2003, 107, 5933-5947. doi:10.1021/jp027815+'
+        ),
+        "bibtex": (
+            '@article{ren2003amoeba,\n  author = {Ren, P. and Ponder, J. W.},\n  title = {{Polarizable Atomic '
+            'Multipole Water Model for Molecular Mechanics Simulation}},\n  journal = {The Journal of Physical '
+            'Chemistry B},\n  year = {2003},\n  volume = {107},\n  number = {24},\n  pages = {5933--5947},\n  doi = '
+            '{10.1021/jp027815+}\n}'
+        ),
+        "doi": '10.1021/jp027815+',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/jp027815%2B (title, authors in order, journal, '
+                     'volume 107, issue 24, pages 5933-5947, issued 2003-05-24 online, 2003-06-01 in print); the '
+                     'paper itself not read'),
+    },
+    {
+        "key": 'laury2015amoeba',
+        "text": (
+            'Laury M. L., Wang L.-P., Pande V. S., Head-Gordon T., Ponder J. W. J. Phys. Chem. B 2015, 119, '
+            '9423-9437. doi:10.1021/jp510896n'
+        ),
+        "bibtex": (
+            '@article{laury2015amoeba,\n  author = {Laury, M. L. and Wang, L.-P. and Pande, V. S. and Head-Gordon, '
+            'T. and Ponder, J. W.},\n  title = {{Revised Parameters for the AMOEBA Polarizable Atomic Multipole '
+            'Water Model}},\n  journal = {The Journal of Physical Chemistry B},\n  year = {2015},\n  volume = '
+            '{119},\n  number = {29},\n  pages = {9423--9437},\n  doi = {10.1021/jp510896n}\n}'
+        ),
+        "doi": '10.1021/jp510896n',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/jp510896n (title, authors in order, journal, '
+                     'volume 119, issue 29, pages 9423-9437, issued 2015-02-26 online, 2015-07-23 in print); the '
+                     'paper itself not read; its parameters as Tinker\'s params/water14.prm has them'),
+    },
+    {
         "key": 'trabuco2008mdff',
         "text": (
             'Trabuco L. G., Villa E., Mitra K., Frank J., Schulten K. Structure 2008, 16, 673-683. '
@@ -1906,7 +1977,28 @@ RESOURCE_DATA = [
         "id": 'openmm',
         "name": 'OpenMM',
         "keys": ['eastman2024openmm'],
-        "note": 'Runs the MD stages of the OpenMM step, reading the Amber topology with its AmberPrmtopFile.',
+        "note": ('Runs the MD stages of the OpenMM step, reading the Amber topology with its AmberPrmtopFile '
+                 'or building an AMOEBA system from its amoeba2018.xml.'),
+    },
+    {
+        "id": 'amoeba_bio2018',
+        "name": 'AMOEBA force field (amoebabio18: proteins, nucleic acids, ions)',
+        "keys": ['zhang2018amoeba', 'shi2013amoeba'],
+        "note": ('The AMOEBA system of the OpenMM step: OpenMM\'s amoeba2018.xml, converted from Tinker\'s '
+                 'amoebabio18.prm, whose nucleic-acid parameters (Zhang et al.) build on the protein force field '
+                 '(Shi et al.); both are the references amoeba2018.xml names.'),
+    },
+    {
+        "id": 'amoeba_water03',
+        "name": 'AMOEBA03 water',
+        "keys": ['ren2003amoeba'],
+        "note": 'The water of amoeba2018.xml (AMOEBA03), used by the OpenMM step\'s AMOEBA system by default.',
+    },
+    {
+        "id": 'amoeba_water14',
+        "name": 'AMOEBA14 water',
+        "keys": ['laury2015amoeba'],
+        "note": 'The revised AMOEBA water (Tinker\'s water14.prm), chosen in the OpenMM step\'s AMOEBA section.',
     },
     {
         "id": 'mdff',

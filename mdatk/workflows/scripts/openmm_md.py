@@ -46,6 +46,8 @@ WATER_RESIDUES = ("WAT", "HOH", "TP4", "TP5", "T4E")  # residues whose EP / LP a
 AMBER_VELOCITY = 20.455  # Amber's velocity unit: Angstrom per 1/20.455 ps
 SYMBOLS = {1: "H", 3: "Li", 6: "C", 7: "N", 8: "O", 9: "F", 11: "Na", 12: "Mg", 15: "P", 16: "S", 17: "Cl",
            19: "K", 20: "Ca", 25: "Mn", 26: "Fe", 29: "Cu", 30: "Zn", 35: "Br", 37: "Rb", 53: "I", 55: "Cs"}
+NUMBERS = {v: k for k, v in SYMBOLS.items()}
+NUMBERS.update({"Be": 4, "Sr": 38, "Ba": 56})
 # sander's energy terms against OpenMM's: (absolute kcal/mol, relative) allowed differences
 TOLERANCES = {"BOND": (0.05, 1e-4), "ANGLE": (0.05, 1e-4), "DIHED": (0.05, 1e-4), "VDW": (0.5, 1e-3),
               "ELECT": (2.0, 2e-3)}
@@ -94,11 +96,14 @@ def read_parm7(path, wanted):
 
 
 class MaskTopology:
-    """What Amber masks select by: atom names, types, elements, residue names and numbers."""
+    """What Amber masks select by: atom names, types, elements, residue names and numbers.  ``typed`` False: the
+    system has no atom type names (AMOEBA: types are numbers of the force field, not in the PDB), so '@%' is
+    refused."""
 
-    def __init__(self, names, types, numbers, labels, pointers):
+    def __init__(self, names, types, numbers, labels, pointers, typed=True):
         self.names, self.types, self.numbers = list(names), list(types), list(numbers)
         self.labels = list(labels)
+        self.typed = typed
         self.natom, self.nres = len(self.names), len(self.labels)
         self.residue = [0] * self.natom
         bounds = list(pointers) + [self.natom + 1]
@@ -119,6 +124,25 @@ class MaskTopology:
             numbers = [_number_from_mass(m) for m in s.get("MASS", [0.0] * natom)[:natom]]
         return cls(s["ATOM_NAME"][:natom], s.get("AMBER_ATOM_TYPE", [""] * natom)[:natom], numbers,
                    s["RESIDUE_LABEL"][:nres], s["RESIDUE_POINTER"][:nres])
+
+
+    @classmethod
+    def from_pdb(cls, path):
+        """The atoms and residues of a PDB (an AMOEBA system or structure, in file order: the order OpenMM's
+        PDBFile gives them), with the residue names as written (L residues keep theirs)."""
+        atoms = read_pdb_atoms(path)
+        if not atoms:
+            raise RunError(f"{path}: no ATOM / HETATM records")
+        names, numbers, labels, pointers = [], [], [], []
+        last = None
+        for i, a in enumerate(atoms):
+            if a["key"] != last:
+                labels.append(a["resname"])
+                pointers.append(i + 1)
+                last = a["key"]
+            names.append(a["name"])
+            numbers.append(NUMBERS.get(a["element"].capitalize(), 0))
+        return cls(names, [""] * len(names), numbers, labels, pointers, typed=False)
 
 
 def _number_from_mass(mass):
@@ -174,6 +198,9 @@ def _residue_part(text, top):
 def _atom_part(text, top):
     """Atoms an '@' part names: numbers, ranges, names with wildcards; %TYPE lists; /ELEMENT lists."""
     if text.startswith("%"):
+        if not top.typed:
+            raise RunError(f"@{text}: atom types ('@%') are not available in an AMOEBA system (its PDB has no "
+                           "type names): select atoms by name ('@P') or element ('@/P')")
         pats = [_pattern(x) for x in _items(text[1:], "atom type list")]
         return [any(p.match(t) for p in pats) for t in top.types]
     if text.startswith("/"):
@@ -583,6 +610,193 @@ def truncate_dcd(path, frames):
     return frames
 
 
+# ------------------------------------------------------------------------------------------ PDB files (AMOEBA)
+# Nucleotide names of MDATK's schemes (mdatk.pdbtools.parse_residue_name): RNA A, A5, A3, AN, RA ..., L-RNA LA,
+# LA5, 0A, 0A5 ...; DNA DA, DA5, T ..., L-DNA 0DA (the CCD's), LDA (MDATK's builder).  OpenMM's PDBFile makes the
+# bonds of a residue from its standard name (A, C, G, U, DA, DC, DG, DT): an L residue has the same atoms and bonds
+# as the D one, so it is read under the D name and matches the same AMOEBA template (written back under its own).
+_NT_NAME = re.compile(r"^([RL0D]?)([ACGTU])([53N]?)$")
+_LDNA_NAME = re.compile(r"^(?:0D([ACGT])|LD([ACGT])([53N]?))$")
+PROTONATED_C = "CH"  # the CCD's N3-protonated cytidine (C+): MDATK's builder writes it for G·C+ pairs with hydrogens
+# the CCD's L-deoxyribonucleotides 0DA / 0DT name some atoms their own way (mdatk.pdbtools.CCD_ATOM_NAMES)
+CCD_STANDARD_ATOMS = {"0DA": {"N9A": "N9", "C8A": "C8", "N7A": "N7", "C5A": "C5", "C6A": "C6", "N6A": "N6",
+                              "N1A": "N1", "C2A": "C2", "N3A": "N3", "C4A": "C4", "H8A": "H8", "H2A": "H2",
+                              "HN61": "H61", "HN62": "H62", "H2P": "HOP2"},
+                      "0DT": {"C5M": "C7"}}
+# chiral volumes of an L-ribose (mdatk.pdbtools.L_CHIRAL_SIGNS): (centre, (atom 1, 2, 3), sign); "N" is N9 / N1
+L_CHIRAL_SIGNS = (("C4'", ("O4'", "C3'", "C5'"), 1.0), ("C3'", ("O3'", "C4'", "C2'"), -1.0),
+                  ("C1'", ("O4'", "N", "C2'"), 1.0))
+MIN_CHIRAL_VOLUME = 0.5  # A^3
+_TWO_LETTER = ("NA", "CL", "MG", "ZN", "CA", "LI", "RB", "CS", "SR", "BA", "BE", "BR", "MN", "FE", "CU")
+
+
+def nucleotide_name(name):
+    """(OpenMM's standard name, 'rna' or 'dna', the hand the name says) of a nucleotide name of MDATK's schemes,
+    else None (also for CH, which has no standard name)."""
+    n = name.strip().upper()
+    m = _NT_NAME.match(n)
+    if m:
+        pre, base, _term = m.groups()
+        if pre == "D" or (base == "T" and pre == ""):
+            return "D" + base, "dna", "D"
+        if base == "T":
+            return None
+        return base, "rna", "L" if pre in ("L", "0") else "D"
+    m = _LDNA_NAME.match(n)
+    if m:
+        return "D" + (m.group(1) or m.group(2)), "dna", "L"
+    return None
+
+
+def _element(line, name, resname):
+    element = line[76:78].strip() if len(line) >= 78 else ""
+    if element and element.isalpha():
+        return element.capitalize()
+    letters = "".join(c for c in name if c.isalpha()).upper()
+    if letters[:2] in _TWO_LETTER and resname.strip().upper() == name.strip().upper():
+        return letters[:2].capitalize()
+    return letters[:1].capitalize()
+
+
+def read_pdb_atoms(path):
+    """The ATOM / HETATM records of a PDB's first model, in file order: [{'record', 'name', 'resname', 'chain',
+    'resseq', 'icode', 'key', 'element', 'xyz', 'line'}] ('key' changes from one residue to the next)."""
+    atoms = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if line.startswith("ENDMDL"):
+                break
+            if line.startswith("TER") and atoms:
+                atoms[-1]["ter"] = True
+                continue
+            if not line.startswith(("ATOM  ", "HETATM")):
+                continue
+            line = line.rstrip("\n")
+            name, resname = line[12:16].strip(), line[17:20].strip()
+            chain, resseq, icode = line[21:22], line[22:26].strip(), line[26:27].strip()
+            try:
+                xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+            except ValueError:
+                raise RunError(f"{path}: cannot read the coordinates of {line.strip()!r}") from None
+            atoms.append({"record": line[:6].strip(), "name": name, "resname": resname, "chain": chain,
+                          "resseq": resseq, "icode": icode, "key": (chain, resseq, icode, resname),
+                          "element": _element(line, name, resname), "xyz": xyz, "line": line, "ter": False})
+    return atoms
+
+
+def pdb_records(path, kinds):
+    """The header records of ``kinds`` (e.g. ('CRYST1', 'LINK')) of a PDB."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if line.startswith(tuple(kinds)):
+                out.append(line.rstrip("\n"))
+    return out
+
+
+def chiral_volume(centre, a, b, c):
+    va, vb, vc = ([p[i] - centre[i] for i in range(3)] for p in (a, b, c))
+    return (va[0] * (vb[1] * vc[2] - vb[2] * vc[1]) + va[1] * (vb[2] * vc[0] - vb[0] * vc[2])
+            + va[2] * (vb[0] * vc[1] - vb[1] * vc[0]))
+
+
+def sugar_hand(coords, purine):
+    """'D', 'L' or None (no usable centre, centres that disagree, a flat one) from the C4', C3', C1' volumes, as
+    mdatk.pdbtools.sugar_chirality."""
+    votes = {"D": 0, "L": 0, "flat": 0}
+    for centre, partners, sign in L_CHIRAL_SIGNS:
+        names = [("N9" if purine else "N1") if p == "N" else p for p in partners]
+        if centre not in coords or any(n not in coords for n in names):
+            continue
+        v = chiral_volume(coords[centre], *(coords[n] for n in names))
+        if abs(v) < MIN_CHIRAL_VOLUME:
+            votes["flat"] += 1
+        else:
+            votes["L" if v * sign > 0 else "D"] += 1
+    if votes["flat"] or not (votes["D"] or votes["L"]) or (votes["D"] and votes["L"]):
+        return None
+    return "L" if votes["L"] else "D"
+
+
+def structure_residues(atoms):
+    """The residues of read_pdb_atoms' atoms: [{'name', 'chain', 'resseq', 'icode', 'atoms' (indices),
+    'nucleotide' ((standard name, sugar, hand by name) or None), 'hand' (by geometry, else by name)}]."""
+    residues = []
+    for i, a in enumerate(atoms):
+        if not residues or residues[-1]["key"] != a["key"]:
+            residues.append({"key": a["key"], "name": a["resname"], "chain": a["chain"], "resseq": a["resseq"],
+                             "icode": a["icode"], "atoms": []})
+        residues[-1]["atoms"].append(i)
+    for res in residues:
+        names = {atoms[i]["name"] for i in res["atoms"]}
+        backbone = "P" in names or any("'" in n or "*" in n for n in names)
+        nt = nucleotide_name(res["name"]) if backbone else None
+        res["nucleotide"] = nt
+        res["hand"] = None
+        res["geometry"] = None
+        if nt:
+            std = CCD_STANDARD_ATOMS.get(res["name"].upper(), {})
+            coords = {std.get(atoms[i]["name"], atoms[i]["name"]): atoms[i]["xyz"] for i in res["atoms"]}
+            res["geometry"] = sugar_hand(coords, nt[0][-1] in "AG")
+            res["hand"] = res["geometry"] or nt[2]
+        res["hydrogens"] = sum(1 for i in res["atoms"] if atoms[i]["element"] == "H")
+    return residues
+
+
+def residue_label(res):
+    return f"{res['name']} {res['chain'].strip() or '_'}:{res['resseq']}{res['icode']}"
+
+
+def _listing(items, limit=6):
+    items = list(items)
+    return ", ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def structure_problems(atoms, residues, links):
+    """Why the AMOEBA source refuses a structure, before OpenMM sees it ([] when nothing): N3-protonated
+    cytidines (CH: no AMOEBA template), D/L chimeras (LINK records of the 3'-3' / 5'-5' junctions, D and L
+    nucleotides in one chain)."""
+    out = []
+    ch = [residue_label(r) for r in residues if r["name"].upper() == PROTONATED_C]
+    if ch:
+        out.append(f"{len(ch)} N3-protonated cytidine(s) {PROTONATED_C} ({_listing(ch)}): amoeba2018 has no template "
+                   "for the protonated cytidine C+ of G·C+ Hoogsteen pairs (refused for now)")
+    if links:
+        out.append(f"{len(links)} LINK record(s) (e.g. {links[0][:60].strip()!r}): a D/L chimera junction (a 3'-3' or "
+                   "5'-5' bridge) or another covalent link; D/L chimeras are out of scope for the AMOEBA source "
+                   "for now")
+    chains = {}
+    for res in residues:
+        if res["nucleotide"] and res["hand"]:
+            chains.setdefault(res["chain"], set()).add(res["hand"])
+    mixed = sorted(c for c, hands in chains.items() if len(hands) > 1)
+    if mixed:
+        out.append(f"chain{'s' * (len(mixed) > 1)} {', '.join(c.strip() or '_' for c in mixed)} "
+                   f"mix{'es' * (len(mixed) == 1)} D and L nucleotides (a D/L chimera): out of scope for the AMOEBA "
+                   "source for now")
+    return out
+
+
+def standard_pdb_text(atoms, residues):
+    """The PDB text OpenMM reads: nucleotides under OpenMM's standard names (L under D, terminal variants under
+    the plain name), the CCD atom names of 0DA / 0DT standard, nothing but ATOM / HETATM / TER / END records (the
+    box comes separately; CONECT records are dropped: the standard names give the bonds)."""
+    lines = []
+    for k, res in enumerate(residues):
+        std_atoms = CCD_STANDARD_ATOMS.get(res["name"].upper(), {})
+        new = res["nucleotide"][0] if res["nucleotide"] else res["name"]
+        for i in res["atoms"]:
+            line = atoms[i]["line"].ljust(80)
+            name = std_atoms.get(atoms[i]["name"], atoms[i]["name"])
+            field = line[12:16]
+            if name != atoms[i]["name"]:
+                field = (f" {name:<3s}" if len(name) < 4 else name[:4])
+            lines.append(f"{line[:12]}{field}{line[16]}{new:>3s}{line[20:]}".rstrip())
+        if k + 1 == len(residues) or residues[k + 1]["chain"] != res["chain"] or atoms[res["atoms"][-1]]["ter"]:
+            lines.append("TER")
+    return "\n".join(lines + ["END", ""])
+
+
 # ------------------------------------------------------------------------------------------ OpenMM
 def _openmm():
     try:
@@ -750,8 +964,9 @@ def _state_arrays(state, natom):
     return xyz[:natom], vel, box
 
 
-def write_pdb(path, topology, xyz, box=None, strip=None):
-    """The coordinates as a PDB (``strip``: atom indices left out)."""
+def write_pdb(path, topology, xyz, box=None, strip=None, keep_ids=False):
+    """The coordinates as a PDB (``strip``: atom indices left out; ``keep_ids``: the topology's chain ids and residue
+    numbers, as an AMOEBA system keeps those of its structure)."""
     _mm, app, unit = _openmm()
     positions = _vec_nm(xyz)
     if strip:
@@ -763,7 +978,7 @@ def write_pdb(path, topology, xyz, box=None, strip=None):
         topology.setPeriodicBoxVectors(_box_nm(box))
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as fh:
-        app.PDBFile.writeFile(topology, positions, fh, keepIds=False)
+        app.PDBFile.writeFile(topology, positions, fh, keepIds=keep_ids)
     os.replace(tmp, path)
 
 
@@ -884,7 +1099,7 @@ def run_stage(cfg, tag):
             note = f"{TAG} restarted: the checkpoint {chk} cannot be read ({exc}); the run starts again"
             resuming = False
     if not resuming:
-        for path in (chk, dcd, run["rst7"], run["state"]):
+        for path in (chk, dcd, run.get("rst7"), run["state"]):
             if path and os.path.exists(path):
                 os.remove(path)
     log = open(out, "a" if resuming else "w", encoding="utf-8")
@@ -899,37 +1114,65 @@ def run_stage(cfg, tag):
 def _run(cfg, run, log, resuming):
     mm, app, unit = _openmm()
     md = run["kind"] == "md"
+    amoeba = cfg.get("source") == "amoeba"
     log_line(log, f"{TAG} {cfg.get('version', '')} run {run['tag']}: {run['title']}")
     log_line(log, f"{TAG} openmm: {mm.__version__}")
-    prmtop = app.AmberPrmtopFile(cfg["topology"])
-    natom = prmtop.topology.getNumAtoms()
-    periodic = prmtop.topology.getPeriodicBoxVectors() is not None
-    constraints = md and run["constraints"]
-    system = build_system(cfg, prmtop, constraints, rigid=constraints)
-    h_mass = hydrogen_masses(prmtop, system)
-    hmr = h_mass is not None and h_mass > 2.0
-    log_line(log, f"{TAG} topology: {cfg['topology']}")
-    log_line(log, f"{TAG} atoms: {natom}")
-    n_virtual = sum(1 for i in range(system.getNumParticles()) if system.isVirtualSite(i))
-    log_line(log, f"{TAG} virtual sites: {n_virtual}")
-    log_line(log, f"{TAG} hmr: {'yes' if hmr else 'no'}" + (f" (mean hydrogen mass {h_mass:.3f} Da)" if h_mass else ""))
-    names = {type(system.getForce(k)).__name__ for k in range(system.getNumForces())}
-    if "CustomNonbondedForce" in names:
-        log_line(log, f"{TAG} lennard-jones: the topology's A/B table (off-diagonal pairs) as a CustomNonbondedForce")
-    with open(cfg["topology"], encoding="utf-8", errors="replace") as fh:
-        c4 = any(line.startswith("%FLAG LENNARD_JONES_CCOEF") for line in fh)
-    if c4:
-        log_line(log, f"{TAG} 12-6-4: LENNARD_JONES_CCOEF applied (C/r^4 term)")
     dt = run["dt"]
-    if md:
-        if dt > 0.001 and not constraints:
-            raise RunError(f"{run['tag']}: a time step above 1 fs needs the bonds to hydrogen constrained")
-        if dt > 0.0025 and not hmr:
-            raise RunError(f"{run['tag']}: dt = {dt * 1000:g} fs needs hydrogen mass repartitioning, which the "
-                           "topology has not got")
+    if amoeba:
+        a = cfg["amoeba"]
+        topology, system, _residues, n_l = load_system(cfg, run["state"])
+        natom = topology.getNumAtoms()
+        periodic = topology.getPeriodicBoxVectors() is not None
+        constraints = False
+        log_line(log, f"{TAG} system: AMOEBA ({a.get('forcefield') or AMOEBA_FORCEFIELD}, "
+                      + ("AMOEBA14 water" if a.get("water") == "amoeba14" else "AMOEBA03 water") + ")")
+        log_line(log, f"{TAG} topology: {cfg['topology']}")
+        log_line(log, f"{TAG} atoms: {natom}")
+        if n_l:
+            log_line(log, f"{TAG} L nucleotides: {n_l} (the D templates; mirror check passed)")
+        log_line(log, f"{TAG} polarization: " + (f"mutual, converged to {a['induced_eps']:g} D (the RMS change of the "
+                                                  "induced dipoles between iterations)" if a["polarization"] == "mutual"
+                                                  else "extrapolated (OPT)"))
+        if md and dt > 0.0010001 and not a.get("mts"):
+            raise RunError(f"{run['tag']}: AMOEBA runs flexible, without constraints: dt above 1 fs needs multiple "
+                           "time stepping (the step's 'Multiple time stepping')")
+        if md and dt > 0.0020001:
+            raise RunError(f"{run['tag']}: dt = {dt * 1000:g} fs: AMOEBA runs at most 2 fs (with multiple time "
+                           "stepping)")
+    else:
+        prmtop = app.AmberPrmtopFile(cfg["topology"])
+        topology = prmtop.topology
+        natom = topology.getNumAtoms()
+        periodic = topology.getPeriodicBoxVectors() is not None
+        constraints = md and run["constraints"]
+        system = build_system(cfg, prmtop, constraints, rigid=constraints)
+        h_mass = hydrogen_masses(prmtop, system)
+        hmr = h_mass is not None and h_mass > 2.0
+        log_line(log, f"{TAG} topology: {cfg['topology']}")
+        log_line(log, f"{TAG} atoms: {natom}")
+        n_virtual = sum(1 for i in range(system.getNumParticles()) if system.isVirtualSite(i))
+        log_line(log, f"{TAG} virtual sites: {n_virtual}")
+        log_line(log, f"{TAG} hmr: {'yes' if hmr else 'no'}"
+                 + (f" (mean hydrogen mass {h_mass:.3f} Da)" if h_mass else ""))
+        names = {type(system.getForce(k)).__name__ for k in range(system.getNumForces())}
+        if "CustomNonbondedForce" in names:
+            log_line(log, f"{TAG} lennard-jones: the topology's A/B table (off-diagonal pairs) as a "
+                          "CustomNonbondedForce")
+        with open(cfg["topology"], encoding="utf-8", errors="replace") as fh:
+            c4 = any(line.startswith("%FLAG LENNARD_JONES_CCOEF") for line in fh)
+        if c4:
+            log_line(log, f"{TAG} 12-6-4: LENNARD_JONES_CCOEF applied (C/r^4 term)")
+        if md:
+            if dt > 0.001 and not constraints:
+                raise RunError(f"{run['tag']}: a time step above 1 fs needs the bonds to hydrogen constrained")
+            if dt > 0.0025 and not hmr:
+                raise RunError(f"{run['tag']}: dt = {dt * 1000:g} fs needs hydrogen mass repartitioning, which the "
+                               "topology has not got")
+    mtop = None
+    if run.get("posres") or (amoeba and run.get("distres")):
+        mtop = MaskTopology.from_pdb(cfg["topology"]) if amoeba else MaskTopology.from_parm7(cfg["topology"])
     ref = None
     if run.get("posres"):
-        mtop = MaskTopology.from_parm7(cfg["topology"])
         atoms = [i for i in mask_select(run["posres_mask"], mtop) if system.getParticleMass(i)._value > 0]
         if not atoms:
             raise RunError(f"{run['tag']}: the restraint mask {run['posres_mask']} selects no atom")
@@ -941,11 +1184,14 @@ def _run(cfg, run, log, resuming):
                       f"{run['posres_wt']:g} kcal/mol/A^2, reference {run.get('ref') or run['input']}")
     if run.get("distres"):
         restraints = read_disang(cfg["disang"])
+        if amoeba:
+            restraints = map_disang(restraints, disang_identities(cfg["disang"]), mtop, cfg["disang"])
         for rec in restraints:
             if max(rec["iat"]) >= natom:
                 raise RunError(f"{cfg['disang']}: atom {max(rec['iat']) + 1} is not in the topology ({natom} atoms)")
         distance_force(system, restraints, periodic)
-        log_line(log, f"{TAG} distance restraints: {len(restraints)} from {cfg['disang']}")
+        log_line(log, f"{TAG} distance restraints: {len(restraints)} from {cfg['disang']}"
+                 + (" (atoms by the residue numbers and names of its comments)" if amoeba else ""))
     temp0 = run["temp0"]
     baro_temperature = ""  # the context parameter of the barostat's temperature (follows a ramp)
     if md and run["ensemble"] == "npt":
@@ -963,26 +1209,39 @@ def _run(cfg, run, log, resuming):
         if run["seed"] is not None and run["seed"] >= 0:
             baro.setRandomNumberSeed(run["seed"])
         system.addForce(baro)
-    groups = force_groups(system)
+    groups = amoeba_groups(system) if amoeba else force_groups(system)
+    integration = ""
     if md:
         start_t = run["tempi"] if run["ramp"] else temp0
-        integrator = mm.LangevinMiddleIntegrator(start_t * unit.kelvin, run["gamma_ln"] / unit.picosecond,
-                                                 dt * unit.picosecond)
-        if run["tol"]:
-            integrator.setConstraintTolerance(run["tol"])
+        if amoeba and dt > 0.0010001:
+            integrator, substeps = mts_integrator(run, cfg["amoeba"], groups, start_t)
+            integration = (f"MTS Langevin (BAOAB-RESPA), {dt * 1000:g} fs: AmoebaMultipoleForce and AmoebaVdwForce "
+                           f"every {dt * 1000:g} fs, the other forces every {dt * 1000 / substeps:g} fs")
+        else:
+            integrator = mm.LangevinMiddleIntegrator(start_t * unit.kelvin, run["gamma_ln"] / unit.picosecond,
+                                                     dt * unit.picosecond)
+            integration = f"Langevin middle, {dt * 1000:g} fs"
+            if run["tol"] and not amoeba:
+                integrator.setConstraintTolerance(run["tol"])
         if run["seed"] is not None and run["seed"] >= 0:
             integrator.setRandomNumberSeed(run["seed"])
     else:
         integrator = mm.VerletIntegrator(0.001 * unit.picosecond)
     platform, props = platform_and_properties(cfg)
-    simulation = app.Simulation(prmtop.topology, system, integrator, platform, props)
+    simulation = app.Simulation(topology, system, integrator, platform, props)
     context = simulation.context
     log_line(log, f"{TAG} platform: {platform.getName()}")
     log_line(log, f"{TAG} device: {device_name(platform, context)}")
     if platform.getName() in ("CUDA", "OpenCL", "HIP"):
         log_line(log, f"{TAG} precision: {cfg['precision']}")
     log_line(log, f"{TAG} constraints: {'HBonds, rigid water' if constraints else 'none, flexible water'}")
-    log_line(log, f"{TAG} cutoff: {cfg['cutoff']:g} A" + (", PME" if periodic else ", no periodic box"))
+    if amoeba:
+        log_line(log, f"{TAG} cutoff: real-space electrostatics {cfg['amoeba']['elec_cutoff']:g} A, van der Waals "
+                      f"{cfg['amoeba']['vdw_cutoff']:g} A" + (", PME" if periodic else ", no periodic box"))
+    else:
+        log_line(log, f"{TAG} cutoff: {cfg['cutoff']:g} A" + (", PME" if periodic else ", no periodic box"))
+    if integration:
+        log_line(log, f"{TAG} integrator: {integration}")
     start_step, frames = 0, 0
     if resuming:
         start_step, frames = _resume(run["chk"], simulation, log)
@@ -1009,7 +1268,7 @@ def _run(cfg, run, log, resuming):
         steps = run["steps"]
         log_line(log, f"{TAG} dt_ps: {dt:g}")
         log_line(log, f"{TAG} steps: {steps}")
-        log_line(log, f"{TAG} ensemble: {run['ensemble'].upper()}, Langevin middle integrator, friction "
+        log_line(log, f"{TAG} ensemble: {run['ensemble'].upper()}, {integration.split(',')[0]} integrator, friction "
                       f"{run['gamma_ln']:g}/ps, " + (f"{run['tempi']:g} -> {temp0:g} K over {run['ramp_steps']} steps"
                                                     if run["ramp"] else f"{temp0:g} K")
                  + (f", Monte Carlo barostat {run['pres0']:g} bar every {run['mcbarint']} steps"
@@ -1041,7 +1300,7 @@ def _run(cfg, run, log, resuming):
                 t_now = run["tempi"] + (temp0 - run["tempi"]) * min(1.0, frac)
             else:
                 t_now = temp0
-            integrator.setTemperature(t_now * unit.kelvin)
+            set_temperature(integrator, t_now)
             if baro_temperature:
                 context.setParameter(baro_temperature, max(t_now, 1.0))
             simulation.step(target - step)
@@ -1064,16 +1323,678 @@ def _run(cfg, run, log, resuming):
         fh.write(mm.XmlSerializer.serialize(state))
     os.replace(run["state"] + ".part", run["state"])
     xyz, vel, box = _state_arrays(state, natom)
-    write_rst7(run["rst7"], xyz, vel if md else None, box, state.getTime().value_in_unit(unit.picosecond),
-               title=f"MDATK OpenMM {run['tag']}")
+    if run.get("rst7"):
+        write_rst7(run["rst7"], xyz, vel if md else None, box, state.getTime().value_in_unit(unit.picosecond),
+                   title=f"MDATK OpenMM {run['tag']}")
     if run.get("pdb"):
-        write_pdb(run["pdb"], prmtop.topology, xyz, box)
+        write_pdb(run["pdb"], topology, xyz, box, keep_ids=amoeba)
     if os.path.isfile(run["chk"]):
         os.remove(run["chk"])
-    log_line(log, f"{TAG} wrote: {run['rst7']}, {run['state']}" + (f", {run['dcd']}" if run.get("dcd") else "")
+    log_line(log, f"{TAG} wrote: " + ", ".join(x for x in (run.get("rst7"), run["state"]) if x)
+             + (f", {run['dcd']}" if run.get("dcd") else "")
              + (f", {run['pdb']}" if run.get("pdb") else ""))
     log_line(log, FINISHED)
     return 0
+
+
+# ------------------------------------------------------------------------------------------ AMOEBA
+AMOEBA_FORCEFIELD = "amoeba2018.xml"  # OpenMM's AMOEBA 2018 (Tinker's amoebabio18.prm), with AMOEBA03 water
+AMOEBA_ION_NAMES = ("NA", "CL", "K", "MG")  # residue names OpenMM's Modeller and this helper give ions
+WATER_NAMES = ("HOH", "WAT")
+# force groups of an AMOEBA system: the energy report and the multiple-time-step splitting (the slow multipole and
+# van der Waals forces in the outer step, the rest in the inner one)
+G_VALENCE, G_VDW, G_MULTIPOLE, G_POSRES, G_DISTRES = 0, 1, 2, 3, 4
+GROUP_LABELS = {G_VALENCE: "AMOEBA valence terms", G_VDW: "AmoebaVdwForce", G_MULTIPOLE: "AmoebaMultipoleForce",
+                G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints"}
+SALTS = {"NaCl": ("Na+", "Cl-"), "KCl": ("K+", "Cl-")}
+BOHR_NM = 0.052917720859  # the Bohr radius OpenMM's Tinker conversion used for amoeba2018.xml (CODATA 2006)
+# AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): Tinker's
+# params/water14.prm (TinkerTools/tinker, release branch), the parameter lines as written there.  Its global
+# settings (bond / angle anharmonicity, BUFFERED-14-7 vdW with CUBIC-MEAN / HHG, radius type R-MIN, radius size
+# DIAMETER, the scale factors) are amoebabio18's, so only the water's own parameters change (set_water)
+WATER14_PRM = """\
+atom          1    1    O     "AMOEBA Water O"               8    15.995    2
+atom          2    2    H     "AMOEBA Water H"               1     1.008    1
+vdw           1               3.5791     0.1512
+vdw           2               2.1176     0.0105     0.8028
+bond          1    2          556.82     0.9565
+angle         2    1    2      48.98     107.91
+ureybrad      2    1    2      -8.62     1.5467
+multipole     1   -2   -2              -0.42616
+                                        0.00000    0.00000    0.06251
+                                        0.17576
+                                        0.00000   -0.23160
+                                        0.00000    0.00000    0.05584
+multipole     2    1    2               0.21308
+                                       -0.10117    0.00000   -0.27171
+                                        0.12283
+                                        0.00000    0.08950
+                                       -0.06989    0.00000   -0.21233
+polarize      1               0.9200     0.3900      2
+polarize      2               0.5390     0.3900      1
+"""
+# compound bonded terms that depend on angles and distances only (or on sin^2 of a dihedral): mirror-symmetric
+EVEN_COMPOUND = ("AmoebaInPlaneAngleForce", "AmoebaOutOfPlaneBendForce", "AmoebaPiTorsionForce",
+                 "AmoebaStretchBendForce")
+PHASED_COMPOUND = ("AmoebaStretchTorsionForce", "AmoebaAngleTorsionForce")  # 1 + cos(n phi + phase)
+
+
+def tinker_water(text):
+    """The water parameters of Tinker parameter lines (a water's atom, vdw, bond, angle, ureybrad, multipole and
+    polarize records, as in water14.prm or amoebabio18.prm), in Tinker's units: {'O': {...}, 'H': {...},
+    'bond': (k, r0), 'angle': (k, theta0), 'ureybrad': (k, r0)}."""
+    lines = [ln.split("#", 1)[0].split() for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln]
+    types, classes, out = {}, {}, {"O": {}, "H": {}}
+    k = 0
+    while k < len(lines):
+        ln = lines[k]
+        key = ln[0].lower()
+        if key == "atom":
+            # atom TYPE CLASS SYMBOL "DESCRIPTION" ATOMIC-NUMBER MASS VALENCE
+            tail = " ".join(ln).split('"')[-1].split()
+            element = {8: "O", 1: "H"}.get(int(tail[0]))
+            if element:
+                types[int(ln[1])] = element
+                classes[int(ln[2])] = element
+                out[element]["mass"] = float(tail[1])
+        elif key == "vdw":
+            el = classes[int(ln[1])]
+            out[el]["radius"], out[el]["epsilon"] = float(ln[2]), float(ln[3])
+            out[el]["reduction"] = float(ln[4]) if len(ln) > 4 else 0.0
+        elif key in ("bond", "ureybrad"):
+            out[key] = (float(ln[-2]), float(ln[-1]))
+        elif key == "angle":
+            out[key] = (float(ln[4]), float(ln[5]))
+        elif key == "multipole":
+            el = types[int(ln[1])]
+            values = [float(ln[-1])] + [float(x) for row in lines[k + 1:k + 5] for x in row]
+            if len(values) != 10:
+                raise RunError(f"multipole {ln[1]}: expected 1 + 3 + 6 values, got {len(values)}")
+            out[el]["multipole"] = values
+            k += 4
+        elif key == "polarize":
+            el = types[int(ln[1])]
+            out[el]["polarize"] = (float(ln[2]), float(ln[3]))
+        k += 1
+    for el in ("O", "H"):
+        missing = [x for x in ("mass", "radius", "epsilon", "multipole", "polarize") if x not in out[el]]
+        if missing:
+            raise RunError(f"Tinker water parameters: {el} has no {', '.join(missing)}")
+    if not all(x in out for x in ("bond", "angle", "ureybrad")):
+        raise RunError("Tinker water parameters: bond, angle and ureybrad are needed")
+    return out
+
+
+def water_parameters(tinker):
+    """Tinker water parameters in OpenMM's units and conventions, as OpenMM's Tinker conversion writes them
+    (amoeba2018.xml): vdW sigma = half the R-min diameter (radiussize DIAMETER) in nm, epsilon in kJ/mol; the
+    dipole in e nm (Bohr 0.052917720859 nm); the traceless quadrupole times 1/3 (Tinker's prm files hold three
+    times the values the energy uses) in e nm^2, the lower triangle xx; yx yy; zx zy zz as a full 3x3 matrix;
+    polarisability in nm^3, the Thole damping factor polarisability^(1/6); the bond in nm with k in kJ/mol/nm^2
+    (the anharmonic AmoebaBondForce takes Tinker's k as it is); the angle in degrees with k times (pi/180)^2 in
+    kJ/mol/deg^2; the Urey-Bradley term a HarmonicBondForce, k doubled (Tinker: k (r - r0)^2, OpenMM: k/2)."""
+    out = {}
+    for el in ("O", "H"):
+        t = tinker[el]
+        q, dx, dy, dz, qxx, qyx, qyy, qzx, qzy, qzz = t["multipole"]
+        f2 = BOHR_NM ** 2 / 3.0
+        alpha, thole = t["polarize"]
+        polarity = alpha * 1e-3
+        out[el] = {"mass": t["mass"], "charge": q, "dipole": [x * BOHR_NM for x in (dx, dy, dz)],
+                   "quadrupole": [x * f2 for x in (qxx, qyx, qzx, qyx, qyy, qzy, qzx, qzy, qzz)],
+                   "polarity": polarity, "thole": thole, "damping": polarity ** (1.0 / 6.0),
+                   "sigma": t["radius"] / 2.0 / 10.0, "epsilon": t["epsilon"] * KCAL, "reduction": t["reduction"]}
+    k, r0 = tinker["bond"]
+    out["bond"] = (r0 / 10.0, k * KCAL * 100.0)
+    k, theta0 = tinker["angle"]
+    out["angle"] = (theta0, k * KCAL * (math.pi / 180.0) ** 2)
+    k, r0 = tinker["ureybrad"]
+    out["ureybrad"] = (r0 / 10.0, 2.0 * k * KCAL * 100.0)
+    return out
+
+
+def _value(x):
+    return getattr(x, "_value", x)
+
+
+def waters(topology):
+    """[(O, H1, H2)] atom indices of the water residues (HOH / WAT with one O and two H)."""
+    out = []
+    for res in topology.residues():
+        if res.name not in WATER_NAMES:
+            continue
+        o = [a.index for a in res.atoms() if a.element is not None and a.element.symbol == "O"]
+        h = [a.index for a in res.atoms() if a.element is not None and a.element.symbol == "H"]
+        if len(o) == 1 and len(h) == 2 and len(list(res.atoms())) == 3:
+            out.append((o[0], h[0], h[1]))
+    return out
+
+
+def set_water(system, topology, params):
+    """Gives every water of an AMOEBA system (built with amoeba2018's AMOEBA03 water) the parameters ``params``
+    (water_parameters): masses, multipoles and polarisabilities (the local frames stay: bisector on O,
+    z-then-x on H in both models), van der Waals types and H reduction, the O-H bonds, the H-O-H angle and the
+    Urey-Bradley H-H term.  Returns the number of waters."""
+    mm, _app, _unit = _openmm()
+    wat = waters(topology)
+    if not wat:
+        return 0
+    element = {}
+    for o, h1, h2 in wat:
+        element[o], element[h1], element[h2] = "O", "H", "H"
+    for i, el in element.items():
+        system.setParticleMass(i, params[el]["mass"])
+    new_types = {}
+    for force in system.getForces():
+        if isinstance(force, mm.AmoebaMultipoleForce):
+            for i, el in element.items():
+                p = force.getMultipoleParameters(i)
+                w = params[el]
+                force.setMultipoleParameters(i, w["charge"], w["dipole"], w["quadrupole"], p[3], p[4], p[5], p[6],
+                                             w["thole"], w["damping"], w["polarity"])
+        elif isinstance(force, mm.AmoebaVdwForce):
+            typed = force.getNumParticleTypes() > 0
+            if typed:
+                for el in ("O", "H"):
+                    new_types[el] = force.addParticleType(params[el]["sigma"], params[el]["epsilon"])
+            for i, el in element.items():
+                p = list(force.getParticleParameters(i))
+                w = params[el]
+                p[1], p[2], p[3] = w["sigma"], w["epsilon"], w["reduction"]
+                if typed:
+                    p[5] = new_types[el]
+                force.setParticleParameters(i, *p)
+        elif isinstance(force, mm.CustomBondForce) and force.getName() == "AmoebaBondForce":
+            names = [force.getPerBondParameterName(j) for j in range(force.getNumPerBondParameters())]
+            for k in range(force.getNumBonds()):
+                a, b, values = force.getBondParameters(k)
+                if a in element and b in element:
+                    values = list(values)
+                    values[names.index("r0")], values[names.index("k")] = params["bond"]
+                    force.setBondParameters(k, a, b, values)
+        elif isinstance(force, mm.CustomAngleForce) and force.getName() == "AmoebaAngleForce":
+            names = [force.getPerAngleParameterName(j) for j in range(force.getNumPerAngleParameters())]
+            for k in range(force.getNumAngles()):
+                a, b, c, values = force.getAngleParameters(k)
+                if a in element and b in element and c in element:
+                    values = list(values)
+                    values[names.index("theta0")], values[names.index("k")] = params["angle"]
+                    force.setAngleParameters(k, a, b, c, values)
+        elif isinstance(force, mm.HarmonicBondForce):  # amoeba2018's Urey-Bradley terms
+            for k in range(force.getNumBonds()):
+                a, b, _r0, _k = force.getBondParameters(k)
+                if element.get(a) == "H" and element.get(b) == "H":
+                    force.setBondParameters(k, a, b, *params["ureybrad"])
+    return len(wat)
+
+
+def _even_phase(phase):
+    return abs(math.sin(_value(phase))) < 1e-6
+
+
+def mirror_problems(system, atoms):
+    """Why the energy of the ``atoms``' terms in ``system`` could change when they are mirrored ([] when it
+    cannot): a multipole with a chirality (y-axis) atom or y components (the dipole's y, the quadrupole's xy and
+    yz change sign in a mirrored local frame), a torsion (also a stretch- or angle-torsion term) with a phase
+    other than 0 or 180 degrees, a torsion-torsion grid term, or a force of a kind not known here.  Bonds, angles,
+    Urey-Bradley, in-plane and out-of-plane bending, pi-torsions (sin^2), stretch-bend and van der Waals terms
+    depend on distances and angles only."""
+    mm, _app, _unit = _openmm()
+    atoms = set(atoms)
+    out = []
+    if not atoms:
+        return out
+
+    def touches(particles):
+        return any(p in atoms for p in particles)
+
+    for force in system.getForces():
+        kind, name = type(force).__name__, force.getName()
+        if isinstance(force, (mm.HarmonicBondForce, mm.HarmonicAngleForce, mm.CustomBondForce, mm.CustomAngleForce,
+                              mm.AmoebaVdwForce, mm.CMMotionRemover)) or "Barostat" in kind:
+            continue
+        if isinstance(force, mm.PeriodicTorsionForce):
+            bad = [k for k in range(force.getNumTorsions()) if touches(force.getTorsionParameters(k)[:4])
+                   and not _even_phase(force.getTorsionParameters(k)[5])]
+            if bad:
+                out.append(f"{len(bad)} torsions with a phase other than 0 or 180 degrees")
+        elif isinstance(force, mm.AmoebaTorsionTorsionForce):
+            bad = [k for k in range(force.getNumTorsionTorsions()) if touches(force.getTorsionTorsionParameters(k)[:5])]
+            if bad:
+                out.append(f"{len(bad)} torsion-torsion (grid) terms")
+        elif isinstance(force, mm.AmoebaMultipoleForce):
+            chiral, ycomp = 0, 0
+            for i in sorted(atoms):
+                p = force.getMultipoleParameters(i)
+                dipole, quad = _value(p[1]), _value(p[2])
+                if p[6] >= 0:
+                    chiral += 1
+                if abs(dipole[1]) > 1e-12 or any(abs(quad[j]) > 1e-12 for j in (1, 3, 5, 7)):
+                    ycomp += 1
+            if chiral:
+                out.append(f"{chiral} multipoles with a chirality (y-axis) atom")
+            if ycomp:
+                out.append(f"{ycomp} multipoles with y components (dipole y, quadrupole xy / yz)")
+        elif isinstance(force, mm.CustomCompoundBondForce):
+            if name in EVEN_COMPOUND:
+                continue
+            names = [force.getPerBondParameterName(j) for j in range(force.getNumPerBondParameters())]
+            phases = [j for j, n in enumerate(names) if n.startswith("phase")]
+            bad = 0
+            for k in range(force.getNumBonds()):
+                particles, values = force.getBondParameters(k)
+                if touches(particles) and (name not in PHASED_COMPOUND or not phases
+                                           or not all(_even_phase(values[j]) for j in phases)):
+                    bad += 1
+            if bad:
+                out.append(f"{bad} {name or kind} terms" + (" with a phase other than 0 or 180 degrees"
+                                                             if name in PHASED_COMPOUND else " of an unknown form"))
+        else:
+            out.append(f"a {kind} ({name}), a force whose mirror symmetry is not checked here")
+    return out
+
+
+def load_structure(path, scratch):
+    """The PDB ``path`` read by OpenMM with nucleotides under their standard names: (PDBFile, atoms, residues,
+    LINK records).  ``scratch``: the stem of a temporary file."""
+    _mm, app, _unit = _openmm()
+    atoms = read_pdb_atoms(path)
+    if not atoms:
+        raise RunError(f"{path}: no ATOM / HETATM records")
+    residues = structure_residues(atoms)
+    links = pdb_records(path, ("LINK",))
+    text = "\n".join(pdb_records(path, ("CRYST1",))[:1] + [standard_pdb_text(atoms, residues)])
+    tmp = scratch + ".std.pdb.part"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        pdb = app.PDBFile(tmp)
+    finally:
+        os.remove(tmp)
+    got = list(pdb.topology.atoms())
+    if len(got) != len(atoms) or any((a.element.symbol if a.element is not None else "") != b["element"]
+                                     for a, b in zip(got, atoms)):
+        raise RunError(f"{path}: OpenMM reads the atoms in another order or with other elements than they are "
+                       "written (check the element columns)")
+    return pdb, atoms, residues, links
+
+
+def apply_names(topology, atoms):
+    """The names as written in the PDB (L residues keep theirs, 0DA keeps the CCD's atom names) for the first
+    len(atoms) atoms of ``topology`` and their residues."""
+    first = {}
+    for atom, rec in zip(topology.atoms(), atoms):
+        atom.name = rec["name"]
+        first.setdefault(atom.residue, rec["resname"])
+    for res, name in first.items():
+        res.name = name
+
+
+def template_problems(forcefield, topology, atoms, residues):
+    """The residues no AMOEBA template matches, named, with a likely reason."""
+    unmatched = forcefield.getUnmatchedResidues(topology)
+    if not unmatched:
+        return []
+    index = {r: k for k, r in enumerate(topology.residues())}
+    out = []
+    for res in unmatched:
+        info = residues[index[res]]
+        names = {atoms[i]["name"] for i in info["atoms"]}
+        if not info["hydrogens"]:
+            why = "it has no hydrogens (AMOEBA needs every one: MDATK's structure builder writes them with " \
+                  "'Hydrogens')"
+        elif info["nucleotide"] and ("OP3" in names or ("P" in names and _chain_start(residues, info))):
+            why = "a 5'-phosphate: amoeba2018 has 5'-OH ends only (build without the 5'-phosphate)"
+        elif info["nucleotide"]:
+            why = "its atoms do not match a template of the nucleotide (a missing hydrogen or an atom too many)"
+        else:
+            why = "amoeba2018 has no template for it"
+        out.append(f"{residue_label(info)}: {why}")
+    return out
+
+
+def _chain_start(residues, info):
+    k = residues.index(info)
+    return k == 0 or residues[k - 1]["chain"] != info["chain"]
+
+
+def _reduce(d, box):
+    """Displacements ``d`` (n x 3, A) to their periodic image in a reduced triclinic box (OpenMM's convention:
+    exact for distances below half the box's smallest width)."""
+    np = _numpy()
+    a, b, c = box
+    d = d - np.outer(np.round(d[:, 2] / c[2]), c)
+    d = d - np.outer(np.round(d[:, 1] / b[1]), b)
+    return d - np.outer(np.round(d[:, 0] / a[0]), a)
+
+
+def _numpy():
+    import numpy
+    return numpy
+
+
+def _min_distance(point, others, box):
+    np = _numpy()
+    if len(others) == 0:
+        return float("inf")
+    d = _reduce(np.asarray(others, dtype=float) - np.asarray(point, dtype=float), box)
+    return float(np.sqrt((d * d).sum(1)).min())
+
+
+def place_magnesium(modeller, n_solute, a, log):
+    """Replaces waters by ``mg_count`` Mg2+ and twice as many Cl- (the salt stays neutral), chosen at random
+    (seed ``mg_seed``) among the waters whose oxygen is at least ``mg_solute_dist`` from every solute atom and
+    ``ion_dist`` from every ion; logs the smallest distances."""
+    np = _numpy()
+    mm, app, unit = _openmm()
+    count = int(a.get("mg_count") or 0)
+    if count <= 0:
+        return
+    import random
+    top = modeller.topology
+    pos = np.array(modeller.positions.value_in_unit(unit.angstrom))
+    box = np.array(top.getPeriodicBoxVectors().value_in_unit(unit.angstrom))
+    solute = pos[:n_solute]
+    water_res = [r for r in top.residues() if r.name in WATER_NAMES]
+    oxygen = {r: next(at.index for at in r.atoms() if at.element is not None and at.element.symbol == "O")
+              for r in water_res}
+    ions = [pos[next(r.atoms()).index] for r in top.residues()
+            if len(r) == 1 and r.name.upper() in AMOEBA_ION_NAMES]
+    order = list(range(len(water_res)))
+    random.Random(a.get("mg_seed", 1)).shuffle(order)
+    placed, chosen = [], []
+    used = set()
+    want = ["MG"] * count + ["CL"] * (2 * count)
+    for kind in want:
+        for k in order:
+            if k in used:
+                continue
+            o = pos[oxygen[water_res[k]]]
+            if _min_distance(o, solute, box) < a["mg_solute_dist"]:
+                continue
+            if _min_distance(o, ions + [p for _k, p in placed], box) < a["ion_dist"]:
+                continue
+            used.add(k)
+            placed.append((kind, o))
+            chosen.append(water_res[k])
+            break
+        else:
+            n_mg = sum(1 for kd, _p in placed if kd == "MG")
+            raise RunError(f"only {n_mg} Mg2+ and {len(placed) - n_mg} Cl- of {count} and {2 * count} found waters "
+                           f"at least {a['mg_solute_dist']:g} A from the solute and {a['ion_dist']:g} A from every "
+                           "ion: a larger padding, fewer Mg2+ or shorter distances")
+    modeller.delete(chosen)
+    ions_top = app.Topology()
+    used_ids = {c.id for c in modeller.topology.chains()}
+    chain = ions_top.addChain(next((c for c in "MIJKLNOPQRSTUVWXYZ0123456789" if c not in used_ids), "M"))
+    for kind, _p in placed:
+        res = ions_top.addResidue(kind, chain)
+        ions_top.addAtom(kind, app.Element.getBySymbol("Mg" if kind == "MG" else "Cl"), res)
+    modeller.add(ions_top, [mm.Vec3(*(c / 10.0 for c in p)) for _k, p in placed] * unit.nanometer)
+    mg = [p for kd, p in placed if kd == "MG"]
+    cl = [p for kd, p in placed if kd == "CL"]
+    others = [ions + [q for j, (_kd, q) in enumerate(placed) if j != k] for k in range(len(mg))]
+    near_ion = min(_min_distance(p, others[k], box) for k, p in enumerate(mg))
+    near_mg = min((_min_distance(p, mg[:k] + mg[k + 1:], box) for k, p in enumerate(mg)), default=float("inf"))
+    log_line(log, f"{TAG} magnesium: {count} Mg2+ and {2 * count} Cl- replaced waters (seed {a.get('mg_seed', 1)}): "
+                  f"nearest solute atom {min(_min_distance(p, solute, box) for p in mg):.2f} A from an Mg2+, "
+                  f"{min(_min_distance(p, solute, box) for p in cl):.2f} A from a Cl-; nearest ion to an Mg2+ "
+                  f"{near_ion:.2f} A" + (f", nearest Mg2+ pair {near_mg:.2f} A" if count > 1 else ""))
+
+
+def box_widths(vectors_nm):
+    """Half the smallest diagonal element of reduced box vectors (nm in, A out): OpenMM's largest cutoff."""
+    v = [[_value(x) * 10.0 for x in vec] for vec in vectors_nm]
+    return 0.5 * min(v[0][0], v[1][1], v[2][2])
+
+
+def amoeba_system(cfg, topology):
+    """The OpenMM system of ``topology`` (standard names) with amoeba2018: PME (real-space electrostatics and
+    van der Waals cutoffs of the step, its Ewald tolerance) when the topology has a box, else no cutoff; mutual
+    (or extrapolated) polarisation; no constraints and flexible water; AMOEBA14 water when chosen."""
+    _mm, app, unit = _openmm()
+    a = cfg["amoeba"]
+    forcefield = app.ForceField(a.get("forcefield") or AMOEBA_FORCEFIELD)
+    kw = {"constraints": None, "rigidWater": False, "polarization": a["polarization"]}
+    if a["polarization"] == "mutual":
+        kw["mutualInducedTargetEpsilon"] = a["induced_eps"]
+    if topology.getPeriodicBoxVectors() is not None:
+        kw.update(nonbondedMethod=app.PME, nonbondedCutoff=a["elec_cutoff"] / 10.0 * unit.nanometer,
+                  vdwCutoff=a["vdw_cutoff"] / 10.0 * unit.nanometer, ewaldErrorTolerance=a["ewald_tol"])
+    else:
+        kw["nonbondedMethod"] = app.NoCutoff
+    try:
+        system = forcefield.createSystem(topology, **kw)
+    except ValueError as exc:
+        raise RunError(f"OpenMM cannot build the AMOEBA system: {exc}") from None
+    if a.get("water") == "amoeba14":
+        set_water(system, topology, water_parameters(tinker_water(WATER14_PRM)))
+    return forcefield, system
+
+
+def l_atoms(topology, residues):
+    """The atoms of the L nucleotides (by sugar geometry, else by name)."""
+    rs = list(topology.residues())
+    return [at.index for k, info in enumerate(residues) if info["nucleotide"] and info["hand"] == "L"
+            for at in rs[k].atoms()]
+
+
+def check_mirror(system, topology, residues):
+    """Stops when L nucleotides are present and their (D) parameters are not mirror-symmetric; returns the
+    number of L nucleotides."""
+    atoms = l_atoms(topology, residues)
+    if not atoms:
+        return 0
+    problems = mirror_problems(system, atoms)
+    if problems:
+        raise RunError("the L nucleotides take the parameters of the D templates, which describe the mirror image "
+                       "exactly only when no term depends on the hand; these do: " + "; ".join(problems)
+                       + ". L residues are refused with this parameter set")
+    return sum(1 for info in residues if info["nucleotide"] and info["hand"] == "L")
+
+
+def amoeba_groups(system):
+    """Force groups of an AMOEBA system (valence 0, van der Waals 1, multipoles 2, restraints 3 / 4); returns
+    [(group, label)] of the groups used."""
+    used = set()
+    for force in system.getForces():
+        kind, name = type(force).__name__, force.getName()
+        g = {"AmoebaMultipoleForce": G_MULTIPOLE, "AmoebaVdwForce": G_VDW}.get(
+            kind, {"PositionalRestraints": G_POSRES, "DistanceRestraints": G_DISTRES}.get(name, G_VALENCE))
+        force.setForceGroup(g)
+        used.add(g)
+    return [(g, GROUP_LABELS[g]) for g in sorted(used)]
+
+
+def set_temperature(integrator, kelvin):
+    """The thermostat temperature of a Langevin integrator or of the MTS Langevin integrator (its kT)."""
+    _mm, _app, unit = _openmm()
+    if hasattr(integrator, "setTemperature"):
+        integrator.setTemperature(kelvin * unit.kelvin)
+    else:
+        integrator.setGlobalVariableByName("kT", (unit.MOLAR_GAS_CONSTANT_R * kelvin * unit.kelvin).value_in_unit(
+            unit.kilojoule_per_mole))
+
+
+def mts_integrator(run, a, groups, temperature):
+    """OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the multipole and van der Waals groups once per step of
+    ``run['dt']``, every other group every ``mts_inner`` fs."""
+    mm, _app, unit = _openmm()
+    substeps = int(round(run["dt"] * 1000.0 / a["mts_inner"]))
+    if substeps < 1 or abs(substeps * a["mts_inner"] - run["dt"] * 1000.0) > 1e-6:
+        raise RunError(f"{run['tag']}: dt = {run['dt'] * 1000:g} fs is no multiple of the inner time step "
+                       f"({a['mts_inner']:g} fs)")
+    slow = [(g, 1) for g, _l in groups if g in (G_MULTIPOLE, G_VDW)]
+    fast = [(g, substeps) for g, _l in groups if g not in (G_MULTIPOLE, G_VDW)]
+    return mm.MTSLangevinIntegrator(temperature * unit.kelvin, run["gamma_ln"] / unit.picosecond,
+                                    run["dt"] * unit.picosecond, slow + fast), substeps
+
+
+# DISANG comments as MDATK's restraint step writes them before each &rst block: "# RES ATOM -- RES ATOM"
+_DISANG_IDENT = re.compile(r"^\s*#\s*(\d+)\s+(\S+)\s+--\s+(\d+)\s+(\S+)\s*$")
+
+
+def disang_identities(path):
+    """[(residue, atom name, residue, atom name)] of the comment lines of a DISANG file (residues numbered from 1
+    in the topology's order)."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return [(int(m.group(1)), m.group(2), int(m.group(3)), m.group(4))
+                for m in (_DISANG_IDENT.match(ln) for ln in fh) if m]
+
+
+def map_disang(restraints, identities, top, path):
+    """The restraints with their atoms found by residue number and atom name in ``top`` (a MaskTopology): the
+    DISANG atom numbers belong to the Amber topology, not to an AMOEBA system."""
+    if len(identities) != len(restraints):
+        raise RunError(f"{path}: {len(restraints)} restraints but {len(identities)} '# RES ATOM -- RES ATOM' comments: "
+                       "the atoms of an AMOEBA system are found from those comments (MDATK's restraint step writes "
+                       "one before every restraint)")
+    index = {}
+    for i, name in enumerate(top.names):
+        index.setdefault((top.residue[i] + 1, name), i)
+    out = []
+    for rec, (r1, a1, r2, a2) in zip(restraints, identities):
+        found = []
+        for r, name in ((r1, a1), (r2, a2)):
+            if (r, name) not in index:
+                what = (f"residue {r} ({top.labels[r - 1]}) has no atom {name}" if 1 <= r <= top.nres
+                        else f"there is no residue {r} ({top.nres} residues)")
+                raise RunError(f"{path}: restraint {r1} {a1} -- {r2} {a2}: {what}")
+            found.append(index[(r, name)])
+        out.append(dict(rec, iat=tuple(found)))
+    return out
+
+
+def setup_command(cfg):
+    """The AMOEBA system: the structure read with its nucleotides under the standard names, refused when AMOEBA
+    cannot describe it, solvated (water, ions, Mg2+) unless it is solvated already, checked (templates, the L
+    nucleotides' mirror symmetry, the box against the cutoffs), its energies by force logged, and written: the
+    system PDB with the residue names of the structure (the topology of every run and of the analysis) and,
+    without a starting state, the starting coordinates (an OpenMM state)."""
+    a = cfg["amoeba"]
+    log = open(a["setup_out"], "w", encoding="utf-8")
+    try:
+        return _setup(cfg, a, log)
+    finally:
+        log.close()
+
+
+def _setup(cfg, a, log):
+    mm, app, unit = _openmm()
+    log_line(log, f"{TAG} {cfg.get('version', '')} setup: the AMOEBA system")
+    log_line(log, f"{TAG} openmm: {mm.__version__}")
+    log_line(log, f"{TAG} force field: {a.get('forcefield') or AMOEBA_FORCEFIELD}, "
+                  + ("AMOEBA14 water (Tinker's water14.prm)" if a.get("water") == "amoeba14" else "AMOEBA03 water"))
+    log_line(log, f"{TAG} structure: {a['structure']}")
+    pdb, atoms, residues, links = load_structure(a["structure"], a["system_pdb"])
+    problems = structure_problems(atoms, residues, links)
+    if problems:
+        raise RunError("the AMOEBA source refuses this structure: " + "; ".join(problems))
+    nts = [r for r in residues if r["nucleotide"]]
+    hands = {h: sum(1 for r in nts if r["hand"] == h) for h in ("D", "L")}
+    log_line(log, f"{TAG} residues: {len(residues)}, nucleotides {len(nts)} ({hands['D']} D, {hands['L']} L)")
+    disagree = [residue_label(r) for r in nts if r["geometry"] and r["geometry"] != r["nucleotide"][2]]
+    if disagree:
+        log_line(log, f"{TAG} note: the sugar geometry and the name give different hands for {_listing(disagree)} "
+                      "(the geometry counts; the names are kept)")
+    if hands["L"]:
+        log_line(log, f"{TAG} L nucleotides: read under the D names (the same atoms and bonds) and written back "
+                      "under their own")
+    forcefield = app.ForceField(a.get("forcefield") or AMOEBA_FORCEFIELD)
+    missing = template_problems(forcefield, pdb.topology, atoms, residues)
+    if missing:
+        raise RunError("no AMOEBA template matches " + "; ".join(missing))
+    topology, positions = pdb.topology, pdb.positions
+    if a["solvate"]:
+        if a.get("state"):
+            raise RunError("a starting state belongs to a solvated system: the structure is solvated again only "
+                           "without one (the step's 'Solvate and add ions')")
+        n_solute = topology.getNumAtoms()
+        modeller = app.Modeller(topology, positions)
+        positive, negative = SALTS[a["salt"]]
+        modeller.addSolvent(forcefield, model="tip3p", padding=2.0 * a["padding"] / 10.0 * unit.nanometer,
+                            boxShape=a["box_shape"], positiveIon=positive, negativeIon=negative,
+                            ionicStrength=a["ionic_strength"] * unit.molar, neutralize=a["neutralize"])
+        names = [r.name for r in modeller.topology.residues()]
+        log_line(log, f"{TAG} solvated: {a['box_shape']} box, {a['padding']:g} A from the solute (its bounding "
+                      f"sphere) to the box faces, {names.count('HOH')} waters, {names.count('NA')} Na+, "
+                      f"{names.count('K')} K+, {names.count('CL')} Cl- ({a['salt']} {a['ionic_strength']:g} M"
+                      + (", neutralised" if a["neutralize"] else "") + "; water placed as OpenMM's TIP3P box, "
+                      "relaxed to AMOEBA geometry by the first minimisation)")
+        place_magnesium(modeller, n_solute, a, log)
+        topology, positions = modeller.topology, modeller.positions
+    elif topology.getPeriodicBoxVectors() is None and not a.get("state"):
+        raise RunError(f"{a['structure']} has no box (CRYST1): solvate it (the step's 'Solvate and add ions') or "
+                       "give the system PDB of an earlier AMOEBA step with its state")
+    natom = topology.getNumAtoms()
+    xyz = [tuple(10.0 * c for c in p) for p in positions.value_in_unit(unit.nanometer)]
+    box = None
+    if topology.getPeriodicBoxVectors() is not None:
+        box = lengths_angles([tuple(10.0 * c for c in v) for v in
+                              topology.getPeriodicBoxVectors().value_in_unit(unit.nanometer)])
+    if a.get("state"):
+        xyz, _vel, state_box = read_coordinates(a["state"], natom)
+        box = state_box or box
+        log_line(log, f"{TAG} starting state: {a['state']}")
+    if box is None:
+        raise RunError("the system has no periodic box")
+    topology.setPeriodicBoxVectors(_box_nm(box))
+    limit = largest_cutoff(*box)
+    longest = max(a["elec_cutoff"], a["vdw_cutoff"])
+    log_line(log, f"{TAG} box: {box[0]:.3f} {box[1]:.3f} {box[2]:.3f} A, {box[3]:.2f} {box[4]:.2f} {box[5]:.2f} deg "
+                  f"(cutoffs up to {limit:.2f} A)")
+    if longest > limit + 1e-6:
+        raise RunError(f"the box is too small for the {longest:g} A cutoff (OpenMM takes at most half its smallest "
+                       f"width, {limit:.2f} A here): a larger padding or a shorter cutoff")
+    _ff, system = amoeba_system(cfg, topology)
+    n_l = check_mirror(system, topology, residues)
+    if n_l:
+        log_line(log, f"{TAG} mirror check: passed for {n_l} L nucleotides (no chirality atoms or y components in "
+                      "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms)")
+    charge = 0.0
+    for force in system.getForces():
+        if isinstance(force, mm.AmoebaMultipoleForce):
+            charge = sum(_value(force.getMultipoleParameters(i)[0]) for i in range(force.getNumMultipoles()))
+    log_line(log, f"{TAG} atoms: {natom}")
+    log_line(log, f"{TAG} net charge: {charge:+.4f} e")
+    groups = force_groups(system)
+    platform, props = platform_and_properties(cfg)
+    context = mm.Context(system, mm.VerletIntegrator(0.001), platform, props)
+    context.setPeriodicBoxVectors(*_box_nm(box))
+    context.setPositions(_vec_nm(xyz))
+    log_line(log, f"{TAG} platform: {platform.getName()}")
+    log_line(log, f"{TAG} energies of the starting coordinates (kcal/mol):")
+    total = 0.0
+    for name, e in group_energies(context, groups):
+        log_line(log, f"{TAG} energy {name}: {e:.4f}")
+        total += e
+    if not math.isfinite(total):
+        raise RunError("the energy of the starting coordinates is not a number (overlapping atoms?)")
+    log_line(log, f"{TAG} energy total: {total:.4f}")
+    apply_names(topology, atoms)
+    write_pdb(a["system_pdb"], topology, xyz, box, keep_ids=True)
+    wrote = [a["system_pdb"]]
+    if not a.get("state"):
+        state = context.getState(getPositions=True, enforcePeriodicBox=False)
+        with open(a["setup_state"] + ".part", "w", encoding="utf-8") as fh:
+            fh.write(mm.XmlSerializer.serialize(state))
+        os.replace(a["setup_state"] + ".part", a["setup_state"])
+        wrote.append(a["setup_state"])
+    log_line(log, f"{TAG} wrote: {', '.join(wrote)}")
+    log_line(log, FINISHED)
+    return 0
+
+
+def load_system(cfg, scratch):
+    """The topology (the names as written: L residues keep theirs) and the AMOEBA system of the step's system
+    PDB, the L nucleotides checked; (topology, system, residues, L count).  ``scratch``: the stem of a temporary
+    file (the run's own)."""
+    pdb, atoms, residues, _links = load_structure(cfg["topology"], scratch)
+    _ff, system = amoeba_system(cfg, pdb.topology)
+    n_l = check_mirror(system, pdb.topology, residues)
+    apply_names(pdb.topology, atoms)
+    return pdb.topology, system, residues, n_l
 
 
 # ------------------------------------------------------------------------------------------ energies
@@ -1202,15 +2123,32 @@ def compare_command(cfg, mdout):
 
 def pdb_command(cfg, coordinates, target, dry):
     _mm, app, _unit = _openmm()
-    prmtop = app.AmberPrmtopFile(cfg["topology"])
-    natom = prmtop.topology.getNumAtoms()
+    amoeba = cfg.get("source") == "amoeba"
+    if amoeba:  # the system PDB, read as every run reads it, with its own names
+        pdb, atoms, _residues, _links = load_structure(cfg["topology"], target)
+        topology = pdb.topology
+        apply_names(topology, atoms)
+    else:
+        topology = app.AmberPrmtopFile(cfg["topology"]).topology
+    natom = topology.getNumAtoms()
     xyz, _vel, box = read_coordinates(coordinates, natom)
     strip = None
     if dry:
-        strip = mask_select(cfg["strip_mask"], MaskTopology.from_parm7(cfg["topology"]))
-    write_pdb(target, prmtop.topology, xyz, None if dry else box, strip)
+        strip = mask_select(cfg["strip_mask"], mask_topology(cfg))
+    write_pdb(target, topology, xyz, None if dry else box, strip, keep_ids=amoeba)
     print(f"{TAG} wrote {target}" + (f" without {cfg['strip_mask']} ({len(strip)} atoms)" if dry else ""))
     return 0
+
+
+def mask_topology(cfg):
+    """What masks select in: the parm7, or the system PDB of an AMOEBA system."""
+    if cfg.get("source") == "amoeba":
+        return MaskTopology.from_pdb(cfg["topology"])
+    return MaskTopology.from_parm7(cfg["topology"])
+
+
+USAGE = ("usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | setup | pdb COORDS OUT.pdb | "
+         "drypdb COORDS OUT.pdb | mask MASK")
 
 
 def main(argv, cfg):
@@ -1219,25 +2157,25 @@ def main(argv, cfg):
             stream.reconfigure(errors="replace")
         except (AttributeError, ValueError):
             pass
-    usage = ("usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | pdb COORDS OUT.pdb | "
-             "drypdb COORDS OUT.pdb | mask MASK")
     try:
         if argv[:1] == ["run"] and len(argv) == 2:
             return run_stage(cfg, argv[1])
-        if argv == ["energy"]:
+        if argv == ["setup"] and cfg.get("source") == "amoeba":
+            return setup_command(cfg)
+        if argv == ["energy"] and cfg.get("source") != "amoeba":
             return energy_command(cfg)
-        if argv[:1] == ["compare"] and len(argv) == 2:
+        if argv[:1] == ["compare"] and len(argv) == 2 and cfg.get("source") != "amoeba":
             return compare_command(cfg, argv[1])
         if argv[:1] in (["pdb"], ["drypdb"]) and len(argv) == 3:
             return pdb_command(cfg, argv[1], argv[2], argv[0] == "drypdb")
         if argv[:1] == ["mask"] and len(argv) == 2:
-            atoms = mask_select(argv[1], MaskTopology.from_parm7(cfg["topology"]))
+            atoms = mask_select(argv[1], mask_topology(cfg))
             print(f"{argv[1]}: {len(atoms)} atoms" + (f" ({atoms[0] + 1} ... {atoms[-1] + 1})" if atoms else ""))
             return 0
     except (RunError, OSError, ValueError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(usage, file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     return 2
 
 

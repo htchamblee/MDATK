@@ -314,7 +314,7 @@ class ClusterProfilesWindow(Gtk.Window):
     def _fill_speeds(self, p: clusters.ClusterProfile) -> None:
         self.speeds.clear()
         for b in p.benchmarks:
-            gpu = f"{b.gpu} (OpenMM)" if b.engine == "openmm" else b.gpu
+            gpu = f"{b.gpu} ({clusters.ENGINE_LABELS[b.engine]})" if b.engine in clusters.ENGINE_LABELS else b.gpu
             self.speeds.append([b.when, gpu, int(b.atoms), float(b.dt), float(b.s_per_ns), b.source])
         on = len(p.speeds())
         self.speed_note.set_text(f"{on} on its GPU, {len(p.benchmarks)} in all" if p.benchmarks else "none yet")

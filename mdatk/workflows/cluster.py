@@ -142,6 +142,10 @@ class JobPlan:
 
 
 def _system_atoms(tool, s, ctx) -> Optional[int]:
+    own = tool.cluster_system_file(s, ctx) if ctx is not None and hasattr(tool, "cluster_system_file") else ""
+    if own:  # the step writes the system itself (an AMOEBA setup): known once its main script has run
+        path = os.path.join(ctx.root or "", own)
+        return clusters.atoms_in(path) if os.path.isfile(path) else None
     port = getattr(tool, "cluster_atoms_port", "")
     value = ctx.value(port) if port and ctx is not None else None
     if not value or not value.paths:
@@ -217,7 +221,8 @@ def _add_queue_and_time(plan: JobPlan, s, ctx, tool) -> None:
                "written again when the step waits for its separate script, or with Write cluster jobs")
     else:
         est = clusters.estimate(profile, atoms, *work)
-        engine = "OpenMM " if len(work) > 2 and work[2] == "openmm" else ""
+        label = clusters.ENGINE_LABELS.get(work[2], "") if len(work) > 2 else ""
+        engine = f"{label} " if label else ""
         why = "" if est else (f"no earlier {engine}run on the profile's GPU{' (' + profile.gpu + ')' if profile.gpu else ''}"
                               f" to take the speed from: Cluster profiles… > Learn from runs, or a finished run "
                               f"of this plan (Write cluster jobs learns from it)")

@@ -68,8 +68,8 @@ def test_the_step_is_registered_in_the_openmm_category_and_cites_openmm():
     ref = C.REFERENCES["eastman2024openmm"]
     assert ref.doi == "10.1021/acs.jpcb.3c06662" and "2024, 128, 109-116" in ref.text
     assert ref.verified.startswith("crossref:https://api.crossref.org/works/10.1021/acs.jpcb.3c06662")
-    # a later AMOEBA system is a second choice of this option
-    assert TOOL.flat_options()["source"].choice_values == ["amber"]
+    # AMOEBA is the second choice of this option (tests/test_openmm_amoeba.py)
+    assert TOOL.flat_options()["source"].choice_values == ["amber", "amoeba"]
 
 
 def test_default_stages_mirror_the_amber_md_step():

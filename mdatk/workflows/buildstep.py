@@ -274,8 +274,10 @@ class StructureBuilderTool(Tool):
         (D or L, of every residue; 'mixed' for a chimera of both hands), 'l_rna' (whether it has L-RNA residues:
         the L residues that need the L-RNA restraint dictionaries and Amber's L-RNA library; L-DNA needs neither)
         and 'build' ('helix' or 'chimera'); a helix with N3-protonated cytidines (CH: G·C+ Hoogsteen pairs
-        built with hydrogens) also 'protonated_c', their number.  Empty for the other modes and while a chimera
-        design does not parse."""
+        built with hydrogens) also 'protonated_c', their number; a model with hydrogens 'hydrogens', one with
+        5'-phosphates 'phosphate5' (True: what the AMOEBA source of the OpenMM step checks).  Empty for the other
+        modes and while a chimera design does not parse."""
+        extra = {key: True for key in ("hydrogens", "phosphate5") if s.get(key)}
         if s["mode"] == "helix":
             dna = self._na(s) == "dna"
             out = {"chirality": s["chirality"], "l_rna": s["chirality"] == "L" and not dna,
@@ -284,7 +286,7 @@ class StructureBuilderTool(Tool):
                                                 self._third(s), s["chirality"], s["hydrogens"], self._na(s))
             if plus:
                 out["protonated_c"] = plus
-            return out
+            return dict(out, **extra)
         design = self._chimera(s) if s["mode"] == "chimera" else None
         if design is None:
             return {}
@@ -293,7 +295,7 @@ class StructureBuilderTool(Tool):
                 "l_rna": any(seg.chirality == "L" and seg.na == "rna" for seg in segs),
                 "dna": any(seg.na == "dna" for seg in segs),
                 "l_dna": any(seg.chirality == "L" and seg.na == "dna" for seg in segs),
-                "rna": any(seg.na == "rna" for seg in segs), "build": "chimera"}
+                "rna": any(seg.na == "rna" for seg in segs), "build": "chimera", **extra}
 
     def output_values(self, s, ctx):
         data = self.model_data(s)
