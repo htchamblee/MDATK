@@ -227,6 +227,8 @@ FILE_KINDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "parm7": ("Amber topology", (".parm7", ".prmtop")),
     "rst7": ("Amber coordinates / restart", (".rst7", ".ncrst", ".inpcrd", ".crd")),
     "nc": ("Amber trajectory", (".nc", ".mdcrd")),
+    "dcd": ("DCD trajectory", (".dcd",)),
+    "state": ("OpenMM state (XML)", (".xml",)),
     "dist": ("Amber distance restraints (DISANG)", (".dist", ".RST")),
     "top": ("GROMACS topology", (".top",)),
     "gro": ("GROMACS coordinates", (".gro",)),

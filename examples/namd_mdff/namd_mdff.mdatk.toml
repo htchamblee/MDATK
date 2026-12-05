@@ -7,9 +7,9 @@ format = "mdatk-project"
 # Version of the project file layout.
 format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
-mdatk_version = "0.1.3"
+mdatk_version = "0.1.4"
 # When the settings were last saved.
-saved = 2026-11-28T21:09:21
+saved = 2026-12-05T09:40:49
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""
@@ -522,7 +522,7 @@ files = {}
 # File: The existing file. Relative paths are read from the folder of the saved preset.
 path = "mixed_dl_model.pdb"
 # Type: What the file contains; decides which inputs it can feed. Choices: pdb, fasta, secstruct,
-# map, cif, smiles, silent, parm7, rst7, nc, dist, top, gro, xtc, trafl, image, text, table.
+# map, cif, smiles, silent, parm7, rst7, nc, dcd, dist, top, gro, xtc, trafl, image, text, table.
 kind = "pdb"
 
 [[workflow.nodes]]
@@ -549,7 +549,7 @@ files = {}
 # File: The existing file. Relative paths are read from the folder of the saved preset.
 path = "mixed_dl_4A.mrc"
 # Type: What the file contains; decides which inputs it can feed. Choices: pdb, fasta, secstruct,
-# map, cif, smiles, silent, parm7, rst7, nc, dist, top, gro, xtc, trafl, image, text, table.
+# map, cif, smiles, silent, parm7, rst7, nc, dcd, dist, top, gro, xtc, trafl, image, text, table.
 kind = "map"
 
 [[workflow.nodes]]

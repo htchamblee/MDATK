@@ -4,10 +4,11 @@ this computer uses them.
 
 A profile holds the job header (the scheduler's directives and module loads), the GPU the jobs ask for, the
 cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs:
-GPU, atoms, time step and seconds/ns read from finished pmemd ``.out`` files (:func:`learn`).  A job's wall time
-(:func:`estimate`) is the ns of the stages it runs times the seconds/ns of the nearest earlier runs on that GPU,
-scaled to the system's atoms and time step, plus a few minutes, plus the cushion; the job goes into the shortest
-queue whose limit holds it.
+GPU, atoms, time step and seconds/ns read from finished pmemd ``.out`` files and from the ``.out`` logs of the
+OpenMM step's GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda and OpenMM at
+different speeds).  A job's wall time (:func:`estimate`) is the ns of the stages it runs times the seconds/ns of
+the nearest earlier runs of its engine on that GPU, scaled to the system's atoms and time step, plus a few minutes,
+plus the cushion; the job goes into the shortest queue whose limit holds it.
 """
 
 from __future__ import annotations
@@ -37,14 +38,21 @@ class Queue:
     directives: str = ""  # the lines that choose it, e.g. #SBATCH --partition=gpu
 
 
+# the MD engines whose speeds are learnt: pmemd.cuda, OpenMM on a GPU with a fixed-charge (Amber) system, and OpenMM
+# with AMOEBA (polarisable: an order of magnitude slower on the same GPU)
+ENGINES = ("pmemd", "openmm", "openmm-amoeba")
+ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA"}
+
+
 @dataclass
 class Benchmark:
-    gpu: str  # as pmemd names the device, e.g. NVIDIA A100-PCIE-40GB
+    gpu: str  # as pmemd / OpenMM name the device, e.g. NVIDIA A100-PCIE-40GB
     atoms: int
     dt: float  # ps
     s_per_ns: float
     when: str = ""  # date of the .out file
     source: str = ""  # its path
+    engine: str = "pmemd"  # which program ran (ENGINES): a GPU runs pmemd.cuda and OpenMM at different speeds
 
 
 @dataclass
@@ -58,10 +66,10 @@ class ClusterProfile:
     submit: str = ""  # "": from the scheduler ({name}, {file})
     benchmarks: List[Benchmark] = field(default_factory=list)
 
-    def speeds(self) -> List[Benchmark]:
-        """The earlier runs on the profile's GPU."""
+    def speeds(self, engine: str = "") -> List[Benchmark]:
+        """The earlier runs on the profile's GPU (``engine``: of that engine only)."""
         want = self.gpu.strip().lower()
-        return [b for b in self.benchmarks if not want or want in b.gpu.lower()]
+        return [b for b in self.benchmarks if (not want or want in b.gpu.lower()) and (not engine or b.engine == engine)]
 
 
 # ---------------------------------------------------------------------------- storage
@@ -110,8 +118,9 @@ def _benchmark(data: Dict[str, Any]) -> Optional[Benchmark]:
     atoms, dt, s_per_ns = (_positive(data.get(k)) for k in ("atoms", "dt", "s_per_ns"))
     if "gpu" not in data or not (atoms and dt and s_per_ns) or atoms < 1:
         return None
+    engine = str(data.get("engine") or "pmemd")  # speeds learnt before the OpenMM step: pmemd.cuda runs
     return Benchmark(str(data["gpu"]), int(atoms), dt, s_per_ns, str(data.get("when", "")),
-                     str(data.get("source", "")))
+                     str(data.get("source", "")), engine if engine in ENGINES else "pmemd")
 
 
 def load_profiles(path: str = "") -> List[ClusterProfile]:
@@ -166,14 +175,49 @@ _DT_RUN = re.compile(r"^\s*t\s*=\s*[-+0-9.]+\s*,\s*dt\s*=\s*([0-9.]+)", re.M)
 _ALL =re.compile(r"Average timings for all steps:.*?seconds/ns\s*=\s*([0-9.]+)", re.S)
 
 
+# the log of a stage run of the OpenMM step (mdatk/workflows/scripts/openmm_md.py writes these lines)
+_OPENMM = "MDATK-OpenMM"
+_OPENMM_FINISHED = "MDATK-OpenMM: run finished"
+_OMM_PLATFORM = re.compile(r"^MDATK-OpenMM platform:\s*(\S+)", re.M)
+_OMM_DEVICE = re.compile(r"^MDATK-OpenMM device:\s*(.+?)\s*$", re.M)
+_OMM_ATOMS = re.compile(r"^MDATK-OpenMM atoms:\s*(\d+)", re.M)
+_OMM_DT = re.compile(r"^MDATK-OpenMM dt_ps:\s*([0-9.]+(?:[eE][-+]?\d+)?)", re.M)
+_OMM_SPEED = re.compile(r"^MDATK-OpenMM speed:.*?=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*s/ns", re.M)
+_OMM_AMOEBA = re.compile(r"^MDATK-OpenMM system: AMOEBA", re.M)
+OPENMM_GPU_PLATFORMS = ("CUDA", "OpenCL", "HIP")
+
+
+def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
+    """The speed of a finished MD run of the OpenMM step on a GPU platform (its log); None for anything else (a
+    minimisation, a CPU run, a run that has not finished).  A run continued from a checkpoint logs the speed of
+    each part: the last one counts.  A run of an AMOEBA system (its log says 'system: AMOEBA') is engine
+    'openmm-amoeba'."""
+    if _OPENMM_FINISHED not in text:
+        return None
+    platform, device, atoms, dt, speeds = (_OMM_PLATFORM.search(text), _OMM_DEVICE.search(text),
+                                           _OMM_ATOMS.search(text), _OMM_DT.search(text), _OMM_SPEED.findall(text))
+    if not (platform and device and atoms and dt and speeds) or platform.group(1) not in OPENMM_GPU_PLATFORMS:
+        return None
+    try:
+        bench = Benchmark(device.group(1), int(atoms.group(1)), float(dt.group(1)), float(speeds[-1]),
+                          _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path),
+                          "openmm-amoeba" if _OMM_AMOEBA.search(text) else "openmm")
+    except (ValueError, OSError):
+        return None
+    return bench if bench.s_per_ns > 0 and bench.atoms > 0 and bench.dt > 0 else None
+
+
 def parse_out(path: str) -> Optional[Benchmark]:
-    """The speed of a finished pmemd.cuda MD run (its .out file); None for anything else (a minimisation, a CPU
-    run, a run that has not finished)."""
+    """The speed of a finished pmemd.cuda MD run (its .out file), or of an MD run of the OpenMM step on a GPU (its
+    .out log, :func:`parse_openmm_log`); None for anything else (a minimisation, a CPU run, a run that has not
+    finished)."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return None
+    if text.startswith(_OPENMM):
+        return parse_openmm_log(text, path)
     gpu, natom, timing = _GPU.search(text), _NATOM.search(text), _ALL.findall(text)
     if not (gpu and natom and timing):
         return None
@@ -200,9 +244,9 @@ def out_files(paths: Iterable[str]) -> List[str]:
 
 
 def learn(profile: ClusterProfile, paths: Iterable[str]) -> List[Benchmark]:
-    """Adds the speeds of the finished pmemd.cuda runs in ``paths`` (.out files, or folders searched for them) to the
-    profile (a file read before is replaced); returns the new ones - not those it already had, unchanged.  Not
-    saved: :func:`save_profiles`."""
+    """Adds the speeds of the finished pmemd.cuda runs and OpenMM GPU runs in ``paths`` (.out files, or folders
+    searched for them) to the profile (a file read before is replaced); returns the new ones - not those it already
+    had, unchanged.  Not saved: :func:`save_profiles`."""
     added = []
     for path in out_files(paths):
         bench = parse_out(path)
@@ -226,10 +270,12 @@ class Estimate:
     basis: str  # how it was worked out, for the job file and the planner
 
 
-def speed(profile: ClusterProfile, atoms: int, dt: float) -> Optional[Tuple[float, List[Benchmark]]]:
-    """Seconds per ns of a system of ``atoms`` atoms at time step ``dt`` on the profile's GPU: the median of the
-    nearest earlier runs in size, each scaled by atoms and time step; None without one."""
-    runs = profile.speeds()
+def speed(profile: ClusterProfile, atoms: int, dt: float, engine: str = "pmemd"
+          ) -> Optional[Tuple[float, List[Benchmark]]]:
+    """Seconds per ns of a system of ``atoms`` atoms at time step ``dt`` on the profile's GPU with ``engine``
+    (pmemd.cuda or OpenMM): the median of the nearest earlier runs of that engine in size, each scaled by atoms
+    and time step; None without one."""
+    runs = profile.speeds(engine)
     if not runs or atoms <= 0 or dt <= 0:
         return None
     near = sorted(runs, key=lambda b: abs(math.log(atoms / b.atoms)))[:NEAREST]
@@ -248,13 +294,15 @@ def queue_for(profile: ClusterProfile, seconds: float) -> Tuple[Queue, int]:
     return longest, max(1, math.ceil(seconds / (longest.max_hours * 3600)))
 
 
-def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, float]], minimisations: int = 0
-             ) -> Optional[Estimate]:
+def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, float]], minimisations: int = 0,
+             engine: str = "pmemd") -> Optional[Estimate]:
     """The wall time of a job that runs MD stages ``md`` ((ns, dt in ps) each) and ``minimisations`` energy
-    minimisations on a system of ``atoms`` atoms; None without an earlier run on the profile's GPU."""
+    minimisations on a system of ``atoms`` atoms with ``engine`` (pmemd.cuda: "pmemd", OpenMM: "openmm", OpenMM
+    with AMOEBA: "openmm-amoeba"); None
+    without an earlier run of that engine on the profile's GPU."""
     total_ns, md_s, used = 0.0, 0.0, []
     for ns, dt in md:
-        got = speed(profile, atoms, dt)
+        got = speed(profile, atoms, dt, engine)
         if got is None:
             return None
         rate, near = got
@@ -268,7 +316,8 @@ def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, floa
     queue, jobs = queue_for(profile, seconds)
     rate = md_s / total_ns if total_ns else 0.0
     gpu = used[0].gpu if used else profile.gpu
-    basis = (f"{atoms:,} atoms, {total_ns:g} ns at {rate:.1f} s/ns ({gpu}; from {len(used)} earlier run"
+    what = f"{ENGINE_LABELS[engine]} on " if engine in ENGINE_LABELS else ""
+    basis = (f"{atoms:,} atoms, {total_ns:g} ns at {rate:.1f} s/ns ({what}{gpu}; from {len(used)} earlier run"
              f"{'s' if len(used) != 1 else ''} of {', '.join(f'{b.atoms:,}' for b in used)} atoms) "
              f"+ {overhead / 60:g} min, + {cushion:g}% = {hms(seconds)}")
     if jobs > 1:

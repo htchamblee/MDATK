@@ -76,7 +76,7 @@ class AnalysisTool(Tool):
                    "the planner copies their paths into Input & cleaning.")
     inputs = [
         Port("topology", "Topology", ("parm7", "top", "gro", "pdb")),
-        Port("trajectory", "Trajectory", ("nc", "xtc"), multiple=True),
+        Port("trajectory", "Trajectory", ("nc", "xtc", "dcd"), multiple=True),
     ]
     sections = [Section("analysis", "Analysis", [
         Option("clean", "Clean with cpptraj first", "bool", True,

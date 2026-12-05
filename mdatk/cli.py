@@ -941,7 +941,8 @@ def cmd_cluster_list(args) -> int:
               f"{len(p.speeds())} run speed(s) on its GPU ({len(p.benchmarks)} in all)")
         if args.verbose:
             for b in p.benchmarks:
-                print(f"    {b.when}  {b.gpu}  {b.atoms:,} atoms  dt {b.dt:g}  {b.s_per_ns:g} s/ns  {b.source}")
+                engine = ' (OpenMM)' if b.engine == 'openmm' else ''
+                print(f"    {b.when}  {b.gpu}{engine}  {b.atoms:,} atoms  dt {b.dt:g}  {b.s_per_ns:g} s/ns  {b.source}")
     return 0
 
 
@@ -955,7 +956,8 @@ def cmd_cluster_learn(args) -> int:
     new = clusters.learn(profile, args.paths)
     clusters.save_profiles(profiles)
     for b in new:
-        print(f"{b.gpu}  {b.atoms:,} atoms  dt {b.dt:g}  {b.s_per_ns:g} s/ns  {b.source}")
+        engine = ' (OpenMM)' if b.engine == 'openmm' else ''
+        print(f"{b.gpu}{engine}  {b.atoms:,} atoms  dt {b.dt:g}  {b.s_per_ns:g} s/ns  {b.source}")
     print(f"{len(new)} run speed(s) added to {profile.name} ({len(profile.speeds())} on its GPU)")
     return 0
 
@@ -1475,7 +1477,8 @@ def build_parser() -> argparse.ArgumentParser:
     c = csub.add_parser("list", help="the profiles: GPU, queues, cushion, run speeds")
     c.add_argument("-v", "--verbose", action="store_true", help="also every run speed")
     c.set_defaults(func=cmd_cluster_list)
-    c = csub.add_parser("learn", help="add the speeds of finished pmemd.cuda runs (their .out files) to a profile")
+    c = csub.add_parser("learn", help="add the speeds of finished pmemd.cuda and OpenMM GPU runs (their .out files) "
+                                      "to a profile")
     c.add_argument("profile", help="the profile's name")
     c.add_argument("paths", nargs="+", help=".out files, or folders searched for them (superseded/ left out)")
     c.set_defaults(func=cmd_cluster_learn)
