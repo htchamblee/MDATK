@@ -1786,6 +1786,10 @@ module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0
 
 The *Dry, imaged production trajectory* also needs cpptraj where the main script runs (on Grace, from the
 AmberTools 24 module). The run helper was tested with OpenMM 8.3.1, Grace's version, and 8.6.1, on CPU.
+AMOEBA's `amoeba2018.xml` is the same from 8.0.0 to 8.3.1, and every force's energy of a solvated RNA strand
+with Na⁺, Cl⁻ and Mg²⁺ agrees with 8.6.1 to 5e-9 kJ/mol. Before 8.4, OpenMM's `Modeller` cannot place water and
+ions with the AMOEBA force field; the helper then places them with `amber14-all.xml` + TIP3P (only the solute's
+charge and size enter the placement) and says so in its log. The system it simulates is AMOEBA's either way.
 
 **Files.** The step writes `<project>_<NN>_openmm_<stamp>.py`, the run helper (OpenMM and NumPy are all it
 needs), `…_openmm-md_….sh` (the main script), `…_openmm-prod_….sh` (the production stages, run separately, e.g.

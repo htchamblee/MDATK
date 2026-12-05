@@ -68,6 +68,9 @@ the notes below.
   file, found by the residue and atom names in its comments.
 - Outputs: System PDB, OpenMM state XML (new file kind `state`) for a continuing AMOEBA step, final PDB, DCD and
   dry PDB for analysis and VMD. Every force's energy is logged at setup.
+- Runs with OpenMM 8.0 and later. amoeba2018.xml is the same in 8.0.0, 8.1.1 and 8.3.1, and every force's
+  energy agrees with 8.6.1 to 5e-9 kJ/mol. Before 8.4, OpenMM cannot place water and ions with AMOEBA: the step
+  then places them with amber14 + TIP3P (the solute's charge and size only) and logs it.
 - Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
 - The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
 - Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.

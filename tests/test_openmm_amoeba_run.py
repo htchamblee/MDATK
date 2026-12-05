@@ -353,9 +353,9 @@ def test_the_mirror_check_knows_the_force_names_of_openmm_8_3(strands):
     _ff, system = H.amoeba_system(amoeba_cfg(), pdb.topology)
     l_atoms = H.l_atoms(pdb.topology, residues)
     renamed = 0
-    for force in system.getForces():
-        if force.getName().endswith("Force") and force.getName()[:-5] + "Force" in H.EVEN_COMPOUND + H.PHASED_COMPOUND:
-            force.setName(force.getName()[:-5])
+    for force in system.getForces():  # the 8.3 names, whichever OpenMM runs the test
+        if H.amoeba_force_name(force) in H.EVEN_COMPOUND + H.PHASED_COMPOUND:
+            force.setName(H.amoeba_force_name(force)[:-len("Force")])
             renamed += 1
     assert renamed == 6 and H.mirror_problems(system, l_atoms) == []
     next(f for f in system.getForces() if f.getName() == "AmoebaPiTorsion").setName("SomethingElse")
@@ -416,10 +416,10 @@ def water_values(system, topology):
                 p = f.getParticleParameters(i)
                 sigma, eps = f.getParticleTypeParameters(p[5]) if f.getNumParticleTypes() else p[1:3]
                 out.setdefault(el, {}).update(sigma=sigma._value, epsilon=eps._value, reduction=p[3])
-        elif isinstance(f, openmm.CustomBondForce) and f.getName() == "AmoebaBondForce":
+        elif isinstance(f, openmm.CustomBondForce) and H.amoeba_force_name(f) == "AmoebaBondForce":
             out["bond"] = tuple(next(f.getBondParameters(k)[2] for k in range(f.getNumBonds())
                                      if o in f.getBondParameters(k)[:2]))
-        elif isinstance(f, openmm.CustomAngleForce) and f.getName() == "AmoebaAngleForce":
+        elif isinstance(f, openmm.CustomAngleForce) and H.amoeba_force_name(f) == "AmoebaAngleForce":
             out["angle"] = tuple(next(f.getAngleParameters(k)[3] for k in range(f.getNumAngles())
                                       if f.getAngleParameters(k)[1] == o))
         elif isinstance(f, openmm.HarmonicBondForce):

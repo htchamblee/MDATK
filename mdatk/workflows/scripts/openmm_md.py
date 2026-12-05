@@ -1388,7 +1388,13 @@ polarize      2               0.5390     0.3900      1
 EVEN_COMPOUND = ("AmoebaInPlaneAngleForce", "AmoebaOutOfPlaneBendForce", "AmoebaPiTorsionForce",
                  "AmoebaStretchBendForce")
 PHASED_COMPOUND = ("AmoebaStretchTorsionForce", "AmoebaAngleTorsionForce")  # 1 + cos(n phi + phase)
-# (OpenMM 8.3 names these forces without the "Force": AmoebaPiTorsion, ...; the same energy expressions)
+
+
+def amoeba_force_name(force):
+    """The name of one of amoeba2018's custom forces as OpenMM 8.4 and later give it: 8.3 and older name them
+    without the "Force" (AmoebaBond, AmoebaPiTorsion, ...), with the same energy expressions."""
+    name = force.getName()
+    return name + "Force" if name.startswith("Amoeba") and not name.endswith("Force") else name
 
 
 def tinker_water(text):
@@ -1518,7 +1524,7 @@ def set_water(system, topology, params):
                 if typed:
                     p[5] = new_types[el]
                 force.setParticleParameters(i, *p)
-        elif isinstance(force, mm.CustomBondForce) and force.getName() == "AmoebaBondForce":
+        elif isinstance(force, mm.CustomBondForce) and amoeba_force_name(force) == "AmoebaBondForce":
             names = [force.getPerBondParameterName(j) for j in range(force.getNumPerBondParameters())]
             for k in range(force.getNumBonds()):
                 a, b, values = force.getBondParameters(k)
@@ -1526,7 +1532,7 @@ def set_water(system, topology, params):
                     values = list(values)
                     values[names.index("r0")], values[names.index("k")] = params["bond"]
                     force.setBondParameters(k, a, b, values)
-        elif isinstance(force, mm.CustomAngleForce) and force.getName() == "AmoebaAngleForce":
+        elif isinstance(force, mm.CustomAngleForce) and amoeba_force_name(force) == "AmoebaAngleForce":
             names = [force.getPerAngleParameterName(j) for j in range(force.getNumPerAngleParameters())]
             for k in range(force.getNumAngles()):
                 a, b, c, values = force.getAngleParameters(k)
@@ -1590,20 +1596,20 @@ def mirror_problems(system, atoms):
             if ycomp:
                 out.append(f"{ycomp} multipoles with y components (dipole y, quadrupole xy / yz)")
         elif isinstance(force, mm.CustomCompoundBondForce):
-            name = name if not name or name.endswith("Force") else name + "Force"
-            if name in EVEN_COMPOUND:
+            known = amoeba_force_name(force)
+            if known in EVEN_COMPOUND:
                 continue
             names = [force.getPerBondParameterName(j) for j in range(force.getNumPerBondParameters())]
             phases = [j for j, n in enumerate(names) if n.startswith("phase")]
             bad = 0
             for k in range(force.getNumBonds()):
                 particles, values = force.getBondParameters(k)
-                if touches(particles) and (name not in PHASED_COMPOUND or not phases
+                if touches(particles) and (known not in PHASED_COMPOUND or not phases
                                            or not all(_even_phase(values[j]) for j in phases)):
                     bad += 1
             if bad:
                 out.append(f"{bad} {name or kind} terms" + (" with a phase other than 0 or 180 degrees"
-                                                             if name in PHASED_COMPOUND else " of an unknown form"))
+                                                             if known in PHASED_COMPOUND else " of an unknown form"))
         else:
             out.append(f"a {kind} ({name}), a force whose mirror symmetry is not checked here")
     return out
