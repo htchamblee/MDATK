@@ -36,8 +36,8 @@ STAMP = "20261205-1400"
 TOOL = TOOLS["openmm-md"]
 needs_bash = pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="needs bash")
 REFERENCE = openmm.Platform.getPlatformByName("Reference")
-# tiny systems: a 4 A padding (8 A between periodic images) and an 8 A van der Waals cutoff
-TINY = dict(platform="CPU", threads=1, python=sys.executable, padding=4.0, vdw_cutoff=8.0)
+# tiny systems: a 5 A padding (the smallest; 10 A between periodic images) and an 8 A van der Waals cutoff
+TINY = dict(platform="CPU", threads=1, python=sys.executable, padding=5.0, vdw_cutoff=8.0)
 # amoebabio18.prm (TinkerTools/tinker, release branch): the AMOEBA03 water's lines, as written there
 AMOEBA03_PRM = """\
 atom        349   90    O     "AMOEBA Water O"               8    15.999    2
@@ -75,7 +75,9 @@ def write(path, text):
 def write_plan(tmp_path, files, stages, **settings):
     s = dict(TINY, source="amoeba", stages=stages)
     s.update(settings)
-    node = PlanNode(id="o", tool="openmm-md", step=2, settings=TOOL.normalise(s), files=files)
+    bad = []
+    node = PlanNode(id="o", tool="openmm-md", step=2, settings=TOOL.normalise(s, bad), files=files)
+    assert not bad, bad  # (a value out of range would fall back to its default unseen)
     plan = Plan(WorkflowParams(project_name="amo", stamp=STAMP, nodes=[node]), str(tmp_path / "plan"))
     errors = [i for i in plan.steps["o"].issues if i.level == "error"]
     assert not errors, errors
@@ -127,7 +129,7 @@ def test_an_l_strand_runs_every_stage_kind_and_keeps_its_names_and_hands(tmp_pat
     assert bash(folder / f"amo_02_openmm-prod_{STAMP}.sh").returncode == 0
     assert bash(main).returncode == 0
     setup = open(name(folder, "setup", "out")).read()
-    assert "nucleotides 2 (0 D, 2 L)" in setup and "solvated: octahedron box, 4 A from the solute" in setup
+    assert "nucleotides 2 (0 D, 2 L)" in setup and "solvated: octahedron box, 5 A from the solute" in setup
     assert "mirror check: passed for 2 L nucleotides" in setup and "net charge: +0.0000 e" in setup
     assert "MDATK-OpenMM energy AmoebaMultipoleForce:" in setup and setup.rstrip().endswith(H.FINISHED)
     for tag in ("min1", "heat", "eq", "prod-001", "prod-002"):
@@ -145,7 +147,7 @@ def test_an_l_strand_runs_every_stage_kind_and_keeps_its_names_and_hands(tmp_pat
     # the system PDB and the final PDB keep the L names (Amber's LG5 / LC3) and the hands
     system, final = name(folder, "system", "pdb"), name(folder, "final", "pdb")
     assert hands(system) == [("LG5", "L"), ("LC3", "L")] and hands(final) == [("LG5", "L"), ("LC3", "L")]
-    names = {ln[12:16].strip() for ln in open(system) if ln.startswith("ATOM")}
+    names = {ln[12:16].strip() for ln in open(system) if ln.startswith(("ATOM", "HETATM"))}
     assert {"HO5'", "HO3'", "H5''", "OP1"} <= names  # MDATK's atom names, not OpenMM's
     dry = app.PDBFile(name(folder, "dry", "pdb"))
     assert {r.name for r in dry.topology.residues()} == {"LG5", "LC3"}
@@ -157,7 +159,7 @@ def test_an_l_strand_runs_every_stage_kind_and_keeps_its_names_and_hands(tmp_pat
         u = load_universe(system, dcds)
     assert len(u.trajectory) == 4 and u.atoms.n_atoms == len(list(app.PDBFile(system).topology.atoms()))
     assert u.trajectory.dt == pytest.approx(0.003, rel=1e-3) and 15 < u.dimensions[0] < 40
-    assert list(u.select_atoms("nucleic").residues.resnames) == ["LG5", "LC3"]
+    assert list(u.residues.resnames[:2]) == ["LG5", "LC3"]  # (the solute first, under its own names)
     from mdatk.pipeline import Pipeline
     from mdatk.progress import Reporter
     p = Project()

@@ -88,7 +88,12 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 - **OpenMM in RNAdo**: the new step *OpenMM · MD stages* runs the MD stages with OpenMM on the Amber build's
   topology, with everything the build applied (OL3 + CP, NBfix19 / 0BPh, L-RNA types, Mg²⁺ models, HMR,
   four-site waters), the Amber MD step's stages and checks, restraints, resume, the separate production script
-  and cluster jobs. See [OpenMM MD stages](#openmm-md-stages). AMOEBA follows as a second system source.
+  and cluster jobs. See [OpenMM MD stages](#openmm-md-stages).
+- **AMOEBA in the OpenMM step**: a second system source, the polarisable AMOEBA force field (OpenMM's
+  amoeba2018.xml, AMOEBA03 water; AMOEBA14 as an option) on a PDB with every hydrogen, solvated by the step in a
+  truncated octahedron with NaCl and optional Mg²⁺; mutual polarisation, 7 / 12 Å cutoffs, 1 fs (2 fs with
+  multiple time stepping). L-RNA runs on the D templates, which the step checks are mirror-symmetric, and keeps
+  its names in every output. See [AMOEBA (polarisable)](#amoeba-polarisable).
 
 ### Also new in 0.1.3
 
@@ -1049,8 +1054,8 @@ profiles…* (kept in `~/.config/mdatk/clusters.toml`, for every project on this
   {file}`, `qsub -N …`, `bsub -J … <`);
 - the *Run speeds*: GPU, atoms, time step and seconds/ns of finished pmemd.cuda runs, read from their `.out` files,
   and of finished GPU runs (CUDA / OpenCL) of the OpenMM step, read from the `MDATK-OpenMM` lines of their `.out`
-  logs; each speed records its engine (shown as *(OpenMM)* in the list), as one GPU runs pmemd.cuda and OpenMM at
-  different speeds (*Learn from runs…*, `mdatk cluster learn PROFILE FOLDER…`, and *Write cluster jobs*, below).
+  logs; each speed records its engine (shown as *(OpenMM)* or, for an AMOEBA system, *(OpenMM AMOEBA)* in the
+  list), as one GPU runs pmemd.cuda, OpenMM and OpenMM with AMOEBA at very different speeds (*Learn from runs…*, `mdatk cluster learn PROFILE FOLDER…`, and *Write cluster jobs*, below).
 
 **The wall time** of an Amber pmemd.cuda job, or of an OpenMM job on CUDA / OpenCL, is estimated when its job file
 is written: the ns of the stages the job runs (each stage's `nstlim` × segments × `dt`) times the seconds/ns of the
@@ -1323,7 +1328,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 | **Amber · helix restraints** | DISANG file of the hydrogen bonds of every base pair (G–C ×3, A–U ×2, optional G·U), found by residue number and atom name in the final topology | written directly when the topology exists, otherwise by a small Python script (no ParmEd needed) the step runs |
 | **Amber · MD stages** | one mdin per stage and the run scripts | see below and [Amber MD stages](#amber-md-stages) |
 | **GROMACS · MD** | ParmEd (or acpype) conversion, RNA position restraints, mdp files, grompp / mdrun scripts | 2024+ (workstation) or 2023.3 (cluster module `GROMACS/2023.3-CUDA-11.8.0`) |
-| **OpenMM · MD stages** | a run helper (needs only Python with OpenMM), the sander mdin of the energy check, the main and production scripts | OpenMM reads the Amber build's parm7 itself: nothing is converted; see [OpenMM MD stages](#openmm-md-stages) |
+| **OpenMM · MD stages** | a run helper (needs only Python with OpenMM), the sander mdin of the energy check, the main and production scripts | OpenMM reads the Amber build's parm7 itself: nothing is converted; or the AMOEBA force field on a PDB, solvated by the helper; see [OpenMM MD stages](#openmm-md-stages) |
 | **VMD** | Tcl script + start script | one representation per residue group in the MDATK colours (chain groups keep to their chain), bases as licorice, Mg²⁺ spheres, frame alignment, smoothing, snapshot or movie (Tachyon + ffmpeg) |
 | **Structure builder (MDATK)** | a script calling `python3 -m mdatk build` (the step's *Python*; from the Linux AppImage, the AppImage itself): ideal A-form RNA or B-form DNA helix (D or L), a D/L chimera of such helices, base mutations with compensatory partners, or a rigid-body fit into a map | the PDB tells the steps it feeds its hand (D, L, or mixed for a chimera of both) and whether it has L-RNA; see [Structure builder](#structure-builder) and [D/L chimeras](#dl-chimeras) |
 | **Restraint dictionaries · acedrg / eLBOW** | per residue code a SMILES file, the acedrg or phenix.elbow call and MDATK's renaming to the model's atom names | L-RNA 5'/3' variants (0A5, 0G3 …) for Coot and Phenix; see [Restraint dictionaries](#restraint-dictionaries-for-l-rna-coot--phenix) |
@@ -1717,9 +1722,10 @@ amber-md … --set stages.4.separate=yes --set stages.5.dry=prod5 --set waiting_
 
 *OpenMM · MD stages* (`openmm-md`, category *OpenMM*) runs the same protocol as *Amber · MD stages* with OpenMM,
 on the topology and coordinates of the Amber build (or of an Amber / OpenMM MD step: its *Topology* and *Final
-restart*). Its *System* section says where the system comes from; its one choice is *Amber topology (parm7 +
-rst7)*: OpenMM's `AmberPrmtopFile` reads the parm7 itself, so nothing is converted and everything the Amber build
-applies is kept (fixed-charge force fields; a polarisable AMOEBA system is planned as a second choice):
+restart*). Its *System* section says where the system comes from: *Amber topology (parm7 + rst7)*, the
+default, or the polarisable AMOEBA force field on a PDB (see [AMOEBA (polarisable)](#amoeba-polarisable)). With the
+Amber topology OpenMM's `AmberPrmtopFile` reads the parm7 itself, so nothing is converted and everything the Amber
+build applies is kept (fixed-charge force fields):
 
 | In the parm7 | In OpenMM (checked with OpenMM 8.6.1) |
 |---|---|
@@ -1814,6 +1820,115 @@ ParmEd 4.3, given Amber types and water names; `tests/data/openmm`) ran every st
 scripts, including a killed and resumed production run; the helper's masks were compared with MDAnalysis
 selections on the demo topology; NBfix and 12-6-4 pairs were checked against hand sums, a TIP4P-Ew box written as
 tleap writes it against OpenMM's virtual sites, and an HMR topology at 4 fs.
+
+#### AMOEBA (polarisable)
+
+*System from: AMOEBA (polarisable multipoles, amoeba2018) from a PDB* builds the system in the step itself, with
+OpenMM's `amoeba2018.xml` (converted by OpenMM from Tinker's `amoebabio18.prm`: the AMOEBA nucleic acids of Zhang
+et al. 2018, the proteins of Shi et al. 2013, AMOEBA03 water and ions). Its inputs are then *Structure (PDB)*, an
+optional *Starting state (OpenMM XML)* and the optional *Restraints (DISANG)*; the *AMOEBA* section holds its
+settings. AMOEBA is roughly an order of magnitude slower than fixed-charge MD of the same system (the planner says
+so); the CPU and Reference platforms compute it with OpenMM's single-threaded reference code and are for tests only
+(a warning).
+
+**The setup** (`python3 <helper> setup`, first in the script that runs the first stage; a finished setup is
+skipped when the script runs again) reads the structure, checks it, solvates it and writes
+`…_system_….pdb` (the topology of every run) and `…_setup_….xml` (the starting coordinates), and logs every step
+in `…_setup_….out`:
+
+- **Names.** The nucleotides of every MDATK name scheme (A/C/G/U, Amber's A5 …, RA …; L-RNA 0A/0C/0G/0U, LA …,
+  with their 5'/3' variants; DNA DA …, T; L-DNA 0DA, LDA) are read under OpenMM's standard names, so that
+  OpenMM's `PDBFile` makes their bonds and the AMOEBA templates (RA5 / RA / RA3 / RAN by the atoms: 5'-OH and
+  3'-OH ends) match; the original residue and atom names are put back for every output (the system PDB, the
+  final and dry PDBs keep the input's names, chain ids and residue numbers), so MDATK still knows which residues
+  are L.
+- **Hydrogens are required.** AMOEBA needs every hydrogen, and the step does not add them: OpenMM's
+  `Modeller.addHydrogens` cannot use `amoeba2018.xml` at all (it stops with *Invalid nonbonded method for
+  AmoebaMultipoleForce*, as it minimises the new hydrogens without a box), and adding them with another force
+  field's templates (amber14, checked) places the prochiral H5'/H5'' of L sugars under the D names. MDATK's
+  structure builder writes every hydrogen with *Hydrogens*, for D and L alike; the planner refuses a builder step
+  without it, and a PDB on disk whose residues have none.
+- **Refused, with the residue named:** N3-protonated cytidines CH (the C+ of G·C+ Hoogsteen pairs built with
+  hydrogens: no template, refused for now), D/L chimeras (LINK records of 3'-3' / 5'-5' junctions, D and L
+  nucleotides in one chain: out of scope for now), 5'-phosphates (amoeba2018's 5' ends are 5'-OH) and any residue
+  no AMOEBA template matches. Separate D and L chains (an L aptamer and a D target) are fine.
+- **L-RNA** uses the D templates, which describe the mirror image exactly: no RNA multipole of amoeba2018 has a
+  chirality (y-axis) atom or a y component (the dipole's y, the quadrupole's xy and yz change sign in a mirrored
+  local frame), every RNA torsion (also of the stretch- and angle-torsion terms) has a phase of 0 or 180°, and no
+  torsion-torsion term involves RNA. The setup and every run check these conditions on the parameters of the L
+  residues present and stop with the reasons if they do not hold (another parameter set). Checked here: a 6-nt
+  strand and its mirror image with L names, through the helper's own system building (no cutoff, mutual
+  polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
+  kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
+  assignment) after minimisation and MD.
+- **Solvation** (*Solvate and add ions*, on by default) with OpenMM's `Modeller.addSolvent`: a truncated
+  octahedron by default (cube and rhombic dodecahedron as options), *Padding* 13 Å from the solute (its bounding
+  sphere) to the box faces, as tleap's buffer (OpenMM's own padding is the distance between periodic images, twice
+  this), NaCl (or KCl) at 0.1 M ionic strength plus neutralising ions (Zhang et al. 2018). The water is placed as
+  OpenMM's TIP3P box and takes the AMOEBA geometry in the first minimisation. *Mg²⁺ ions* (default 0) replace
+  waters chosen at random (*seed* 1: the same seed, the same places) at least *Mg²⁺ / Cl⁻ from the solute* (6 Å)
+  from every solute atom and *from other ions* (6 Å) from every ion, each with two Cl⁻ placed the same way, with
+  amoeba2018's Mg²⁺ and Cl⁻; the log gives the nearest solute atom and ion. The setup checks the box against the
+  cutoffs (OpenMM takes at most half the box's smallest width), and the planner does too when the PDB exists.
+  Without solvation the structure must be a solvated system with its box: the *System* PDB of another AMOEBA step.
+- the energy of every force of the starting coordinates (the AMOEBA counterpart of the energy check; there is no
+  sander comparison).
+
+| AMOEBA setting | Default | |
+|---|---|---|
+| *Water* | AMOEBA03 | the water of amoeba2018.xml (Ren & Ponder 2003; checked: O R0 3.405 Å, ε 0.110 kcal/mol, H reduction 0.91, O charge −0.51966); *AMOEBA14* (Laury et al. 2015) as an option: the parameters of Tinker's `params/water14.prm`, converted as OpenMM converted AMOEBA03 (the same conversion of amoebabio18's AMOEBA03 lines gives amoeba2018.xml's water to 1e-9; a test checks every value against Laury's Table 1), with a warning: the ions and the nucleic acids were parametrised with AMOEBA03 |
+| *Polarisation* | mutual | the induced dipoles iterated until their RMS change falls below *Induced-dipole convergence*, 1e-5 Debye (OpenMM's `mutualInducedTargetEpsilon`; 1e-5 is its default, Tinker's `polar-eps` default is 1e-6); *Extrapolated* (OpenMM's OPT) as an option, with a warning (an approximation of the mutual dipoles) |
+| *Electrostatics cutoff* / *van der Waals cutoff* | 7 Å / 12 Å | PME for the multipoles (*Ewald error tolerance* 1e-4, OpenMM's default for AMOEBA); the buffered 14-7 van der Waals terms tapered over their last 10 % with the long-range correction (Zhang et al. 2018: 7.0 and 12.0 Å) |
+| constraints | none | flexible water, as AMOEBA is parametrised: the stages' *Constrain bonds to hydrogen* and `tol` are not used (a note) |
+| *Multiple time stepping (2 fs)* | off | see time steps |
+
+**Time steps.** Without constraints AMOEBA runs at 1 fs: an MD stage takes `dt` 0.001 ps (Langevin middle
+integrator, friction `gamma_ln`, 1/ps by default). `dt` 0.002 ps is refused unless *Multiple time stepping* is on;
+then it runs OpenMM's `MTSLangevinIntegrator` (BAOAB-RESPA): the multipole and van der Waals forces once per 2 fs
+step, the valence terms (bonds, angles, torsions, flexible water) and the restraints every *Inner time step*
+(0.5 fs by default; 1 and 0.25 fs as options). Above 2 fs is refused. The fixed-charge rules (2 fs with constraints,
+HMR above 2.5 fs) do not apply. The stage templates are the fixed-charge path's, with `dt` 0.002: set 0.001 in the
+MD stages after choosing AMOEBA (the planner points to each), or turn on multiple time stepping. The Monte Carlo
+barostat moves every `mcbarint` steps (25), and the planner warns about anisotropic scaling of an octahedron or a
+dodecahedron.
+
+**Restraints.** Positional restraints take an Amber mask evaluated on the system PDB: residue names as written
+(L names included), atom names, elements (`@/P`), numbers; atom types (`@%`) are refused (the PDB has none). An
+empty mask restrains `!:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+` (water and ions by OpenMM's and Amber's names), and the
+default strip mask of the dry PDB stands for `:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+`. The helix distance restraints of
+*Amber · helix restraints* name the atoms of the Amber topology by number, which an AMOEBA system does not share;
+the step finds them instead by the residue numbers and atom names of the comment the restraint step writes before
+each restraint (`# 1 N1 -- 8 N3`), the residues counted in the order of the structure (the Amber topology the
+restraints come from must list the solute residues in that order, as an Amber build of the same PDB does). A
+DISANG file without these comments is refused, by the planner when the file exists.
+
+**Files and outputs.** `…_setup_….out`, `…_system_….pdb` and `…_setup_….xml` besides the runs' `.out`, `.dcd`,
+`.xml` (no `.rst7`: there is no parm7 to go with it) and `.chk` files, `…_final_….pdb` and `…_dry_….pdb`. The
+outputs are *System (PDB)* (the solvated system with the structure's names and its box: the topology of the
+trajectory for MDATK's analysis, its loader reads PDB + DCD, and the VMD step; the energy analysis finds no
+partial charges in a PDB), *Final state (OpenMM XML)* (positions, velocities, box), *Final structure (PDB)*,
+*Trajectory (DCD)* and *Dry final PDB*; the dry, imaged trajectory (cpptraj with the parm7) is not offered.
+Another AMOEBA step continues the run with *Solvate and add ions* off, the *System* as its *Structure* and the
+*Final state* as its *Starting state*; an Amber MD step cannot take the state.
+
+**Cluster jobs.** The runs' logs say `MDATK-OpenMM system: AMOEBA`, and their GPU speeds are learnt as a separate
+engine (*openmm-amoeba*, shown as *(OpenMM AMOEBA)*) and used only for AMOEBA jobs, whose atoms come from the
+system PDB once the setup has run.
+
+**What was tested here.** OpenMM 8.6.1 (pip; CPU and Reference platforms only, so no GPU speeds): 2-nt L strands
+and a 2-bp L duplex built by MDATK with hydrogens, solvated with a 5 Å padding (845 atoms in the octahedron, 3175
+for the duplex in a cube; the CPU platform took about 0.3-0.5 s per 1 fs step of the strand and 5 s per 2 fs MTS
+step of the duplex; the strand with the default 13 Å padding has 10535 atoms and took 30 s per step), ran setup, minimisation, heating with a ramp, NPT and production
+segments through the generated scripts in an octahedron and a cube, at 1 fs and at 2 fs with multiple time stepping,
+with one Mg²⁺ placed, helix restraints from the DISANG comments, a killed and resumed production run and a second
+step continuing the state; the analysis pipeline ran on the system PDB and the DCD. Multiple time stepping was checked on a 3-nt
+strand in about 570 AMOEBA03 waters (1814 atoms, 9 Å van der Waals cutoff) over 1.5 ps of NVT Langevin dynamics
+from the same coordinates (300 K velocities on a structure not yet equilibrated): 1 fs Langevin middle, and 2 fs MTS
+with inner steps of 1, 0.5 and 0.25 fs, all stayed bounded with the temperature relaxing towards 300 K (283-293 K
+on average over the second half, ±5-7 K, none above 304 K) and the same potential energy within its fluctuations
+(−5714 ± 21 kcal/mol at 1 fs, −5710 to −5730 ± 27-35 with MTS). These are short runs on one small system; the
+reference code gives no speed-up on the CPU (about 0.8 s of wall time per simulated fs either way), so the GPU speed-up of
+MTS, and longer stability, are still to be measured on a GPU.
 
 ### FARFAR2 decoys: scores, run audit and frames
 
@@ -3530,7 +3645,7 @@ MDATK_TEST_AMBERHOME=$AMBERHOME python -m pytest tests/test_workflow_integration
 
 Run the suite with the Python MDATK is installed in (`python` in the venv; for example `xvfb-run -a
 python3.12 -m pytest` with a system Python 3.12). Without a display the GUI tests (both windows) are
-skipped, and tests that need cpptraj, AmberTools, GROMACS or OpenMM (`tests/test_openmm_run.py`) are skipped
+skipped, and tests that need cpptraj, AmberTools, GROMACS or OpenMM (`tests/test_openmm_run.py`, `tests/test_openmm_amoeba_run.py`) are skipped
 without them.
 
 - **Optional AmberTools tests.** `MDATK_TEST_AMBERHOME` names an AmberTools installation:
