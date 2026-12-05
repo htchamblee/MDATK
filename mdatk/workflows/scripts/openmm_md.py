@@ -1,4 +1,4 @@
-"""OpenMM MD stages on an Amber topology - the run helper of MDATK's 'OpenMM · MD stages' step.
+"""OpenMM MD stages on an Amber topology or with AMOEBA - the run helper of MDATK's 'OpenMM · MD stages' step.
 
 OpenMM reads the parm7 of the Amber build itself (``AmberPrmtopFile``): every bonded term (the L-RNA
 dihedrals with their own phases, per-dihedral 1-4 scaling), the Lennard-Jones table with its off-diagonal
@@ -7,8 +7,19 @@ coefficients (``LENNARD_JONES_CCOEF``), the masses as written (HMR) and the extr
 waters (virtual sites).  Nothing is converted.  The machine that runs this script needs Python 3 with
 OpenMM (and NumPy, which OpenMM needs); MDATK, ParmEd and MDAnalysis are not used.
 
+With the AMOEBA source (SETTINGS['source'] 'amoeba') the system is OpenMM's amoeba2018.xml on a PDB: the
+nucleotides are read under OpenMM's standard names (L residues under the D names, whose parameters describe the
+mirror image exactly when no term depends on the hand: checked on the L residues' parameters, ``mirror_problems``)
+and written back under their own; the 'setup' command solvates the structure and writes the system PDB every run
+reads.  AMOEBA14 water replaces amoeba2018's AMOEBA03 parameters with those of Tinker's water14.prm
+(``set_water``).  Runs are flexible (no constraints) at 1 fs, or at 2 fs with OpenMM's MTSLangevinIntegrator.
+
 Commands (the step's scripts call them; SETTINGS below holds every run):
 
+``setup``
+    (AMOEBA) the system: the structure checked (templates, hydrogens, CH, D/L chimeras, the L residues' mirror
+    symmetry), solvated (water, NaCl / KCl, Mg2+ in place of waters), the box checked against the cutoffs, the
+    energy of every force logged; writes the system PDB and the starting state.
 ``run TAG``
     runs (or, after an interruption, continues from its checkpoint) the stage run TAG: a minimisation
     (L-BFGS) or MD with a Langevin middle integrator, optionally at constant pressure (Monte Carlo
@@ -16,8 +27,8 @@ Commands (the step's scripts call them; SETTINGS below holds every run):
     distance restraints of a DISANG file (Amber's flat-bottom potential, a ``CustomBondForce``).  It
     writes the run's log (``.out``, parseable ``MDATK-OpenMM`` lines: platform, device, atoms, time step,
     speed), DCD frames, a checkpoint, the final OpenMM state (``.xml``) and the final coordinates as an
-    Amber restart (``.rst7``, with velocities and box).
-``energy``
+    Amber restart (``.rst7``, with velocities and box; not for AMOEBA).
+``energy`` (Amber topology)
     single-point energies of the input coordinates by force group, and the terms sander prints (BOND,
     ANGLE, DIHED, VDW incl. 1-4, ELECT incl. 1-4), without constraints and long-range corrections.
 ``compare SANDER.mdout``
@@ -1209,7 +1220,7 @@ def _run(cfg, run, log, resuming):
         if run["seed"] is not None and run["seed"] >= 0:
             baro.setRandomNumberSeed(run["seed"])
         system.addForce(baro)
-    groups = amoeba_groups(system) if amoeba else force_groups(system)
+    groups = amoeba_groups(system, md and dt > 0.0010001) if amoeba else force_groups(system)
     integration = ""
     if md:
         start_t = run["tempi"] if run["ramp"] else temp0
@@ -1444,7 +1455,8 @@ def water_parameters(tinker):
         out[el] = {"mass": t["mass"], "charge": q, "dipole": [x * BOHR_NM for x in (dx, dy, dz)],
                    "quadrupole": [x * f2 for x in (qxx, qyx, qzx, qyx, qyy, qzy, qzx, qzy, qzz)],
                    "polarity": polarity, "thole": thole, "damping": polarity ** (1.0 / 6.0),
-                   "sigma": t["radius"] / 2.0 / 10.0, "epsilon": t["epsilon"] * KCAL, "reduction": t["reduction"]}
+                   "sigma": t["radius"] / 2.0 / 10.0, "epsilon": t["epsilon"] * KCAL,
+                   "reduction": t["reduction"] or 1.0}  # (no reduction: the site on the atom, as OpenMM writes it)
     k, r0 = tinker["bond"]
     out["bond"] = (r0 / 10.0, k * KCAL * 100.0)
     k, theta0 = tinker["angle"]
@@ -1794,17 +1806,22 @@ def check_mirror(system, topology, residues):
     return sum(1 for info in residues if info["nucleotide"] and info["hand"] == "L")
 
 
-def amoeba_groups(system):
+def amoeba_groups(system, slow_together=False):
     """Force groups of an AMOEBA system (valence 0, van der Waals 1, multipoles 2, restraints 3 / 4); returns
-    [(group, label)] of the groups used."""
+    [(group, label)] of the groups used.  ``slow_together``: the van der Waals forces in the multipoles' group (for
+    multiple time stepping: the integrator evaluates both at once, where two groups make it evaluate one of them
+    twice per step)."""
     used = set()
     for force in system.getForces():
         kind, name = type(force).__name__, force.getName()
-        g = {"AmoebaMultipoleForce": G_MULTIPOLE, "AmoebaVdwForce": G_VDW}.get(
+        g = {"AmoebaMultipoleForce": G_MULTIPOLE, "AmoebaVdwForce": G_MULTIPOLE if slow_together else G_VDW}.get(
             kind, {"PositionalRestraints": G_POSRES, "DistanceRestraints": G_DISTRES}.get(name, G_VALENCE))
         force.setForceGroup(g)
         used.add(g)
-    return [(g, GROUP_LABELS[g]) for g in sorted(used)]
+    labels = dict(GROUP_LABELS)
+    if slow_together:
+        labels[G_MULTIPOLE] = "AmoebaMultipoleForce + AmoebaVdwForce"
+    return [(g, labels[g]) for g in sorted(used)]
 
 
 def set_temperature(integrator, kelvin):
