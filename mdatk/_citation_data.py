@@ -3,7 +3,8 @@
 Every reference records in ``verified`` where its details were checked: ``pdf:<file>`` (text of the
 article itself), ``ref-list:<file>`` (the reference list of one of those articles), ``repo:<url>``
 (the project's own README / CITATION file), ``github-bib:<url>`` (a third-party BibTeX file on
-GitHub), ``web:<url>`` (the article's own page, e.g. its PubMed Central copy) or ``memory``.  Page
+GitHub), ``web:<url>`` (the article's own page, e.g. its PubMed Central copy), ``crossref:<url>`` (the
+DOI's Crossref record: the publisher's metadata) or ``memory``.  Page
 numbers that could not be checked are left out rather than guessed.
 """
 
@@ -1117,6 +1118,29 @@ REFERENCE_DATA = [
         "verified": 'repo:https://github.com/Colvars/colvars (src/colvarmodule_refs.h, Phillips2020, "NAMD engine")',
     },
     {
+        "key": 'eastman2024openmm',
+        "text": (
+            'Eastman P., Galvelis R., Peláez R. P., Abreu C. R. A., Farr S. E., Gallicchio E., Gorenko A., '
+            'Henry M. M., Hu F., Huang J., et al. J. Phys. Chem. B 2024, 128, 109-116. '
+            'doi:10.1021/acs.jpcb.3c06662'
+        ),
+        "bibtex": (
+            '@article{eastman2024openmm,\n  author = {Eastman, P. and Galvelis, R. and Peláez, R. P. and Abreu, '
+            'C. R. A. and Farr, S. E. and Gallicchio, E. and Gorenko, A. and Henry, M. M. and Hu, F. and Huang, '
+            'J. and Krämer, A. and Michel, J. and Mitchell, J. A. and Pande, V. S. and Rodrigues, J. P. G. L. M. '
+            'and Rodriguez-Guerra, J. and Simmonett, A. C. and Singh, S. and Swails, J. and Turner, P. and Wang, '
+            'Y. and Zhang, I. and Chodera, J. D. and De Fabritiis, G. and Markland, T. E.},\n  title = {{OpenMM 8: '
+            'Molecular Dynamics Simulation with Machine Learning Potentials}},\n  journal = {The Journal of '
+            'Physical Chemistry B},\n  year = {2024},\n  volume = {128},\n  number = {1},\n  pages = '
+            '{109--116},\n  doi = {10.1021/acs.jpcb.3c06662}\n}'
+        ),
+        "doi": '10.1021/acs.jpcb.3c06662',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/acs.jpcb.3c06662 (title, authors in order, '
+                     'journal, volume 128, issue 1, pages 109-116, issued 2024-01-11 in print, 2023-12-28 online); '
+                     'the paper itself not read'),
+    },
+    {
         "key": 'trabuco2008mdff',
         "text": (
             'Trabuco L. G., Villa E., Mitra K., Frank J., Schulten K. Structure 2008, 16, 673-683. '
@@ -1877,6 +1901,12 @@ RESOURCE_DATA = [
         "name": 'NAMD',
         "keys": ['phillips2020namd'],
         "note": 'Runs the MDFF stages, reading the Amber topology natively.',
+    },
+    {
+        "id": 'openmm',
+        "name": 'OpenMM',
+        "keys": ['eastman2024openmm'],
+        "note": 'Runs the MD stages of the OpenMM step, reading the Amber topology with its AmberPrmtopFile.',
     },
     {
         "id": 'mdff',

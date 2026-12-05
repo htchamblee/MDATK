@@ -211,13 +211,14 @@ def _add_queue_and_time(plan: JobPlan, s, ctx, tool) -> None:
     queues = sorted(profile.queues, key=lambda q: q.max_hours)
     est = None
     if work is None:
-        why = "MDATK estimates the wall time of Amber pmemd.cuda steps only"
+        why = "MDATK estimates the wall time of Amber pmemd.cuda and OpenMM GPU (CUDA / OpenCL) steps only"
     elif atoms is None:
         why = ("the system's atoms are not known until its topology exists (the build has run): the job file is "
                "written again when the step waits for its separate script, or with Write cluster jobs")
     else:
         est = clusters.estimate(profile, atoms, *work)
-        why = "" if est else (f"no earlier run on the profile's GPU{' (' + profile.gpu + ')' if profile.gpu else ''}"
+        engine = "OpenMM " if len(work) > 2 and work[2] == "openmm" else ""
+        why = "" if est else (f"no earlier {engine}run on the profile's GPU{' (' + profile.gpu + ')' if profile.gpu else ''}"
                               f" to take the speed from: Cluster profiles… > Learn from runs, or a finished run "
                               f"of this plan (Write cluster jobs learns from it)")
     if est is None:
