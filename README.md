@@ -1773,10 +1773,19 @@ counts its atoms when the topology exists.
 
 **Engine.** *Platform* CUDA (default), OpenCL, CPU or Reference (tests); *Precision* mixed (default), single or
 double; *GPU (CUDA_VISIBLE_DEVICES)* exported by the scripts; *OpenMM device index* among the visible GPUs (`0,1`
-runs on two); CPU threads; the *Python* that has OpenMM. The *Environment* section loads it (`module load
-OpenMM/…-CUDA-…` on a cluster, `conda activate …` on a workstation); a script that runs anything with OpenMM first
+runs on two); CPU threads; the *Python* that has OpenMM. The *Environment* section loads it (on a cluster a
+module, on a workstation `conda activate …`); a script that runs anything with OpenMM first
 checks that this Python imports `openmm` (a main script that only waits for its separately run stages needs no
 OpenMM where it runs). RNAdo's GPU budget counts one core and the GPUs the step uses.
+
+On TAMU HPRC's Grace, OpenMM is a CUDA module that needs its toolchain loaded first:
+
+```
+module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0
+```
+
+The *Dry, imaged production trajectory* also needs cpptraj where the main script runs (on Grace, from the
+AmberTools 24 module). The run helper was tested with OpenMM 8.3.1, Grace's version, and 8.6.1, on CPU.
 
 **Files.** The step writes `<project>_<NN>_openmm_<stamp>.py`, the run helper (OpenMM and NumPy are all it
 needs), `…_openmm-md_….sh` (the main script), `…_openmm-prod_….sh` (the production stages, run separately, e.g.

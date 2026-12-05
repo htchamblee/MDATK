@@ -1388,6 +1388,7 @@ polarize      2               0.5390     0.3900      1
 EVEN_COMPOUND = ("AmoebaInPlaneAngleForce", "AmoebaOutOfPlaneBendForce", "AmoebaPiTorsionForce",
                  "AmoebaStretchBendForce")
 PHASED_COMPOUND = ("AmoebaStretchTorsionForce", "AmoebaAngleTorsionForce")  # 1 + cos(n phi + phase)
+# (OpenMM 8.3 names these forces without the "Force": AmoebaPiTorsion, ...; the same energy expressions)
 
 
 def tinker_water(text):
@@ -1589,6 +1590,7 @@ def mirror_problems(system, atoms):
             if ycomp:
                 out.append(f"{ycomp} multipoles with y components (dipole y, quadrupole xy / yz)")
         elif isinstance(force, mm.CustomCompoundBondForce):
+            name = name if not name or name.endswith("Force") else name + "Force"
             if name in EVEN_COMPOUND:
                 continue
             names = [force.getPerBondParameterName(j) for j in range(force.getNumPerBondParameters())]
@@ -1692,6 +1694,32 @@ def _min_distance(point, others, box):
         return float("inf")
     d = _reduce(np.asarray(others, dtype=float) - np.asarray(point, dtype=float), box)
     return float(np.sqrt((d * d).sum(1)).min())
+
+
+# places water and ions where OpenMM's Modeller cannot use the AMOEBA force field for it (OpenMM 8.3 and older
+# look for a NonbondedForce): the solute's charge and van der Waals radii only, never the simulated system
+PLACEMENT_FORCEFIELD = ("amber14-all.xml", "amber14/tip3p.xml")
+
+
+def add_solvent(modeller, forcefield, kw, log):
+    """Modeller.addSolvent with the AMOEBA force field, or, where this OpenMM cannot place water with it, with
+    the fixed-charge PLACEMENT_FORCEFIELD (the same integer charges of the nucleotides and ions; the box, the
+    water and the ions are then built as with AMOEBA and the system itself is AMOEBA's)."""
+    _mm, app, _unit = _openmm()
+    try:
+        modeller.addSolvent(forcefield, **kw)
+        return
+    except ValueError as exc:
+        if "NonbondedForce" not in str(exc):
+            raise RunError(f"OpenMM cannot solvate the structure: {exc}") from None
+    log_line(log, f"{TAG} note: this OpenMM places water and ions only with a fixed-charge force field: "
+                  f"{' + '.join(PLACEMENT_FORCEFIELD)} gives the solute's charge and size for the placement (the "
+                  "system is AMOEBA's)")
+    try:
+        modeller.addSolvent(app.ForceField(*PLACEMENT_FORCEFIELD), **kw)
+    except ValueError as exc:
+        raise RunError(f"OpenMM cannot solvate the structure (placement with {' + '.join(PLACEMENT_FORCEFIELD)}): "
+                       f"{exc}") from None
 
 
 def place_magnesium(modeller, n_solute, a, log):
@@ -1930,9 +1958,10 @@ def _setup(cfg, a, log):
         n_solute = topology.getNumAtoms()
         modeller = app.Modeller(topology, positions)
         positive, negative = SALTS[a["salt"]]
-        modeller.addSolvent(forcefield, model="tip3p", padding=2.0 * a["padding"] / 10.0 * unit.nanometer,
-                            boxShape=a["box_shape"], positiveIon=positive, negativeIon=negative,
-                            ionicStrength=a["ionic_strength"] * unit.molar, neutralize=a["neutralize"])
+        add_solvent(modeller, forcefield, dict(
+            model="tip3p", padding=2.0 * a["padding"] / 10.0 * unit.nanometer, boxShape=a["box_shape"],
+            positiveIon=positive, negativeIon=negative, ionicStrength=a["ionic_strength"] * unit.molar,
+            neutralize=a["neutralize"]), log)
         names = [r.name for r in modeller.topology.residues()]
         log_line(log, f"{TAG} solvated: {a['box_shape']} box, {a['padding']:g} A from the solute (its bounding "
                       f"sphere) to the box faces, {names.count('HOH')} waters, {names.count('NA')} Na+, "

@@ -346,11 +346,57 @@ def test_parameters_that_are_not_mirror_symmetric_are_refused(strands):
     assert H.check_mirror(system, pdb.topology, [dict(r, hand="D") for r in residues]) == 0
 
 
+def test_the_mirror_check_knows_the_force_names_of_openmm_8_3(strands):
+    """OpenMM 8.3 (Grace's module) names the AMOEBA valence forces without "Force" (AmoebaPiTorsion, ...), with
+    the same energy expressions: the check treats both names alike and still refuses an unknown one."""
+    pdb, _atoms, residues, _links = H.load_structure(strands["L"], strands["L"])
+    _ff, system = H.amoeba_system(amoeba_cfg(), pdb.topology)
+    l_atoms = H.l_atoms(pdb.topology, residues)
+    renamed = 0
+    for force in system.getForces():
+        if force.getName().endswith("Force") and force.getName()[:-5] + "Force" in H.EVEN_COMPOUND + H.PHASED_COMPOUND:
+            force.setName(force.getName()[:-5])
+            renamed += 1
+    assert renamed == 6 and H.mirror_problems(system, l_atoms) == []
+    next(f for f in system.getForces() if f.getName() == "AmoebaPiTorsion").setName("SomethingElse")
+    assert H.mirror_problems(system, l_atoms) == ["12 SomethingElse terms of an unknown form"]
+
+
+def test_water_and_ions_are_placed_where_openmm_cannot_place_them_with_amoeba(strands, monkeypatch):
+    """OpenMM 8.3's Modeller.addSolvent looks for a NonbondedForce, which AMOEBA has not: the helper then places
+    water and ions with a fixed-charge force field (the solute's charge and size only), as 8.6 does with
+    AMOEBA itself: the same box and the same ions."""
+    pdb, _atoms, _residues, _links = H.load_structure(strands["D"], strands["D"])
+    ff = app.ForceField(H.AMOEBA_FORCEFIELD)
+    kw = dict(model="tip3p", padding=1.0 * unit.nanometer, boxShape="octahedron", positiveIon="Na+",
+              negativeIon="Cl-", ionicStrength=0.1 * unit.molar, neutralize=True)
+
+    def solvated(fail):
+        original = app.Modeller.addSolvent
+
+        def add(self, forcefield, **k):
+            if fail and forcefield is ff:
+                raise ValueError("The ForceField does not specify a NonbondedForce")
+            return original(self, forcefield, **k)
+        monkeypatch.setattr(app.Modeller, "addSolvent", add)
+        m = app.Modeller(pdb.topology, pdb.positions)
+        H.add_solvent(m, ff, kw, None)
+        monkeypatch.setattr(app.Modeller, "addSolvent", original)
+        names = [r.name for r in m.topology.residues()]
+        return names.count("NA"), names.count("CL"), m.topology.getPeriodicBoxVectors()
+
+    na, cl, box = solvated(False)
+    na2, cl2, box2 = solvated(True)
+    assert (na2 - cl2) == (na - cl) == 4  # the 5-nt strand's charge, neutralised either way
+    assert abs(na2 - na) <= 1 and abs(cl2 - cl) <= 1
+    assert box2 == box
+
+
 # ---------------------------------------------------------------------------------------------- water models
 def water_box(waters=40):
     ff = app.ForceField(H.AMOEBA_FORCEFIELD)
     m = app.Modeller(app.Topology(), [])
-    m.addSolvent(ff, model="tip3p", numAdded=waters)
+    H.add_solvent(m, ff, dict(model="tip3p", numAdded=waters), None)
     return m
 
 

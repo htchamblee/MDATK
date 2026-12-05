@@ -400,7 +400,8 @@ class OpenMMMDTool(Tool):
             Option("dry_mask", "Strip mask (trajectory)", "text", DEFAULT_STRIP,
                    "cpptraj mask removed from the dry production trajectory.", requires=AMBER),
         ]),
-        env_section("module load OpenMM/8.2.0-foss-2023a-CUDA-12.1.1   or   conda activate openmm",
+        env_section("module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0   (Grace)   or   conda activate "
+                    "openmm",
                     [SEPARATE_CONDA]),
         CLUSTER_SECTION,
     ]

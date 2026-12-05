@@ -38,6 +38,8 @@ the notes below.
   the main script runs).
 - Cluster profiles learn OpenMM GPU speeds from the step's logs, kept apart from pmemd.cuda speeds by engine
   (profiles written before read as pmemd.cuda speeds); OpenMM jobs on CUDA / OpenCL get a wall-time estimate.
+- The Environment section's example is Grace's module line (`module load GCC/13.2.0 OpenMPI/4.1.6
+  OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
 ### OpenMM · MD stages: AMOEBA (polarisable)
