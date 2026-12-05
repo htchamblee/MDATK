@@ -91,8 +91,8 @@ STAGE_OPTIONS = [
            "the stage runs at temp0.", minimum=1, maximum=10_000_000_000, requires={"kind": "md", "ramp": True}),
     Option("pres0", "Pressure (pres0)", "float", 1.0, "Reference pressure (bar).", minimum=0.0, maximum=10000.0,
            step=0.1, digits=2, unit="bar", requires={"kind": "md", "ensemble": "npt"}),
-    Option("mcbarint", "Volume moves every (mcbarint)", "int", 100, "Steps between Monte Carlo volume moves "
-           "(Amber's mcbarint).", minimum=1, maximum=100000, requires={"kind": "md", "ensemble": "npt"}),
+    Option("mcbarint", "Volume moves every (mcbarint)", "int", 25, "Steps between Monte Carlo volume moves "
+           "(OpenMM's default 25; Amber's mcbarint defaults to 100).", minimum=1, maximum=100000, requires={"kind": "md", "ensemble": "npt"}),
     Option("ntp", "Pressure scaling (ntp)", "radio", "1", "Isotropic (MonteCarloBarostat) or anisotropic "
            "(MonteCarloAnisotropicBarostat).", choices=[("1", "Isotropic"), ("2", "Anisotropic")],
            requires={"kind": "md", "ensemble": "npt"}),

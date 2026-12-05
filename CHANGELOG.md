@@ -5,12 +5,40 @@ All releases of MDATK, newest first. The dates are those of the version commits.
 the step types of 0.0.7 write with the 0.0.7 output; the intended changes are listed in the test and in
 the notes below.
 
-- [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
+- [0.1.4](#014-unreleased) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
   [0.0.8](#008-2026-10-29) · [0.0.7](#007-2026-10-25) · [0.0.6](#006-2026-10-25) ·
   [0.0.5.1](#0051-2026-10-25) · [0.0.5](#005-2026-10-25) · [0.0.4.1](#0041-2026-10-22) ·
   [0.0.4](#004-2026-10-21) · [0.0.3d](#003d-2026-10-20) · [0.0.3c](#003c-2026-10-18) ·
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
+
+## 0.1.4 (unreleased)
+
+### OpenMM · MD stages (new step type, category OpenMM)
+
+- `openmm-md` runs the MD stages with OpenMM on the Amber build's topology: OpenMM's AmberPrmtopFile reads the
+  parm7 itself, so OL3 + CP types, NBfix19 / 0BPh and microMg / nanoMg pairs (a CustomNonbondedForce with the
+  A / B table), L-RNA types and dihedrals, 12-6-4 C coefficients, four-site waters (virtual sites) and HMR masses
+  are used as built. The System section's one choice is the Amber topology; AMOEBA is planned as a second one.
+- The default stages, templates, values and checks are the Amber MD step's (min1 → min2 → heat → eq → eq-free
+  → prod; 2 fs with HBonds constraints, 4 fs only with HMR): L-BFGS minimisation, Langevin middle integrator,
+  Monte Carlo barostat (volume moves every 25 steps, OpenMM's default; Amber's is 100), PME at the same cutoff.
+  Positional restraints take an Amber mask and restraint_wt; helix distance restraints are read from the DISANG
+  file with Amber's flat-bottom potential.
+- A run helper copied into the step folder needs only Python with OpenMM; it evaluates Amber masks, reads ASCII
+  and NetCDF restarts, writes DCD frames, checkpoints (an interrupted run continues from its last one), the final
+  state, an Amber rst7 with velocities and box, the final PDB and a dry PDB, and logs platform, device, atoms,
+  time step and speed.
+- Platforms CUDA (default), OpenCL, CPU, Reference; precision mixed / single / double; GPU and device index;
+  Environment (module load / conda); separate production script, segments, the waiting exit and the Cluster job
+  section as in the Amber MD step. An optional single-point check logs OpenMM's energy terms and compares them
+  with sander's when sander is found.
+- Outputs: topology, final restart (rst7), final PDB, DCD trajectory (new file kind `dcd`; the MDATK analysis and
+  VMD steps take it), dry PDB, dry topology and dry production trajectory (cpptraj, so AmberTools is needed where
+  the main script runs).
+- Cluster profiles learn OpenMM GPU speeds from the step's logs, kept apart from pmemd.cuda speeds by engine
+  (profiles written before read as pmemd.cuda speeds); OpenMM jobs on CUDA / OpenCL get a wall-time estimate.
+- Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
 ## 0.1.3 (2026-11-28)
 

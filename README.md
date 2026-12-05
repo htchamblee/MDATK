@@ -27,7 +27,7 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ## Contents
 
-- [What's new in 0.1.3](#whats-new-in-013)
+- [What's new in 0.1.4](#whats-new-in-014)
 - [Installation](#installation)
   - [Stand-alone downloads (no Python needed)](#stand-alone-downloads-no-python-needed)
   - [Installing from source](#installing-from-source)
@@ -83,7 +83,14 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ---
 
-## What's new in 0.1.3
+## What's new in 0.1.4
+
+- **OpenMM in RNAdo**: the new step *OpenMM · MD stages* runs the MD stages with OpenMM on the Amber build's
+  topology, with everything the build applied (OL3 + CP, NBfix19 / 0BPh, L-RNA types, Mg²⁺ models, HMR,
+  four-site waters), the Amber MD step's stages and checks, restraints, resume, the separate production script
+  and cluster jobs. See [OpenMM MD stages](#openmm-md-stages). AMOEBA follows as a second system source.
+
+### Also new in 0.1.3
 
 - **Watson-Crick A-RNA helices with a crystal-derived repeat unit.** The Arnott fibre helix put each base
   0.3 Å too close to the sugar before it (H2′…H6/H8 1.57–1.70 Å with hydrogens). The builder now uses a unit
@@ -1737,7 +1744,7 @@ stages). OpenMM's own parts:
   kJ/mol/nm; minimisations run without constraints and with flexible water, as Amber's `ntc=1`;
 - MD: `LangevinMiddleIntegrator` (friction `gamma_ln`), a temperature ramp updated every 100 steps, the
   `MonteCarloBarostat` (or the anisotropic one, `ntp=2`; the planner warns for a truncated octahedron) every
-  `mcbarint` steps, HBonds constraints and rigid water (*Constrain bonds to hydrogen*, `tol` optional);
+  `mcbarint` steps (default 25, OpenMM's own; Amber's default is 100), HBonds constraints and rigid water (*Constrain bonds to hydrogen*, `tol` optional);
 - PME with the step's real-space cutoff (*System*: 10 Å as the Amber stages, no switching, the dispersion
   correction on; *Ewald error tolerance* 5e-4); the planner checks the cutoff against the box (OpenMM takes at
   most half the box's smallest width);
