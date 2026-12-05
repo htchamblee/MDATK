@@ -56,8 +56,10 @@ the notes below.
   torsion-torsion terms); a D strand and its mirror image agree to 1e-9 kJ/mol, and L strands keep their hand
   through every stage.
 - Solvation: truncated octahedron by default (cube and dodecahedron as options), 13 Å from the solute to the box
-  face, neutralised plus 0.1 M NaCl or KCl; an optional number of Mg²⁺ (with 2 Cl⁻ each) placed by replacing
-  waters, with a seed and minimal distances.
+  face. OpenMM adds the water; the helper places every ion by replacing waters with one seed, the same on every
+  OpenMM version: an optional number of Mg²⁺ (with 2 Cl⁻ each, 6 Å from the solute and other ions), then the
+  counter-ions and 0.1 M NaCl or KCl (counted as OpenMM counts them, 5 Å from other ions). New options
+  *Na⁺ / K⁺ / Cl⁻ from other ions* and *Ion placement seed* (replacing the Mg²⁺ seed).
 - Mutual polarisation (induced dipoles converged to 1e-5 D; extrapolated as an option), PME with 7 Å real-space
   electrostatics and 12 Å van der Waals cutoffs, no constraints and flexible water. 1 fs (Langevin middle) by
   default; 2 fs with multiple time stepping (MTSLangevinIntegrator: multipoles and van der Waals once per step,
@@ -69,8 +71,9 @@ the notes below.
 - Outputs: System PDB, OpenMM state XML (new file kind `state`) for a continuing AMOEBA step, final PDB, DCD and
   dry PDB for analysis and VMD. Every force's energy is logged at setup.
 - Runs with OpenMM 8.0 and later. amoeba2018.xml is the same in 8.0.0, 8.1.1 and 8.3.1, and every force's
-  energy agrees with 8.6.1 to 5e-9 kJ/mol. Before 8.4, OpenMM cannot place water and ions with AMOEBA: the step
-  then places them with amber14 + TIP3P (the solute's charge and size only) and logs it.
+  energy agrees with 8.6.1 to 5e-9 kJ/mol. OpenMM before 8.4 cannot place water with AMOEBA, so the step places the
+  water with amber14's van der Waals radii on every version and the ions itself: the same structure and seed
+  give the same box, waters and ions on every OpenMM version.
 - Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
 - The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
 - Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.

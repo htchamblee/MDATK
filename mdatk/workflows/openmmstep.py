@@ -309,17 +309,22 @@ class OpenMMMDTool(Tool):
             Option("neutralize", "Neutralise", "bool", True, "Add counter-ions so the system has no net charge.",
                    requires={"solvate": True}),
             Option("mg_count", "Mg²⁺ ions", "int", 0, "Mg²⁺ ions (amoeba2018's Mg²⁺), each with two Cl⁻, put in "
-                   "place of waters chosen at random away from the solute and from the other ions.", minimum=0,
-                   maximum=10000, requires={"solvate": True}),
+                   "place of waters chosen at random away from the solute and from the other ions (before the "
+                   "counter-ions and the salt).", minimum=0, maximum=10000, requires={"solvate": True}),
             Option("mg_solute_dist", "Mg²⁺ / Cl⁻ from the solute", "float", 6.0, "Smallest distance of an added "
                    "Mg²⁺ or Cl⁻ from any solute atom.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
                    requires={"solvate": True}),
             Option("ion_dist", "Mg²⁺ / Cl⁻ from other ions", "float", 6.0, "Smallest distance of an added Mg²⁺ "
                    "or Cl⁻ from every other ion.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
                    requires={"solvate": True}),
-            Option("mg_seed", "Mg²⁺ placement seed", "int", 1, "Seed of the random choice of the waters replaced "
-                   "(the same seed places the ions in the same places).", minimum=0, maximum=2**31 - 1,
+            Option("salt_dist", "Na⁺ / K⁺ / Cl⁻ from other ions", "float", 5.0, "Smallest distance of a counter-ion "
+                   "or salt ion from every other ion (5 Å as OpenMM's Modeller since 8.4; any distance from the "
+                   "solute, as there).", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
                    requires={"solvate": True}),
+            Option("ion_seed", "Ion placement seed", "int", 1, "Seed of the random choice of the waters replaced by "
+                   "ions, Mg²⁺, counter-ions and salt (the same seed and structure place the ions in the same "
+                   "places, whatever the OpenMM version). OpenMM adds only the water.", minimum=0,
+                   maximum=2**31 - 1, requires={"solvate": True}),
             Option("polarization", "Polarisation", "radio", "mutual", "Mutual: the induced dipoles iterated to "
                    "convergence (AMOEBA as parametrised). Extrapolated: OpenMM's OPT extrapolation (faster; an "
                    "approximation of the mutual dipoles, whose energies differ slightly).",
@@ -1126,7 +1131,8 @@ class OpenMMMDTool(Tool):
                 "setup_state": ctx.name("setup", "xml"), "solvate": bool(s["solvate"]), "box_shape": s["box_shape"],
                 "padding": s["padding"], "salt": s["salt"], "ionic_strength": s["ionic_strength"],
                 "neutralize": bool(s["neutralize"]), "mg_count": s["mg_count"] if s["solvate"] else 0,
-                "mg_solute_dist": s["mg_solute_dist"], "ion_dist": s["ion_dist"], "mg_seed": s["mg_seed"],
+                "mg_solute_dist": s["mg_solute_dist"], "ion_dist": s["ion_dist"], "salt_dist": s["salt_dist"],
+                "ion_seed": s["ion_seed"],
                 "polarization": s["polarization"], "induced_eps": s["induced_eps"], "elec_cutoff": s["elec_cutoff"],
                 "vdw_cutoff": s["vdw_cutoff"], "ewald_tol": s["amoeba_ewald_tol"], "mts": bool(s["mts"]),
                 "mts_inner": float(s["mts_inner"])}
