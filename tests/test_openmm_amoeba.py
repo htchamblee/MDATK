@@ -85,8 +85,22 @@ def test_amoeba_defaults_follow_the_owner_s_choices():
     assert TOOL.section("amoeba").requires == {"source": "amoeba"}
     for key in ("cutoff", "ewald_tol", "energy_check", "dry_traj", "dry_mask"):  # Amber-only options
         assert opts[key].requires.get("source") == "amber", key
-    # the stage template defaults (the Amber MD step's) stay as they were
-    assert [st["dt"] for st in TOOL.defaults()["stages"]] == [0.002] * 6
+    # the stages leave the time step empty: the system's, 1 fs for AMOEBA, 2 fs with multiple time stepping
+    assert [st["dt"] for st in TOOL.defaults()["stages"]] == [None] * 6
+    md_stages = [st for st in TOOL.defaults()["stages"] if st["kind"] == "md"]
+    amoeba = TOOL.normalise({"source": "amoeba"})
+    assert {TOOL.stage_dt(amoeba, st) for st in md_stages} == {0.001}
+    assert {TOOL.stage_dt(dict(amoeba, mts=True), st) for st in md_stages} == {0.002}
+    assert {TOOL.stage_dt(TOOL.defaults(), st) for st in md_stages} == {0.002}
+    assert TOOL.stage_dt(amoeba, dict(md_stages[0], dt=0.0005)) == 0.0005
+
+
+def test_switching_to_amoeba_keeps_the_default_stages_valid():
+    """The default stages, unchanged, plan without errors under AMOEBA: the empty time step becomes 1 fs."""
+    _plan, st = amoeba_step(TOOL.defaults()["stages"], data={"hydrogens": True})
+    assert not [i for i in st.issues if i.level == "error" and "dt" in i.message], st.issues
+    runs = [r for r in TOOL.helper_settings(st.settings, st.ctx)["runs"] if r["kind"] == "md"]
+    assert runs and {r["dt"] for r in runs} == {0.001}
 
 
 def test_the_ports_follow_the_source():

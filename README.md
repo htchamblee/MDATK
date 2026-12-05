@@ -1740,7 +1740,9 @@ restrained at 10 kcal/mol/Å², min2 and heat with the helix restraints, heat fr
 equilibration, NPT equilibration without positional restraints, production of 150 M steps with frames every 5000
 steps), with the same option names where the meaning is the same (`nstlim`, `dt`, `tempi`, `temp0`, `gamma_ln`,
 `pres0`, `mcbarint`, `ntp`, `ntpr`, `ntwx`, `ntwr`, `ig`, `tol`, positional restraint mask and weight, segments,
-*Production stage*, *Run in the separate script*, *Pass the trajectory on*) and the same checks and messages (2 fs
+*Production stage*, *Run in the separate script*, *Pass the trajectory on*). The stages leave `dt` empty: the
+system's time step, 2 fs (0.002 ps) for the Amber topology, 1 fs for AMOEBA (see *Time steps* there); a value
+typed into a stage is its own. The same checks and messages apply (2 fs
 with the bonds to hydrogen constrained; above 2.5 fs only with HMR: an error when the topology has none, a warning
 when that is not known, as the script stops without HMR; above 4 fs an error; no continued velocities after a
 minimisation; heating at constant pressure; ramps; temperature changes; a main-script stage between separately run
@@ -1887,8 +1889,9 @@ integrator, friction `gamma_ln`, 1/ps by default). `dt` 0.002 ps is refused unle
 then it runs OpenMM's `MTSLangevinIntegrator` (BAOAB-RESPA): the multipole and van der Waals forces once per 2 fs
 step, the valence terms (bonds, angles, torsions, flexible water) and the restraints every *Inner time step*
 (0.5 fs by default; 1 and 0.25 fs as options). Above 2 fs is refused. The fixed-charge rules (2 fs with constraints,
-HMR above 2.5 fs) do not apply. The stage templates are the fixed-charge path's, with `dt` 0.002: set 0.001 in the
-MD stages after choosing AMOEBA (the planner points to each), or turn on multiple time stepping. The Monte Carlo
+HMR above 2.5 fs) do not apply. The stages leave `dt` empty, which means 1 fs here and 2 fs with multiple time
+stepping, so the default stages need no change after choosing AMOEBA; a `dt` typed into a stage is checked as
+above. The Monte Carlo
 barostat moves every `mcbarint` steps (25), and the planner warns about anisotropic scaling of an octahedron or a
 dodecahedron.
 

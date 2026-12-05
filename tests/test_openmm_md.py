@@ -77,16 +77,21 @@ def test_default_stages_mirror_the_amber_md_step():
     ours = TOOL.defaults()["stages"]
     assert [st["name"] for st in ours] == [st["name"] for st in amber] == ["min1", "min2", "heat", "eq", "eq-free",
                                                                           "prod"]
-    shared = ("kind", "nstlim", "dt", "ensemble", "tempi", "temp0", "gamma_ln", "posres", "posres_wt", "distres",
+    shared = ("kind", "nstlim", "ensemble", "tempi", "temp0", "gamma_ln", "posres", "posres_wt", "distres",
               "ntwx", "ntwr", "ntpr", "production", "pres0", "shake", "tol", "maxcyc", "segments", "ramp")
     for a, o in zip(amber, ours):
         for key in shared:
             assert a[key] == o[key], (a["name"], key)
     assert TOOL.defaults()["cutoff"] == amber[0]["cut"] == 10.0
+    # the time step is left empty: the system's, which for the Amber topology is the Amber MD step's
+    d = TOOL.defaults()
+    for a, o in zip(amber, ours):
+        assert o["dt"] is None and TOOL.stage_dt(d, o) == a["dt"] == 0.002
     for template, _label, _values in TOOLS["amber-md"].section("stages").templates:
         if template in ("min1", "min2", "heat", "heat-ramp", "eq", "eq-free", "prod", "prod-free", "min-all"):
             a, o = TOOLS["amber-md"].section("stages").template(template), TOOL.section("stages").template(template)
             assert all(a[k] == o[k] for k in shared), template
+            assert o["dt"] is None and TOOL.stage_dt(d, o) == a["dt"], template
     d = TOOL.defaults()
     assert (d["platform"], d["precision"], d["separate_production"], d["resume"], d["energy_check"]) == \
         ("CUDA", "mixed", True, True, True)

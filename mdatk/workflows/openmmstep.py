@@ -93,9 +93,11 @@ STAGE_OPTIONS = [
     # dynamics
     Option("nstlim", "Steps (nstlim)", "int", 50000, "Number of MD steps (of each segment).", minimum=1,
            maximum=10_000_000_000, requires=_MD),
-    Option("dt", "Time step (dt)", "float", 0.002, "Time step in ps (0.002 with bonds to hydrogen constrained; "
-           "0.004 needs hydrogen mass repartitioning in the topology).", minimum=0.0001, maximum=0.01, step=0.001,
-           digits=4, unit="ps", requires=_MD),
+    Option("dt", "Time step (dt)", "float", None, "Time step in ps; empty: the system's own, 0.002 for the Amber "
+           "topology (bonds to hydrogen constrained), 0.001 for AMOEBA, 0.002 for AMOEBA with 'Multiple time "
+           "stepping'. 0.004 needs hydrogen mass repartitioning in the topology.", minimum=0.0001, maximum=0.01,
+           step=0.001, digits=4, unit="ps", optional=True, placeholder="system's (2 fs; AMOEBA 1 fs)",
+           requires=_MD),
     Option("restart", "Velocities", "radio", "auto",
            "auto: new velocities (at tempi) after a minimisation or at the start, otherwise continue the previous "
            "stage's.", choices=[("auto", "Auto"), ("new", "New"), ("continue", "Continue")], requires=_MD),
@@ -177,7 +179,7 @@ _STAGE_TEMPLATES = [
         name="min2", title="Unrestrained min, helix pairs held", kind="min", maxcyc=2000, distres=True,
         ntpr=100)),
     ("heat", "Heating (NVT, Langevin)", dict(
-        name="heat", title="Heat 0 -> 300 K, helix pairs held", kind="md", nstlim=25000, dt=0.002,
+        name="heat", title="Heat 0 -> 300 K, helix pairs held", kind="md", nstlim=25000,
         ensemble="nvt", tempi=0.0, temp0=300.0, tol=1.0e-6, distres=True)),
     ("heat-ramp", "Heating with a temperature ramp", dict(
         name="heat", title="Heat 0 -> 300 K (ramp), helix pairs held", kind="md", nstlim=25000,
@@ -333,9 +335,10 @@ class OpenMMMDTool(Tool):
                    "correction).", minimum=6.0, maximum=20.0, step=0.5, digits=1, unit="Å"),
             Option("amoeba_ewald_tol", "Ewald error tolerance", "float", 1e-4, "OpenMM's PME accuracy for the "
                    "multipoles (1e-4: its default for AMOEBA).", minimum=1e-6, maximum=0.01, digits=6),
-            Option("mts", "Multiple time stepping (2 fs)", "bool", False, "Lets MD stages run at dt = 0.002 ps with "
-                   "OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the multipole and van der Waals forces once per "
-                   "2 fs, the valence terms in inner steps. Without it AMOEBA runs at 1 fs (no constraints)."),
+            Option("mts", "Multiple time stepping (2 fs)", "bool", False, "Lets MD stages run at dt = 0.002 ps (the "
+                   "default of stages with an empty time step) with OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the "
+                   "multipole and van der Waals forces once per 2 fs, the valence terms in inner steps. Without it "
+                   "AMOEBA runs at 1 fs (no constraints)."),
             Option("mts_inner", "Inner time step", "radio", "0.5", "Time step of the valence terms (bonds, angles, "
                    "torsions; flexible water) inside the 2 fs step.",
                    choices=[("1.0", "1 fs"), ("0.5", "0.5 fs"), ("0.25", "0.25 fs")], requires={"mts": True}),
@@ -415,6 +418,16 @@ class OpenMMMDTool(Tool):
     @staticmethod
     def amoeba(s) -> bool:
         return s.get("source") == "amoeba"
+
+    @staticmethod
+    def stage_dt(s, st) -> float:
+        """An MD stage's time step in ps: its own, or (empty) the system's: 0.002 for the Amber topology, 0.001 for
+        AMOEBA, 0.002 for AMOEBA with multiple time stepping."""
+        if st.get("dt"):
+            return float(st["dt"])
+        if s.get("source") == "amoeba":
+            return 0.002 if s.get("mts") else 0.001
+        return 0.002
 
     def normalise(self, settings, issues=None):
         """As every step's; a stage's 'Run in the separate script' / 'Pass the trajectory on' written as true /
@@ -660,17 +673,18 @@ class OpenMMMDTool(Tool):
                 out.append(Issue("error", f"{label}: the starting coordinates have no velocities to continue (tick "
                                           "'Input coordinates have velocities' or use New)",
                                  (key + "restart", "input_velocities")))
+            dt = self.stage_dt(s, st)
             if amoeba:
                 out += self._amoeba_dt(s, st, label, key)
-            elif st["dt"] > 0.001 and not st["shake"]:
+            elif dt > 0.001 and not st["shake"]:
                 out.append(Issue("error", f"{label}: dt > 0.001 ps needs the bonds to hydrogen constrained",
                                  (key + "dt", key + "shake")))
-            if st["dt"] > 0.0025 and not top.get("hmr") and not amoeba:
+            if dt > 0.0025 and not top.get("hmr") and not amoeba:
                 lvl = "warning" if top.get("hmr") is None else "error"
-                out.append(Issue(lvl, f"{label}: dt = {st['dt']:g} ps needs hydrogen mass repartitioning in the "
+                out.append(Issue(lvl, f"{label}: dt = {dt:g} ps needs hydrogen mass repartitioning in the "
                                       "topology" + (" (the script stops if the topology has none)" if lvl == "warning"
                                                     else ""), (key + "dt",)))
-            if st["dt"] > 0.0045 and not amoeba:
+            if dt > 0.0045 and not amoeba:
                 out.append(Issue("error", f"{label}: dt above 0.004 ps is unstable", (key + "dt",)))
             if st["gamma_ln"] <= 0:
                 out.append(Issue("error", f"{label}: the Langevin integrator needs a friction above 0",
@@ -804,7 +818,7 @@ class OpenMMMDTool(Tool):
     def _amoeba_dt(self, s, st, label, key) -> List[Issue]:
         """The time step of an AMOEBA MD stage: no constraints and flexible water, so 1 fs; 2 fs with multiple time
         stepping only."""
-        dt = st["dt"]
+        dt = self.stage_dt(s, st)
         if dt > 0.0020001:
             return [Issue("error", f"{label}: dt = {dt:g} ps: AMOEBA runs at most 2 fs (0.002 ps, with 'Multiple time "
                                    "stepping'), 1 fs without", (key + "dt",))]
@@ -1001,7 +1015,7 @@ class OpenMMMDTool(Tool):
             out.append(Issue("warning", "the Reference platform is meant for tests: it is far too slow for MD of a "
                                         "solvated system", ("platform",)))
         elif s["platform"] == "CPU" and not amoeba and any(
-                st["kind"] == "md" and st["nstlim"] * st["dt"] * st["segments"] > 10_000 for st in stages):
+                st["kind"] == "md" and st["nstlim"] * self.stage_dt(s, st) * st["segments"] > 10_000 for st in stages):
             out.append(Issue("info", "the CPU platform is slow for long runs; consider CUDA", ("platform",)))
         if s["platform"] in GPU_PLATFORMS and s["precision"] == "single":
             out.append(Issue("info", "single precision: OpenMM recommends mixed precision for MD (energy "
@@ -1088,7 +1102,7 @@ class OpenMMMDTool(Tool):
             if st.get("kind") == "min":
                 minimisations += 1
                 continue
-            dt = float(st.get("dt") or 0.002)
+            dt = self.stage_dt(s, st)
             md.append((st.get("nstlim", 0) * max(1, int(st.get("segments") or 1)) * dt / 1000.0, dt))
         return md, minimisations, "openmm-amoeba" if self.amoeba(s) else "openmm"
 
@@ -1153,7 +1167,7 @@ class OpenMMMDTool(Tool):
                 "input": source, "ref": crd if s["restraint_ref"] == "initial" else source,
                 "out": r["out"], "rst7": r["rst"], "state": r["xml"], "chk": r["chk"], "dcd": r["dcd"],
                 "pdb": ctx.name("final", "pdb") if r is runs[-1] else "",
-                "steps": st["nstlim"] if md else 0, "dt": st["dt"] if md else 0.0,
+                "steps": st["nstlim"] if md else 0, "dt": self.stage_dt(s, st) if md else 0.0,
                 "constraints": shake, "velocities": velocities, "tempi": st["tempi"],
                 "temp0": st["temp0"], "ramp": ramp, "ramp_steps": st["ramp_steps"] if ramp else 0,
                 "gamma_ln": st["gamma_ln"], "ensemble": st["ensemble"] if md else "", "pres0": st["pres0"],

@@ -19,7 +19,7 @@ the notes below.
 - `openmm-md` runs the MD stages with OpenMM on the Amber build's topology: OpenMM's AmberPrmtopFile reads the
   parm7 itself, so OL3 + CP types, NBfix19 / 0BPh and microMg / nanoMg pairs (a CustomNonbondedForce with the
   A / B table), L-RNA types and dihedrals, 12-6-4 C coefficients, four-site waters (virtual sites) and HMR masses
-  are used as built. The System section's one choice is the Amber topology; AMOEBA is planned as a second one.
+  are used as built. The System section's other choice is AMOEBA (below).
 - The default stages, templates, values and checks are the Amber MD step's (min1 → min2 → heat → eq → eq-free
   → prod; 2 fs with HBonds constraints, 4 fs only with HMR): L-BFGS minimisation, Langevin middle integrator,
   Monte Carlo barostat (volume moves every 25 steps, OpenMM's default; Amber's is 100), PME at the same cutoff.
@@ -39,6 +39,36 @@ the notes below.
 - Cluster profiles learn OpenMM GPU speeds from the step's logs, kept apart from pmemd.cuda speeds by engine
   (profiles written before read as pmemd.cuda speeds); OpenMM jobs on CUDA / OpenCL get a wall-time estimate.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
+
+### OpenMM · MD stages: AMOEBA (polarisable)
+
+- AMOEBA as a second system source: OpenMM's amoeba2018.xml (Tinker amoebabio18: AMOEBA nucleic acids, Zhang et
+  al. 2018; proteins, Shi et al. 2013) with AMOEBA03 water (Ren & Ponder 2003) or, as an option, AMOEBA14 (Laury
+  et al. 2015, from Tinker's water14.prm; checked value by value against the paper's Table 1).
+- The step sets up the system from a PDB with all hydrogens (MDATK's builder with *Hydrogens*): nucleotides of
+  every MDATK naming scheme are read under OpenMM's standard names and keep their own residue and atom names,
+  chains and numbers in every output. It refuses protonated C (`CH`), D/L chimeras (LINK records, or D and L
+  nucleotides in one chain), 5'-phosphates and residues without a template, naming them.
+- L-RNA (and L-DNA) take the D templates. In setup and in every run the step checks that the parameters of the
+  L residues are mirror-symmetric (no multipole with a y-axis atom or y components, torsion phases 0 / 180°, no
+  torsion-torsion terms); a D strand and its mirror image agree to 1e-9 kJ/mol, and L strands keep their hand
+  through every stage.
+- Solvation: truncated octahedron by default (cube and dodecahedron as options), 13 Å from the solute to the box
+  face, neutralised plus 0.1 M NaCl or KCl; an optional number of Mg²⁺ (with 2 Cl⁻ each) placed by replacing
+  waters, with a seed and minimal distances.
+- Mutual polarisation (induced dipoles converged to 1e-5 D; extrapolated as an option), PME with 7 Å real-space
+  electrostatics and 12 Å van der Waals cutoffs, no constraints and flexible water. 1 fs (Langevin middle) by
+  default; 2 fs with multiple time stepping (MTSLangevinIntegrator: multipoles and van der Waals once per step,
+  the rest every 0.5 fs by default). The OpenMM step's stages leave `dt` empty for the system's time step (2 fs
+  for the Amber topology, 1 fs for AMOEBA, 2 fs with multiple time stepping), so the default stages run under
+  either system. Monte Carlo barostat every 25 steps.
+- Positional restraints by mask on the system PDB; helix distance restraints from the restraint step's DISANG
+  file, found by the residue and atom names in its comments.
+- Outputs: System PDB, OpenMM state XML (new file kind `state`) for a continuing AMOEBA step, final PDB, DCD and
+  dry PDB for analysis and VMD. Every force's energy is logged at setup.
+- Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
+- The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
+- Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.
 
 ## 0.1.3 (2026-11-28)
 
