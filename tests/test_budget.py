@@ -176,6 +176,15 @@ def test_run_resources_of_every_step_type():
     assert res("namd-mdff", cores=16, gpu="1") == Resources(16, 1, ("1",))
     # +devices counts the GPUs the Environment leaves visible
     assert res("namd-mdff", gpu="1", env_setup="export CUDA_VISIBLE_DEVICES=2,3") == Resources(8, 1, ("3",))
+    # OpenMM: one core and a GPU on CUDA / OpenCL (the GPU option names it; the device index counts the visible
+    # GPUs, as +devices); the CPU platform its threads (0: every core), Reference one core
+    assert res("openmm-md") == Resources(1, 1, ())
+    assert res("openmm-md", gpu="1") == Resources(1, 1, ("1",))
+    assert res("openmm-md", device_index="0,1") == Resources(1, 2, ())
+    assert res("openmm-md", device_index="1", env_setup="export CUDA_VISIBLE_DEVICES=2,3") == Resources(1, 1, ("3",))
+    assert res("openmm-md", platform="CPU") == Resources(ALL_CORES, 0, ())
+    assert res("openmm-md", platform="CPU", threads=6) == Resources(6, 0, ())
+    assert res("openmm-md", platform="Reference") == Resources(1, 0, ())
     assert res("farfar2") == Resources(6) and res("farfar2", runs=4, parallel=20) == Resources(4)
     # after the runs the step's script extracts the decoys, 'Parallel extractions' at a time (a run each)
     assert res("farfar2", parallel=2, extract_decoys=True, extract_parallel=8) == Resources(8)
@@ -195,7 +204,7 @@ def test_run_resources_of_every_step_type():
     one_core = {"amber-build", "amber-restraints", "structure-builder", "restraint-dicts", "coot-rsr",
                 "rnamake", "vmd", "model-check", "decoy-interface", "rosetta-audit", "ensemble-compare",
                 "map-model-score", "body-hybrids"}
-    covered = one_core | {"amber-md", "gromacs", "namd-mdff", "farfar2", "farfar2-models", "simrna",
+    covered = one_core | {"amber-md", "gromacs", "namd-mdff", "openmm-md", "farfar2", "farfar2-models", "simrna",
                           "phenix-rsr", "register-census", "frame-check", "user-script"}
     assert covered == {n for n, t in TOOLS.items() if t.generates}, "a step type without a tested budget"
     for name in one_core:

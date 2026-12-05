@@ -8,7 +8,7 @@ from .base import Tool
 
 TOOLS: Dict[str, Tool] = {}
 
-CATEGORIES = ("Planning", "Structure building", "Structure prediction", "Refinement", "Amber", "GROMACS",
+CATEGORIES = ("Planning", "Structure building", "Structure prediction", "Refinement", "Amber", "GROMACS", "OpenMM",
               "Visualisation", "Analysis", "Custom")
 
 

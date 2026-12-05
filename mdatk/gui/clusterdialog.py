@@ -74,7 +74,8 @@ def tidy(profile: clusters.ClusterProfile) -> clusters.ClusterProfile:
     for b in profile.benchmarks:
         atoms, dt, speed = _positive(b.atoms), _positive(b.dt), _positive(b.s_per_ns)
         if atoms and dt and speed:
-            runs.append(clusters.Benchmark(_text(b.gpu), int(atoms), dt, speed, _text(b.when), _text(b.source)))
+            runs.append(clusters.Benchmark(_text(b.gpu), int(atoms), dt, speed, _text(b.when), _text(b.source),
+                                           b.engine if b.engine in clusters.ENGINES else "pmemd"))
     profile.benchmarks = runs
     return profile
 
@@ -190,7 +191,8 @@ class ClusterProfilesWindow(Gtk.Window):
         sbox.pack_start(_scroller(sview, 70), True, True, 0)
         sb = Gtk.Box(spacing=4)
         sb.pack_start(W.button("Learn from runs…", self.learn_from_folder,
-                               "Read the speeds of the finished pmemd.cuda runs (.out files) in a folder"),
+                               "Read the speeds of the finished pmemd.cuda runs and OpenMM GPU runs (.out files) in a "
+                               "folder"),
                       False, False, 0)
         sb.pack_start(W.button("Remove", self.remove_speeds, "Forget the selected runs"), False, False, 0)
         self.speed_note = W.hint("")
@@ -312,7 +314,8 @@ class ClusterProfilesWindow(Gtk.Window):
     def _fill_speeds(self, p: clusters.ClusterProfile) -> None:
         self.speeds.clear()
         for b in p.benchmarks:
-            self.speeds.append([b.when, b.gpu, int(b.atoms), float(b.dt), float(b.s_per_ns), b.source])
+            gpu = f"{b.gpu} ({clusters.ENGINE_LABELS[b.engine]})" if b.engine in clusters.ENGINE_LABELS else b.gpu
+            self.speeds.append([b.when, gpu, int(b.atoms), float(b.dt), float(b.s_per_ns), b.source])
         on = len(p.speeds())
         self.speed_note.set_text(f"{on} on its GPU, {len(p.benchmarks)} in all" if p.benchmarks else "none yet")
 
@@ -392,7 +395,7 @@ class ClusterProfilesWindow(Gtk.Window):
         self.dirty = self.dirty or bool(new)
         self._fill_speeds(p)
         self.status.set_text(f"{len(new)} run speed(s) from {folder}"
-                             + ("" if new else " (finished pmemd.cuda .out files only)"))
+                             + ("" if new else " (finished pmemd.cuda and OpenMM GPU runs only)"))
         return new
 
     # ------------------------------------------------------------ saving

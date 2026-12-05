@@ -109,7 +109,7 @@ class VMDTool(Tool):
                    "spheres, frame alignment, smoothing and rendered snapshots or movie frames.")
     inputs = [Port("topology", "Topology", ("parm7", "pdb", "gro", "top"),
                    tooltip="parm7 (Amber), gro / pdb; must match the trajectory atoms."),
-              Port("trajectory", "Trajectory", ("nc", "xtc"), optional=True, multiple=True)]
+              Port("trajectory", "Trajectory", ("nc", "xtc", "dcd"), optional=True, multiple=True)]
     outputs = [Port("image", "Rendered image / movie", ("image",))]
     sections = [
         Section("load", "Loading", [
