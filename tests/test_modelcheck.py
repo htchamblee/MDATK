@@ -249,8 +249,8 @@ def test_hbond_window_two_acceptors_and_the_lower_limit():
     shift(c, [step * x for x in u])  # O6...N4 squeezed to 2.32 A: still a hydrogen bond by default
     r = mc.check_clashes(s)
     assert r.clashes == [] and ("A:1:O6", "B:10:N4") in {(k.first, k.second) for k in r.hbond_contacts}
-    strict = mc.check_clashes(s, mc.QCSettings(hbond_min=2.5))
-    assert [(k.first, k.second, k.kind) for k in strict.clashes][0] == ("A:1:O6", "B:10:N4", "donor-acceptor")
+    strict = mc.check_clashes(s, mc.QCSettings(hbond_min=2.5))  # (N1...N3 and N2...O2 come below 2.5 A too)
+    assert ("A:1:O6", "B:10:N4", "donor-acceptor") in [(k.first, k.second, k.kind) for k in strict.clashes]
     # two pure acceptors (a phosphate oxygen and O4') have no hydrogen to share at any distance
     a5, a6 = residue(s, "A", 5), residue(s, "A", 7)
     place(atom(a5, "OP1"), toward(atom(a5, "OP1"), atom(a6, "O4'"), 2.55))
@@ -271,7 +271,7 @@ def test_shadow_contacts_are_atom_based():
     # a carbon beside an H-bonded atom, against its partner and no closer than the H-bond, is not counted
     s = helix()
     g, c = residue(s, "A", 1), residue(s, "B", 10)
-    shift(c, [0.5 * x for x in u])
+    shift(c, [(math.dist(atom(g, "O6").xyz, atom(c, "N4").xyz) - 2.27) * x for x in u])  # O6...N4 2.27, C6...N4 3.1 A
     r = mc.check_clashes(s, mc.QCSettings(clash_tol=0.1))
     assert ("A:1:C6", "B:10:N4") in {(k.first, k.second) for k in r.shadows}
     assert ("A:1:C6", "B:10:N4") not in pairs(r)
@@ -343,10 +343,11 @@ def _unit(v):
 
 
 def test_builder_places_h2_from_the_sugar_geometry():
-    """The ideal helix's H2'(i)...H6/H8(i+1) of 1.57-1.70 Å is the Arnott fiber's own geometry (C2'(i)...
-    C8/C6(i+1) about 3.5 Å), not a placement bug: H2' sits 1.09 Å from C2', within 5 degrees of the exact
-    tetrahedral direction (equal angles to C1', C3' and O2' as the C3'-endo sugar has them), and putting it
-    exactly there moves the contact by less than 0.03 Å."""
+    """H2' sits 1.09 Å from C2', within 7 degrees of the direction of equal angles to C1', C3' and O2' (the riding
+    H2' of the crystal structures: MDATK's rule on their heavy atoms is 6.0 +- 1.0 degrees from it), and putting it
+    exactly there moves H2'(i)...H6/H8(i+1) by less than 0.07 Å (0.05 +- 0.02 Å on the crystal structures): the
+    1.57-1.70 Å of the Arnott fiber helix were its heavy atoms (C2'(i)...C8/C6(i+1) 3.5 Å, MDATK-BUG-115); the
+    crystal-derived unit has 2.2-2.3 Å."""
     s = helix("GGCAUCGAUGCCAG", hydrogens=True)
     for seg in s.segments:
         for a, b in zip(seg, seg[1:]):
@@ -361,15 +362,26 @@ def test_builder_places_h2_from_the_sugar_geometry():
                 normal = [-n for n in normal]
             bond = [h2[k] - c2[k] for k in range(3)]
             assert math.dist(h2, c2) == pytest.approx(1.09, abs=0.002)
-            assert math.degrees(math.acos(sum(p * q for p, q in zip(_unit(bond), normal)))) < 5.0
+            assert math.degrees(math.acos(sum(p * q for p, q in zip(_unit(bond), normal)))) < 7.0
             ideal = [c2[k] + 1.09 * normal[k] for k in range(3)]
-            assert 1.55 < math.dist(h2, h8) < 1.72 and abs(math.dist(ideal, h8) - math.dist(h2, h8)) < 0.03
+            assert 2.15 < math.dist(h2, h8) < 2.36 and abs(math.dist(ideal, h8) - math.dist(h2, h8)) < 0.07
+
+
+def _fiber_h2(s):
+    """``s`` with H2' of A:3 1.60 Å from H8 of A:4 (moved along the line between them): the H2'(i)...H8(i+1) of
+    the Arnott fiber helix the builder made up to MDATK 0.1.2 (MDATK-BUG-115)."""
+    h2, h8 = atom(residue(s, "A", 3), "H2'"), atom(residue(s, "A", 4), "H8")
+    place(h2, toward(h2, h8, 1.60))
+    return s
 
 
 def test_hydrogens_stay_out_of_the_clash_check_and_are_reported_apart():
     s = helix(hydrogens=True)
     heavy = mc.check_clashes(s)
     assert heavy.atoms == 420 and heavy.clashes == []  # the clash check never sees a hydrogen
+    # the crystal-derived A-form has no hydrogen clash (H2'(i)...H6/H8(i+1) 2.2-2.3 Å); the fiber helix's had one
+    assert mc.check_hydrogen_contacts(s).clashes == []
+    s = _fiber_h2(s)
     h = mc.check_hydrogen_contacts(s)
     assert h.hydrogens == 220 and h.atoms == 640 and h.radii == "nuclear"
     assert h.median_ch == pytest.approx(1.09)
@@ -413,7 +425,7 @@ def test_hydrogens_stay_out_of_the_clash_check_and_are_reported_apart():
 def test_hydrogen_check_cli(tmp_path, capsys):
     from mdatk.cli import main
     pdb = tmp_path / "h.pdb"
-    pdb.write_text(builder.build_helix(SEQ, hydrogens=True))
+    pdb.write_text(pt.write_pdb(_fiber_h2(helix(SEQ, hydrogens=True))))  # a hydrogen clash to report
     assert main(["pdb", "qc", str(pdb), "--hydrogen-check", "--tsv", "--max-clashes", "0"]) == 0
     rows = [ln.split("\t") for ln in capsys.readouterr().out.splitlines()]
     row = dict(zip(rows[0], rows[1]))
@@ -575,7 +587,7 @@ def test_the_links_check_measures_the_link_bonds_too(tmp_path, capsys):
     st = mc.QCSettings(checks=("links",))
     r = mc.check_model(s, st, path="pulled")
     assert r.clashes is None and [(b.first, b.second, b.distance) for b in r.backbone.link_bonds] == [
-        ("A:3:O3'", "A:4:P", pytest.approx(1.59, abs=0.01)), ("B:3:O3'", "A:4:P", pytest.approx(3.5, abs=0.01))]
+        ("A:3:O3'", "A:4:P", pytest.approx(1.60, abs=0.01)), ("B:3:O3'", "A:4:P", pytest.approx(3.5, abs=0.01))]
     text = mc.text_report(r, st)
     assert "LINK bonds (from the LINK records; atoms up to three bonds apart through them are not checked): 2" in text
     assert "      B:3:O3'        - A:4:P          3.50 A (longer than 3 A)\n" in text
@@ -732,7 +744,7 @@ def test_short_missing_links_and_pp_spacing():
     b = mc.check_backbone(s)
     assert [(k.first, k.status) for k in b.problems] == [("A:3", "short"), ("A:7", "missing O3'")]
     assert b.pp_measured == 8 and b.pp == []
-    tight = mc.check_backbone(s, pp_min=6.0)
+    tight = mc.check_backbone(s, pp_min=6.2)  # the ideal helix's P-P is 5.83 A (6.13 A beside the moved P)
     assert len(tight.pp) == 8 and tight.pp[0].status == "p-p"
 
 

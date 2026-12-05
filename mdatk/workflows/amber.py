@@ -95,8 +95,9 @@ SOLVENT_MASK = "!:WAT,HOH,Na+,Cl-,K+,MG"
 NBFIX19_LINES = [
     "#",
     "# Off-diagonal Lennard-Jones parameters replacing the external gHBfix19 H-bond correction",
-    "# potential (Kuehrova & Mlynsky et al., JCTC 2019) with the NBfix19 modification;",
-    "# for details, see Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., 2026",
+    "# potential (Kuehrova, Mlynsky et al., JCTC 2019, 15, 3288-3305) with the NBfix19 modification",
+    "# of Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., JCTC 2026, 22,",
+    "# 9154-9166, doi:10.1021/acs.jctc.6c00924; the pair values below are that paper's",
     "#",
     "# IMPORTANT: this assumes that the topology was built with the OL3 RNA force field (Zgarbova et al.,",
     "# JCTC 2011) further adjusted by the phosphate oxygen van der Waals correction (CP) by Steinbrecher",
@@ -508,7 +509,8 @@ class AmberBuildTool(Tool):
         Section("parmed", "ParmEd", [
             Option("nbfix19", "NBfix19 (gHBfix19 as LJ pairs)", "bool", True,
                    "Off-diagonal Lennard-Jones terms for -NH...N- and -OH...O(phosphate) pairs "
-                   "(Kuehrova & Mlynsky JCTC 2019; Mlynsky et al. 2026). The masks assume OL3 + CP."),
+                   "with the pair values of Mlýnský et al., JCTC 2026, replacing gHBfix19 (Kührová et al., JCTC "
+                   "2019); see docs/NBFIX19.md. The masks assume OL3 + CP."),
             Option("bph0", "0BPh pairs", "bool", True,
                    "Extra H5/H4 – O5' Lennard-Jones pairs of the 0BPh modification (Mlýnský et al. 2023): "
                    "masks @%OR with the CP library, @%OS otherwise."),
@@ -935,6 +937,43 @@ class AmberBuildTool(Tool):
                                f"({_lrna_names.unit_list(units)}). {_lrna_names.consequence(missing)}. {fix}",
                       ("leap_before_load", "extra_libs"))]
 
+    def _check_protonated(self, s, ctx) -> List[Issue]:
+        """N3-protonated cytidines (CH, the CCD's C+, which the structure builder writes for the G·C+ Hoogsteen
+        pairs of a model with hydrogens): the Amber RNA libraries have no CH unit, so tleap cannot build them
+        unless an own library defines one or the leap commands map the name (addPdbResMap)."""
+        ch = pdbtools.PROTONATED_C
+        path = ctx.existing("structure")
+        if path:
+            try:
+                struct = pdbtools.read_pdb(path)
+            except (OSError, pdbtools.PDBError):
+                return []
+            found = [r for r in struct.residues() if r.name.strip().upper() == ch]
+            if not found:
+                return []
+            where = (f"{os.path.basename(path)} has {len(found)} N3-protonated cytidine(s) {ch} "
+                     f"({pdbtools.ranges_text(found)})")
+        else:
+            count = ctx.data("structure").get("protonated_c", 0)
+            if not count:
+                return []
+            where = (f"the structure from the earlier step has {count} N3-protonated cytidine(s) {ch} (the C+ of "
+                     "G·C+ Hoogsteen pairs, built with hydrogens)")
+        leap = s["leap_before_params"] + "\n" + s["leap_before_load"]
+        units, unread = _lib_units(self._own_libs(s), ctx)
+        units |= _lrna_names.leap_sources(leap)[3]
+        if ch in units or _lrna_names.pdb_res_maps(leap).get(ch):
+            return [Issue("info", f"{where}: built from the {ch} unit of your own files", ("extra_libs",))]
+        fix = (f"build the structure without hydrogens (the cytosines are then plain C, N3 unprotonated), or list a "
+               f"library with a {ch} unit under Force field (or map {ch} onto one of your units with addPdbResMap "
+               "under 'Leap commands before loadpdb')")
+        if unread:
+            return [Issue("warning", f"{where}: AmberTools' RNA libraries (OL3 and the others) have no {ch} "
+                                     f"unit; cannot check {', '.join(unread)} for one until the file can be read. "
+                                     f"Otherwise {fix}", ("extra_libs",))]
+        return [Issue("error", f"{where}: AmberTools' RNA libraries (OL3 and the others) have no {ch} unit, so "
+                               f"tleap cannot build them: {fix}", ("extra_libs", "leap_before_load"))]
+
     def _check_lrna(self, s, ctx) -> List[Issue]:
         out: List[Issue] = []
         if not s["lrna"]:
@@ -1166,6 +1205,7 @@ class AmberBuildTool(Tool):
                                      "dry intermediate files", ("two_pass",)))
         out += self._check_lrna(s, ctx)
         out += self._check_dna(s, ctx)
+        out += self._check_protonated(s, ctx)
         if s["link_check"] != "off" and s["link_fail"] < s["link_max"]:
             out.append(Issue("error", "the O3′–P break length must not be below the longest unstrained link",
                              ("link_fail", "link_max")))

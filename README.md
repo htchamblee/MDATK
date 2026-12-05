@@ -27,7 +27,7 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ## Contents
 
-- [What's new in 0.1.2](#whats-new-in-012)
+- [What's new in 0.1.3](#whats-new-in-013)
 - [Installation](#installation)
   - [Stand-alone downloads (no Python needed)](#stand-alone-downloads-no-python-needed)
   - [Installing from source](#installing-from-source)
@@ -82,7 +82,22 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ---
 
-## What's new in 0.1.2
+## What's new in 0.1.3
+
+- **Watson-Crick A-RNA helices with a crystal-derived repeat unit.** The Arnott fibre helix put each base
+  0.3 Å too close to the sugar before it (H2′…H6/H8 1.57–1.70 Å with hydrogens). The builder now uses a unit
+  derived from 13 RNA duplex crystal structures at 0.95–1.2 Å: twist 33.25°, rise 2.655 Å, H2′…H6/H8
+  2.18 / 2.33 Å as in the crystals, no close contacts. Every RNA helix the builder writes changes.
+- **Stacked Hoogsteen duplexes and pyrimidine-motif triplexes** from RNA triplex crystal structures (PDB 3P22,
+  4PLX, 6SVS, 7JNH): twist ≈ 30–31°, rise 3.2–3.3 Å, base planes 3.3–3.5 Å apart (before: 3.9–5.3 Å), the
+  same model on every machine.
+- **Forms RNA is not known to adopt are refused** (`reverse-wc`, `reverse-hoogsteen`, the purine-motif
+  triplex), `hh` builds A·A only, and the Hoogsteen kinds need purines on strand 1. Builds warn of pairs
+  without a base-base H-bond and of strained link angles. With hydrogens, C+ is written as the CCD's `CH`.
+- **NBfix19's values are cited to the paper they come from** (Mlýnský et al., JCTC 2026; source record in
+  [docs/NBFIX19.md](docs/NBFIX19.md)).
+
+### Also new in 0.1.2
 
 - **Fixes of an external bug report on 0.1.1** (106 items, MDATK-BUG-001 to 106; 103 fixed, 3 by design). Every
   fix was reproduced first and has a regression test; the full list is in [CHANGELOG.md](CHANGELOG.md).
@@ -1313,7 +1328,8 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 
 **Amber.** The defaults reproduce a working RNA protocol: OL3 + CP (phosphate oxygens retyped, see
 below), the NBfix19 and 0BPh Lennard-Jones pair modifications applied with ParmEd (only offered with
-OL3 + CP, whose atom types their masks assume), SPC/E water in a 15 Å truncated octahedron, neutralising Na⁺,
+OL3 + CP, whose atom types their masks assume; NBfix19's values are those of Mlýnský et al., JCTC 2026, with
+their source recorded in [docs/NBFIX19.md](docs/NBFIX19.md)), SPC/E water in a 15 Å truncated octahedron, neutralising Na⁺,
 optional Mg²⁺ balanced with Cl⁻, and the stages min1 (solute restrained) → min2 → heat (Langevin from
 0 K) → NPT equilibration → NPT equilibration without positional restraints → production; the mdin files
 match the hand-written reference files line for line. Other choices: RNA force fields OL3, LJbb,
@@ -2196,12 +2212,12 @@ chain, number and insertion code, and every range is written as for the PDB tool
   they rename, renumber or re-chain (see [PDB clean-up](#pdb-clean-up)). Waters and ions are skipped
   unless asked for (`--waters`, `--ions check`: ions against their first-shell distances, so Mg²⁺–O at
   2.1 Å is coordination).
-  Hydrogens are never part of it: their positions differ between programs, and the builder's ideal
-  A-form helix (the Arnott fibre) already has H2′(i)…H6/H8(i+1) at 1.57–1.70 Å. That H2′ is placed
-  from the sugar's own geometry (1.09 Å from C2′, within 5° of the exact tetrahedral direction from C1′,
-  C3′ and O2′; putting it exactly there moves the contact by under 0.03 Å): the short contact is the
-  fibre model's C2′(i)…C8/C6(i+1) of 3.5 Å, so smaller hydrogen radii would hide a geometry rather than
-  fix a threshold.
+  Hydrogens are never part of it: their positions differ between programs, and a short hydrogen
+  contact usually comes from the heavy atoms. The Arnott fibre helix (the builder's A-form up to 0.1.2)
+  had H2′(i)…H6/H8(i+1) at 1.57–1.70 Å because its C2′(i)…C8/C6(i+1) was 3.5 Å (crystal A-RNA 3.8–3.9 Å;
+  the builder's crystal-derived unit since 0.1.3 has 2.2–2.3 Å), so smaller hydrogen radii would hide a
+  geometry rather than fix a threshold. The builder places H2′ from the sugar's own geometry (1.09 Å
+  from C2′, within 7° of the exact tetrahedral direction from C1′, C3′ and O2′).
 - **Hydrogen contacts** (`--hydrogen-check`, off by default; reported in a section and columns of their
   own, `h_atoms h_clashes h_worst_overlap h_clashscore h_radii`, and never a gate or a filter): the
   model's explicit hydrogens on MolProbity's conventions, none added. Radii from Probe (`atomprops.h`):
@@ -2211,7 +2227,8 @@ chain, number and insertion code, and every range is written as for the PDB tool
   (`--hydrogen-radii auto|nuclear|ecloud`); heavy atoms C 1.70, N 1.55, O 1.40, P 1.80 Å. An overlap
   of 0.4 Å or more is a clash; a polar hydrogen may overlap an acceptor by 0.6 Å (a hydrogen bond,
   Probe's `-HBRegular`) before the excess counts; pairs up to four bonds apart are left out; the
-  clashscore is clashes per 1000 atoms. On the fibre helix this flags every H2′(i)…H6/H8(i+1).
+  clashscore is clashes per 1000 atoms. The builder's helices have none (the Arnott fibre helix of
+  0.1.2 and earlier had one at every H2′(i)…H6/H8(i+1)).
 - **Backbone**: O3′(i)–P(i+1) of consecutive nucleotides within each TER segment, as tleap bonds them
   (by name, whatever the distance): up to 2.0 Å a bond (`--link-max`); from 2.0 to 3.0 Å
   (`--link-fail`) a strained bond, a warning that gives the strain the first minimisation has to relax,
@@ -2326,10 +2343,14 @@ chimera and the density fit, run in the background with a progress bar and stop 
 is written, and the step log records the build as cancelled).
 
 **Ideal helices.** An A-form RNA duplex (Watson-Crick complement, or an explicit partner 5'→3' of the
-same length with mismatches / G·U wobbles) or a single strand. Every nucleotide is the Arnott A-RNA fibre
-monomer (the `$ARNA` table of AmberTools' `dat/leap/parm/nucgen.dat`, embedded in MDATK): C3'-endo
-sugars, χ ≈ −166°, 11 bp per turn (twist 32.7°, rise 2.81 Å), Watson-Crick pairs with C1'–C1' 10.9 Å and
-O3'–P 1.59 Å. The **L** helix is the exact mirror image (left-handed, L-nucleotides) with the L names of
+same length with mismatches / G·U wobbles) or a single strand. Every nucleotide is an A-RNA repeat unit
+derived from 95 Watson-Crick paired, stacked steps of 13 RNA duplex crystal structures at 0.95–1.2 Å
+(`tools/derive_arna_unit.py`, data in `tools/arna_unit.json`) carrying the Arnott A-RNA fibre bases (the
+`$ARNA` table of AmberTools' `dat/leap/parm/nucgen.dat`, embedded in MDATK, moved rigidly): C3'-endo sugars
+(phase 13°, amplitude 44°), χ ≈ −160°, 10.8 bp per turn (twist 33.25°, rise 2.655 Å), Watson-Crick pairs
+with C1'–C1' 10.63 Å and O3'–P 1.60 Å; C2′(i)…C6/C8(i+1) 3.79 / 3.91 Å and H2′(i)…H6/H8(i+1) 2.18 / 2.33 Å,
+as in the crystals. Up to 0.1.2 the whole Arnott fibre monomer was used (twist 32.7°, rise 2.81 Å), whose
+C6/C8 sat 0.3 Å too close to the C2′ before it. The **L** helix is the exact mirror image (left-handed, L-nucleotides) with the L names of
 the chosen scheme (*Residue names* below; by default 0A/0C/0G/0U, all ATOM, no terminal variants).
 Chains start with a 5'-OH unless `--phosphate5`; `--hydrogens` adds all hydrogens (heavy atoms only by
 default). G·U pairs get an approximate wobble geometry (bases turned in their plane about C1'); other
@@ -2338,8 +2359,8 @@ at the origin.
 
 **B-form DNA.** `--na dna` (*Nucleic acid: DNA (B-form)* in the window and in the planner step) builds
 DNA with the same options: Watson-Crick duplexes (mismatches and G·T wobbles in an explicit partner) and
-single strands; the other pairings and the triplexes below are RNA only. U is read as T. Every nucleotide
-is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
+single strands; the Hoogsteen and hh pairings and the pyrimidine-motif triplex below are RNA only. U is
+read as T. Every nucleotide is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
 of the same `nucgen.dat`, embedded) on NAB's B-DNA screw, with the axis and dyad of the A-RNA helix:
 C3'-exo sugars (pseudorotation phase 192°), χ ≈ −98°, 10 bp per turn (twist 36.0°, rise 3.38 Å),
 Watson-Crick pairs with C1'–C1' 10.9 Å and O3'–P 1.60 Å. As published, its backbone (ε 155°, ζ −95°)
@@ -2390,36 +2411,44 @@ duplex above, unchanged. The Leontis-Westhof rules fix the strand orientation:
 | `--pairing` | pairs (strand 1 · strand 2) | strands | Leontis-Westhof |
 |---|---|---|---|
 | `wc` | A·U, G·C (G·U wobble) | antiparallel | cis WC/WC |
-| `reverse-wc` | A·U, G·C (either strand) | parallel | trans WC/WC (barnaba `WWt`) |
-| `hoogsteen` | A·U, G·C+ (U / C on the Hoogsteen edge of the strand-1 purine) | parallel | cis WC/Hoogsteen (`HWc`) |
-| `reverse-hoogsteen` | A·U, A·A, G·G (partner WC edge on the strand-1 purine Hoogsteen edge) | antiparallel | trans WC/Hoogsteen (`HWt`) |
-| `hh` | A·A (N6–N7 twice) | parallel | trans Hoogsteen/Hoogsteen (`HHt`), as PDB 4JRD |
+| `hoogsteen` | A·U, G·C+ (U / C on the Hoogsteen edge of the strand-1 purine; strand 1 A / G only) | parallel | cis WC/Hoogsteen (`HWc`) |
+| `hh` | A·A only (N6–N7 twice; other bases are refused) | parallel | trans Hoogsteen/Hoogsteen (`HHt`), as PDB 4JRD |
 
-`--partner auto` gives the canonical partner of each strand-1 base (the complement for `reverse-wc` and
-`hoogsteen`, A·U / G·G for `reverse-hoogsteen`, the same base for `hh`); a parallel partner is read
-5'→3' in the same direction as strand 1 (residue *i* pairs with residue *i*). For the Hoogsteen pairings
-strand 1 must be the purine strand. `--triplex hoogsteen` (pyrimidine motif: U·A-U, C+·G-C, third
-strand parallel to strand 1) or `--triplex reverse-hoogsteen` (purine motif: A·A-U, G·G-C, also U·A-U,
-antiparallel) adds a third strand in the major groove on the Hoogsteen edge of the strand-1 purines of a
-Watson-Crick duplex; `--third-strand` gives its sequence 5'→3' (default `auto`: the canonical motif
+`reverse-wc` (parallel trans WC/WC) and `reverse-hoogsteen` (antiparallel trans WC/Hoogsteen) are refused for
+RNA, which is not known to form them (Pallan et al. 2007; Habibian et al. 2018); the builder window greys them
+out, and the command line and the planner step stop with that reason.
+
+`--partner auto` gives the canonical partner of each strand-1 base (the complement for `hoogsteen`, A for
+`hh`); a parallel partner is read 5'→3' in the same direction as strand 1 (residue *i* pairs with residue
+*i*). For `hoogsteen` and the triplex strand 1 must be the purine strand: a strand-1 C or U is refused, with
+its positions. `--triplex hoogsteen` (pyrimidine motif: U·A-U, C+·G-C, third strand parallel to strand 1)
+adds a third strand in the major groove on the Hoogsteen edge of the strand-1 purines of a Watson-Crick
+duplex; `--triplex reverse-hoogsteen` (the purine motif) is refused for RNA: it forms only when all three
+strands are DNA (Semerad & Maher 1994); `--third-strand` gives its sequence 5'→3' (default `auto`: the canonical motif
 bases), `--chains A,B,C` / `--start=1,1,1` its chain id and numbering (default: the next free chain id).
-Mismatches are allowed: they are placed in the frame of the reference pair and reported (strand-1
-pyrimidines have no Hoogsteen edge for the Hoogsteen pairings and the triplex). Protonated C+ is
-written as plain C with a note (protonate N3 or restrain the pair for the simulation).
+Mismatches of a strand-1 purine are allowed: they are placed in the frame of the reference pair and
+reported, and a pair without a base-base H-bond (no N/O donor-acceptor pair within 3.5 Å) is named in a
+warning. With `--hydrogens` the C+ of G·C+ Hoogsteen pairs and C+·G-C triples is N3-protonated and written
+as CH, the wwPDB CCD's N3-protonated cytidine (hydrogen HN3); AmberTools' RNA libraries have no CH unit, so
+the Amber build step asks for a CH library or a build without hydrogens. Without hydrogens, and in L builds
+(the CCD has no L form), it is plain C with a note (protonate N3 or restrain the pair for the
+simulation).
 
 How they are built: every nucleotide is the C3'-endo / anti nucleotide of PDB 4JRD (the poly(rA) parallel
-duplex; its coordinates are embedded, PDB data are CC0) carrying the Arnott base, and each partner base
-is placed coplanar on the H-bond donors / acceptors of the two edges (2.9 Å). `hh` is the 4JRD helix
-itself (twist 41.8°, rise 3.79 Å; a poly(A) 10-mer has a phosphorus RMSD of 0.8 Å to 4JRD). For the
-other pairings and the triplexes MDATK fits the helical screw and the backbone torsions that repeat a
-reference level (A·U; A·U-U / A·U-A for the triplexes) with closed O3'–P links and no close contacts; a
-partner strand with other pairs (G·C, G·G, mismatches) is then closed residue by residue (small rigid
-shifts of each nucleoside, H-bonds kept). The Watson-Crick duplex of a triplex is fitted together with
-the third strand (the Arnott A-form duplex leaves no room for it). These are **starting models to be
-minimised**: the parallel and reverse pairings are not A-form RNA, and the notes say how far off the
-model is — O3'–P link range and gaps, heavy-atom contacts closer than 2.4 Å, the H-bond distances, the
+duplex; its coordinates are embedded, PDB data are CC0) carrying the Arnott base. `hh` is the 4JRD helix
+itself (twist 41.8°, rise 3.79 Å; a poly(A) 10-mer has a phosphorus RMSD of 0.8 Å to 4JRD). `hoogsteen`
+and the `hoogsteen` triplex take their geometry from RNA triplex crystal structures (PDB 3P22, 4PLX, 6SVS
+and 7JNH: 67 stacked U·A-U / C+·G-C triples, `tools/derive_hoogsteen_geometry.py`): the mean step, the
+partner poses, the base-plane angles and the sugars, fitted with closed O3'–P links, H-bonds of 2.9 Å and
+no close contacts over 12 levels. They have twist ≈ 30–31°, rise 3.2–3.3 Å and base planes 3.3–3.5 Å apart
+(crystals: 30.7°, 2.9–3.0 Å, 3.3 Å); uniform G·C+ / C+·G-C helices have their own fit. Levels with other
+pairs (G·C+ among A·U, mismatches) are then closed by small rigid moves of each level (pairs kept, the
+stacking of each step held), solved to convergence, so the model is the same on every machine (within
+0.001 Å). These are **starting models to be minimised**, and the notes say how far off the
+model is — O3'–P link range and gaps, link angles more than 5° off C3'–O3'–P 119.7° / O3'–P–O5' 104.0°,
+heavy-atom contacts closer than 2.4 Å, the H-bond distances, base pairs without a base-base H-bond, the
 mismatches and the mean backbone torsions of each strand next to the 4JRD values. Long mixed sequences
-can take some seconds (reverse-Hoogsteen G·G pairs the longest). The secondary-structure output of the
+can take some seconds. The secondary-structure output of the
 planner step (the dot-bracket for helix restraints) is written for Watson-Crick duplexes only (a
 triplex: the third strand unpaired); the other pairings write none, since the Amber helix restraints
 assume Watson-Crick H-bonds. L builds are the mirror images, as for the A-form helix.
@@ -2427,9 +2456,8 @@ assume Watson-Crick H-bonds. L builds are the mirror images, as for the A-form h
 ```bash
 mdatk build helix --seq AAAAAAAAAA --pairing hh -o polyA_hh.pdb          # parallel A·A, as PDB 4JRD
 mdatk build helix --seq AAGAGAAGGA --pairing hoogsteen -o hoog.pdb       # parallel U·A / C+·G
-mdatk build helix --seq GAUCAGUAGC --pairing reverse-wc --chirality L -o rwc_L.pdb
 mdatk build helix --seq AAGAGAAGGA --triplex hoogsteen -o triplex.pdb    # third strand UUCUCUUCCU
-mdatk build helix --seq AAGAG --triplex reverse-hoogsteen --third-strand GAGAA --chains A,B,T -o t.pdb
+mdatk build helix --seq AAGAG --triplex hoogsteen --chirality L --chains A,B,T -o t_L.pdb
 ```
 
 **Mutations.** `A:5G, B:20C`: the new base is superposed on the old glycosidic frame (C1', N9/N1 and the
@@ -2466,7 +2494,7 @@ Add `-p project.mdatk.toml` to log the step (the fit logs its correlation; a hel
 Arnott fibre model of each nucleic acid it holds and, for the other pairings, PDB 4JRD). The planner
 step writes a short script calling `python3 -m mdatk build …` (the step's *Python*, which must be able
 to import MDATK; with the default `python3`, a step written from the Linux AppImage calls the AppImage
-itself). Its modes are *Ideal helix* (*Nucleic acid* RNA or DNA; *Pairing* and *Triplex* for RNA only),
+itself). Its modes are *Ideal helix* (*Nucleic acid* RNA or DNA; *Pairing* and *Triplex* for RNA only; the reverse pairings and the purine motif greyed out),
 *D/L chimera*, *Mutate bases* and *Fit into a density map*; the residue names, terminal names,
 5'-phosphate and hydrogens of a helix or a chimera are on its page *Names & atoms*. A chain id that
 starts with `-` is written as one word (`--chains=-,B`), so that argparse does not take it for an
@@ -2843,7 +2871,8 @@ VMD and writes its own restraints:
   (C1′ O4′ N C2′, C2′ C1′ O2′ C3′, C3′ C2′ O3′ C4′, C4′ C3′ O4′ C5′), default
   200 kcal/mol/rad². N is the base atom bonded to C1′: N9 or N1, or C5 for C-nucleosides such as
   pseudouridine.
-  - The targets come from the C3'-endo Arnott A-RNA fibre nucleotide of MDATK's helix builder:
+  - The targets come from the C3'-endo Arnott A-RNA fibre nucleotide (MDATK's Watson-Crick helix
+    nucleotide up to 0.1.2):
     −35.0°, +40.0°, +38.3° and +33.3° for D residues, and the mirror image (opposite signs) for L
     residues.
   - Each residue's hand comes from its name (LA/LC/LG/LU and terminal forms, CCD 0A…) and must
@@ -3143,6 +3172,13 @@ checked (the paper's PDF, the project's own citation file, or a reference list),
 memory: so is all of Arnott & Hukins 1972 (*Optimised parameters for A-DNA and B-DNA*, Biochem.
 Biophys. Res. Commun. 47, 1504–1509; `arnott1972dna`), the B-DNA fibre model of the structure builder,
 which DNA helices and chimeras with DNA segments cite.
+
+The structure builder cites the sources of the geometry it writes: an RNA Watson-Crick helix (and the RNA
+segments of a chimera) the Arnott A-RNA fibre model of its bases and the primary papers of the 13 crystal
+structures of its A-RNA unit (PDB 1QCU, 2V7R, 2VUQ, 3GVN, 3NJ6, 434D, 5AY3, 5DA6, 6XUR, 7QUA, 8PFQ, 9EN6,
+9YDI); the Hoogsteen duplex and the triplex PDB 4JRD and the papers of the RNA triplex structures 3P22, 4PLX,
+6SVS and 7JNH; `hh` PDB 4JRD. The details of these papers are those of each entry's primary citation in the
+RCSB PDB.
 
 ## Command line reference
 
@@ -3465,11 +3501,10 @@ installed, updated and removed in a temporary data folder next to files MDATK di
   `mdatk/workflows/dictstep.py`.
 - The CCD files of 0A / 0C / 0G / 0U describe the D enantiomer in their SMILES, InChI and ideal
   coordinates; only their chirality restraints are L. MDATK's dictionary step uses its own L SMILES.
-- The parallel, Hoogsteen and reverse-Hoogsteen helices and the triplexes are clash-free starting
-  models, not fibre models: their helix parameters are fitted so that the backbone closes without close
-  contacts (e.g. reverse-wc twist ≈ 22°, rise ≈ 4.2 Å; triplex rise ≈ 5 Å, so stacked bases are
-  ≈ 4.4 Å apart), and some backbone torsions are unusual. Minimise or restrain them before production
-  MD; long sequences take a few seconds per 10 nt to build.
+- The Hoogsteen and hh helices and the triplexes are clash-free starting models: the Hoogsteen duplex and
+  the triplex follow RNA triplex crystal structures (twist ≈ 30–31°, rise 3.2–3.3 Å), but their backbones
+  are closed by a fit and some torsions are unusual. Minimise or restrain them before production MD; long
+  mixed sequences take several seconds to build (a 24-nt mixed Hoogsteen duplex about 12 s).
 - Ideal helices are starting models: hydrogens, OP3 and G·U (DNA: G·T) wobble placements are idealised,
   the B-DNA phosphates are turned 6° from the fibre model (C3′–O3′–P and P–O5′–C5′ about 3 standard
   deviations off their targets), and a self-complementary duplex fitted into a map may come out with its

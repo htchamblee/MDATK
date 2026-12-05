@@ -27,10 +27,11 @@ clashes
     differ: the second atom is in a copy of the model the crystal makes, not the atom of that name here).
     Waters and ions are skipped unless asked for; ions are then checked against their first-shell
     distances (Mg2+-O 2.1 Å is coordination, not a clash).  Hydrogens are never part of it: their
-    positions differ between programs, and the Arnott fiber helix (the builder's ideal A-form) already has
-    H2'(i)...H6/H8(i+1) at 1.57-1.70 Å with its H2' placed from the sugar's own geometry - the
-    C2'(i)...C8/C6(i+1) of the fiber model is 3.5 Å - so smaller hydrogen radii would hide a geometry
-    rather than fix a threshold.
+    positions differ between programs, and a short hydrogen contact usually comes from the heavy atoms:
+    the Arnott fiber helix (the builder's ideal A-form up to MDATK 0.1.2) has H2'(i)...H6/H8(i+1) at
+    1.57-1.70 Å with its H2' placed from the sugar's own geometry, because its C2'(i)...C8/C6(i+1) is
+    3.5 Å (crystal A-RNA 3.8-3.9 Å, 2.2-2.3 Å for the hydrogens; the builder's crystal-derived unit since
+    0.1.3) - so smaller hydrogen radii would hide a geometry rather than fix a threshold.
 links
     Every O3'(i)-P(i+1) of consecutive nucleotides within each TER segment, as tleap bonds them (by name,
     whatever the distance): up to ``link_max`` (2.0 Å) a bond; from there to ``link_fail`` (3.0 Å) a

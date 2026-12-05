@@ -696,15 +696,13 @@ def cmd_build(args) -> int:
         entry.files = [args.output]
         entry.summary = "\n".join(res.notes)
         if args.build_command == "helix":
-            from .citations import keys_for
-            other = getattr(args, "pairing", "wc") != "wc" or getattr(args, "triplex", "none") not in (None, "", "none")
-            fiber = "arnott-bdna" if na == "dna" else "arnott-arna"
-            entry.citations = keys_for([fiber] + (["pdb-4jrd"] if other else []))  # the template sources
+            from .citations import helix_resources, keys_for
+            entry.citations = keys_for(helix_resources(na, getattr(args, "pairing", "wc"),
+                                                       getattr(args, "triplex", "none")))  # the template sources
         elif args.build_command == "chimera":
-            from .citations import keys_for
-            fibers = {"rna": "arnott-arna", "dna": "arnott-bdna"}  # the helices of the segments, in order of use
-            used = chimera.nucleic_acids(args.design, getattr(args, "na", "rna"))
-            entry.citations = keys_for([fibers[n] for n in used])
+            from .citations import chimera_resources, keys_for
+            used = chimera.nucleic_acids(args.design, getattr(args, "na", "rna"))  # the segments, in order of use
+            entry.citations = keys_for(chimera_resources(used))
     if res.cc is not None:
         print(json.dumps({"output": os.path.abspath(args.output), "cc": round(res.cc, 4)}, indent=2))
     return 0

@@ -139,7 +139,9 @@ def test_dna_helix_command_checks_ports_data_describe_and_files():
     assert TOOL.describe(settings(nucleic_acid="dna")) == "D-DNA helix (no sequence)"
     assert TOOL.describe(settings(sequence="AAGAG", pairing="hoogsteen")) == "D-RNA helix (hoogsteen) AAGAG"
     assert TOOL.resources(s) == ["arnott-bdna"] and TOOL.resources(stale) == ["arnott-bdna"]
-    assert TOOL.resources(settings(sequence="AAGAG", pairing="hoogsteen")) == ["arnott-arna", "pdb-4jrd"]
+    # the Hoogsteen duplex: the 4JRD nucleotide on the geometry of the RNA triplex crystal structures (BUG-107)
+    assert TOOL.resources(settings(sequence="AAGAG", pairing="hoogsteen")) == ["arnott-arna", "pdb-4jrd",
+                                                                               "rna-triplex-crystal"]
     files = TOOL.generate(s, CTX)
     assert files[0].content.splitlines()[1] == "# MDATK structure builder: Ideal B-form DNA helix"
     assert TOOL.command(s, CTX) in files[0].content.splitlines()
@@ -187,9 +189,10 @@ def test_chimera_ports_data_describe_citations_and_files():
     assert TOOL.describe(settings(mode="chimera", design="D-RNA:GGXAUC 3'-5' L-RNA:GAUGCC")) == \
         "chimera D-RNA:GGXAUC 3'-5' L-R…"
     # citations: the fiber models of the nucleic acids used
-    assert TOOL.resources(s) == ["arnott-arna"]
+    assert TOOL.resources(s) == ["arnott-arna", "arna-crystal"]  # the crystal-derived A-RNA unit (BUG-115)
     assert TOOL.resources(settings(mode="chimera", design="D-DNA:GGC 3'-5' D-RNA:GCC")) == ["arnott-bdna",
-                                                                                            "arnott-arna"]
+                                                                                            "arnott-arna",
+                                                                                            "arna-crystal"]
     assert TOOL.resources(settings(mode="chimera", design="D:GC 3'-5' L:GC", chimera_na="dna")) == ["arnott-bdna"]
     assert TOOL.resources(settings(mode="chimera", design="D:GC 3'-5'")) == []
     # the script: its title as 'mdatk build chimera' logs it, no secondary structure

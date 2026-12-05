@@ -188,7 +188,7 @@ def test_validity_before_clustering_and_quality_after(tmp_path):
     assert by["r01/S_000002"]["hands_L"] == "14" and "0 D where 14 are expected" in by["r01/S_000002"][
         "invalid_reason"]
     assert by["r01/S_000003"]["base_errors"] == "1" and "B:14 A for C" in by["r01/S_000003"]["invalid_reason"]
-    assert float(by["r01/S_000004"]["o3p_max"]) > 2.0 and by["r01/S_000001"]["o3p_max"] == "1.594"
+    assert float(by["r01/S_000004"]["o3p_max"]) > 2.0 and by["r01/S_000001"]["o3p_max"] == "1.602"  # the helix's own
     assert by["r01/S_000005"]["pairs_formed"] == "0" and by["r01/S_000001"]["pairs_formed"] == "3"
     assert table.select({"valid": 0})[0] and len(table.select({"linear_chainbreak": 5})[0]) == 10
 

@@ -22,6 +22,10 @@ VIRTUAL = {"VRT", "XXX"}
 RESNAMES = {"RA": "A", "RC": "C", "RG": "G", "RU": "U", "ADE": "A", "CYT": "C", "GUA": "G",
             "URA": "U", "URI": "U", "A5": "A", "C5": "C", "G5": "G", "U5": "U", "A3": "A",
             "C3": "C", "G3": "G", "U3": "U"}
+# the wwPDB CCD's N3-protonated cytidine (C+ of G·C+ Hoogsteen pairs, written by MDATK's structure builder with
+# hydrogens): kept as it is (not renamed to C, which would drop the charge unnoticed) and reported, since
+# AmberTools' RNA libraries have no unit of that name
+PROTONATED_C = "CH"
 
 
 def is_hydrogen(line):
@@ -54,6 +58,7 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
     pending_ter = False
     first_residue = False
     stats = {"atoms": 0, "hydrogens": 0, "phosphates": 0, "waters": 0, "chains": 0}
+    protonated = []  # (chain, residue) of the CH residues
     if drop_virtual:
         stats["virtual"] = 0
     for raw in lines:
@@ -100,11 +105,15 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
             continue
         if rename and resname.upper() in RESNAMES:
             line = line[:17] + f"{RESNAMES[resname.upper()]:>3s}" + line[20:]
+        if resname.upper() == PROTONATED_C and key not in protonated:
+            protonated.append(key)
         out.append(line.rstrip())
         stats["atoms"] += 1
     if out and not out[-1].startswith("TER"):
         out.append("TER")
     out.append("END")
+    if protonated:
+        stats["protonated"] = [f"{c.strip() or '_'}:{r.strip()}" for c, r in protonated]
     return out, stats
 
 
@@ -133,4 +142,9 @@ def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rena
           f"{stats['waters']} water atoms"
           + (f", {stats['virtual']} atoms of Rosetta virtual residues" if stats.get("virtual") else ""),
           file=sys.stderr)
+    if stats.get("protonated"):
+        where = stats["protonated"]
+        print(f"WARNING: kept {len(where)} N3-protonated cytidine(s) {PROTONATED_C} (C+): "
+              + ", ".join(where[:8]) + (" ..." if len(where) > 8 else "")
+              + f"; tleap needs a unit named {PROTONATED_C} (AmberTools' RNA libraries have none)", file=sys.stderr)
     return 0

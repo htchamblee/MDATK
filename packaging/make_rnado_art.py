@@ -17,14 +17,15 @@ backgrounds, and the small sizes enlarged) for checking the art; they do not bel
 ``packaging/make_icon.py`` turns the PNGs into the Windows ``rnado.ico`` at build time.
 
 The helix is not a generic ladder: it is the ideal A-form RNA duplex of MDATK's own builder
-(:func:`mdatk.builder.build_helix`, Arnott fibre parameters: 11 bp per turn, twist 32.7 degrees, rise
-2.81 A, right-handed), read back with :func:`mdatk.pdbtools.read_pdb`.  The two backbones are smooth
-ribbons (cubic splines) through the P atoms; every base pair is a rung from the ribbon next to C4'
-over C1' and the hydrogen-bonded ring nitrogens (N1 of the purine, N3 of the pyrimidine) to C1' and the
-other ribbon, with bead nodes on the two C1' atoms and the two nitrogens.  So the drawing keeps the
-A-form geometry: the pairs sit about 5 A off the helix axis (the hollow core) and are inclined by 17
-to 19 degrees, and between the P ribbons the deep, narrow major groove (11.3 A vertical gap) alternates
-with the wide, shallow minor groove (19.6 A); ``VIEW_AZIMUTH`` says which features the view shows.
+(:func:`mdatk.builder.build_helix`, its crystal-derived A-RNA unit: 10.8 bp per turn, twist 33.25 degrees,
+rise 2.655 A, right-handed; the logo of MDATK 0.1.2 was drawn from the Arnott fibre model, 11 bp, 32.7
+degrees, 2.81 A), read back with :func:`mdatk.pdbtools.read_pdb`.  The two backbones are smooth ribbons
+(cubic splines) through the P atoms; every base pair is a rung from the ribbon next to C4' over C1' and the
+hydrogen-bonded ring nitrogens (N1 of the purine, N3 of the pyrimidine) to C1' and the other ribbon, with
+bead nodes on the two C1' atoms and the two nitrogens.  So the drawing keeps the
+A-form geometry: the pairs sit about 4.6 A off the helix axis (the hollow core) and are inclined by about
+13.5 degrees, and between the P ribbons the deep, narrow major groove (10.8 A vertical gap) alternates
+with the wide, shallow minor groove (17.9 A); ``VIEW_AZIMUTH`` says which features the view shows.
 
 The tornado comes from a funnel taper (:class:`Funnel`): the distance of every atom from the helix
 axis is multiplied by a smooth function of its height, wide at the top and narrow at the bottom tip.
@@ -101,15 +102,15 @@ TINY_SEQUENCE = "GGCGUCAGCC"  # 10 bp for the 16 and 24 px icons: about one turn
 
 # The view.  The helix axis stays vertical; VIEW_AZIMUTH turns the model about it, VIEW_ELEVATION looks
 # down on it from slightly above.  Along any vertical line on the near side the P ribbons alternate
-# between a narrow gap of 11.3 A (the deep, narrow major groove: the two near strands run close together
-# and the dark pairs on the far side show through it) and a wide gap of 19.6 A (the wide, shallow minor
+# between a narrow gap of 10.8 A (the deep, narrow major groove: the two near strands run close together
+# and the dark pairs on the far side show through it) and a wide gap of 17.9 A (the wide, shallow minor
 # groove, which the bright near pairs fill almost to the backbones).  At this azimuth the wide top of
 # the logo's funnel shows a near minor groove (85 % of the height) with its inclined rungs, then a major
 # groove at 64 %, a minor groove at 44 % and a major groove at 23 %; the elevation adds the inclination
 # of the pairs and, at the open top, the hollow core (pairs about 5 A off the axis).
 VIEW_AZIMUTH = 160.0
 VIEW_ELEVATION = 9.0
-P_RADIUS = 8.71  # A: radius of the P atoms in the Arnott model (the backbone ribbons)
+P_RADIUS = 9.06  # A: radius of the P atoms of the builder's A-RNA unit (the backbone ribbons; Arnott model 8.71)
 
 
 @dataclass

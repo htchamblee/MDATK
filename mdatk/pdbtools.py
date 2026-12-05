@@ -118,6 +118,10 @@ _NT_RE = re.compile(r"^([RL0D]?)([ACGTU])([53N]?)$")
 _LDNA_RE = re.compile(r"^(?:0D([ACGT])|LD([ACGT])([53N]?))$")
 _NT_ALIASES = {"ADE": ("A", "rna"), "CYT": ("C", "rna"), "GUA": ("G", "rna"), "URA": ("U", "rna"),
                "URI": ("U", "rna"), "THY": ("T", "dna")}
+# The wwPDB CCD's N3-protonated cytidine (C+, the cytosine of a G·C+ Hoogsteen pair or C+·G-C triple): a C with
+# the N3 hydrogen HN3 (the CCD's atom names, the others those of C).  D only: the CCD has no L form.  The schemes
+# keep the name (it is the component; the Amber libraries have no unit for it: convert_names says so)
+PROTONATED_C = "CH"
 _TWO_LETTER_ELEMENTS = frozenset({"MG", "NA", "CL", "ZN", "MN", "CA", "LI", "RB", "CS", "SR", "BA", "CD",
                                   "FE", "CO", "NI", "CU", "BR", "AG", "HG", "PB", "TL", "AU", "PT"})
 _SEQRES_ORDER = ("MODRES", "HET", "HETNAM", "HETSYN", "FORMUL", "HELIX", "SHEET", "SSBOND", "LINK",
@@ -203,7 +207,8 @@ def parse_residue_name(name: str) -> Optional[ResidueName]:
 
     RNA: A, A5, A3, AN, RA, RA5, RA3, RAN, ADE/CYT/GUA/URA/URI; L-RNA: LA, LA5, LA3, 0A, 0A5, 0A3 (and the
     N forms); DNA: DA, DA5, DA3, DAN, T, THY ...; L-DNA: the CCD components 0DA, 0DC, 0DG, 0DT and the
-    Amber-style LDA ... of MDATK's builder (LDA5, LDA3, LDAN in files written before 0.0.17).
+    Amber-style LDA ... of MDATK's builder (LDA5, LDA3, LDAN in files written before 0.0.17); CH, the CCD's
+    N3-protonated cytidine (C+, D-RNA: :data:`PROTONATED_C`).
 
     A name alone can mean something else: in the CCD, LA, LU and RA are the lanthanum, lutetium and radium ions,
     LDA a detergent (lauryldimethylamine N-oxide), LDT a ligand without a sugar, LDC an L-2'-deoxycytidine
@@ -213,6 +218,8 @@ def parse_residue_name(name: str) -> Optional[ResidueName]:
     a sugar, so their hand is the one the geometry gives (:func:`assign_chirality` measures it).
     """
     n = name.strip().upper()
+    if n == PROTONATED_C:
+        return ResidueName("C", "rna", "D", "")
     if n in _NT_ALIASES:
         base, sugar = _NT_ALIASES[n]
         return ResidueName(base, sugar, "D", "")
@@ -1422,6 +1429,7 @@ def convert_names(structure: Structure, scheme: str, only=None, terminals: bool 
     links = _FOLLOWERS.get(id(structure))  # the LINK records (the decorator follows them through this)
     changes = Counter()
     term_mismatch, phosphate, single_l, kept_phosphate, plain_l, l_dna = [], [], [], [], [], []
+    protonated: List[Residue] = []  # CH: the CCD component of C+, named so in every scheme
     junctions, bonded_o5 = [], []
     kept_dna = seen = 0  # DNA residues the scheme leaves alone; nucleotides it names
     for seg in structure.segments:
@@ -1436,6 +1444,9 @@ def convert_names(structure: Structure, scheme: str, only=None, terminals: bool 
                 continue
             seen += 1
             chir = res.chirality or nt.chirality
+            if res.name.strip().upper() == PROTONATED_C:
+                protonated.append(res)
+                continue
             has_p = any(a.name == "P" for a in res.atoms)
             # 0A5 ... stand for a 5'-OH end; a 5' end with its phosphate is the CCD component itself (a single
             # residue with a 5'-phosphate and a 3'-OH is the component, too)
@@ -1504,6 +1515,20 @@ def convert_names(structure: Structure, scheme: str, only=None, terminals: bool 
         notes.append(f"L-DNA: {len(l_dna)} residue(s) ({ranges_text(l_dna)}) have MDATK's Amber-style names LDA, "
                      "LDC, LDG, LDT (three characters at the chain ends too); AmberTools ships no L-DNA library: the "
                      "Amber build step generates its units (LDNA.lib) from the DNA force field")
+    if protonated:
+        what = (f"{len(protonated)} N3-protonated cytidine(s) ({ranges_text(protonated)}) keep the CCD name "
+                f"{PROTONATED_C} (C+, with the N3 hydrogen HN3)")
+        if scheme == "amber":
+            notes.append(f"WARNING: {what}: AmberTools' RNA libraries (OL3 and the others) have no {PROTONATED_C} "
+                         f"unit and tleap cannot build one; load a library with a {PROTONATED_C} unit, or use a "
+                         "model without the N3 proton (plain C: the structure builder writes that without "
+                         "hydrogens)")
+        else:
+            notes.append(what)
+        hand_l = [r for r in protonated if (r.chirality or "D") == "L"]
+        if hand_l:
+            notes.append(f"WARNING: {len(hand_l)} residue(s) named {PROTONATED_C} are L ({ranges_text(hand_l)}): the "
+                         f"CCD's {PROTONATED_C} is D and has no L form, so their name says D")
     if plain_l:
         notes.append(f"WARNING: the standard scheme gives {len(plain_l)} L residue(s) plain D names "
                      f"({ranges_text(plain_l)}): the names no longer record the hand. Use this copy only for "

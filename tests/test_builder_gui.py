@@ -31,6 +31,11 @@ from mdatk.config import Project  # noqa: E402
 from mdatk.gui.builderdialog import PAGES, BuilderWindow, chimera_file_name  # noqa: E402
 from mdatk.projectfile import read_log  # noqa: E402
 
+from mdatk.citations import RESOURCES  # noqa: E402
+
+# the references of the crystal-derived Watson-Crick A-RNA unit every RNA helix cites (MDATK-BUG-115)
+ARNA_CRYSTAL = list(RESOURCES["arna-crystal"].keys)
+
 
 def pump(seconds=0.2):
     end = time.time() + seconds
@@ -394,7 +399,7 @@ def test_write_pdb_fits_a_chimera_in_the_worker(window, tmp_path, monkeypatch, f
     entry = read_log(w.host.project_path)[-1]
     assert (entry["step"], entry["title"], entry["status"]) == ("build chimera",
                                                                 "Chimera 5'-D-RNA(2)-3'p3'-L-RNA(2)-5'", "ok")
-    assert entry["files"] == [str(out)] and entry["citations"] == ["arnott1972"]
+    assert entry["files"] == [str(out)] and entry["citations"] == ["arnott1972"] + ARNA_CRYSTAL
     assert "Junction 1 (3'-3'" in entry["summary"]
     assert entry["summary"].splitlines()[0] == ("Design: D:GC 3'-3' L:GC (default nucleic acid RNA; chains "
                                                 "P,Q,R,S; residue names amber)")

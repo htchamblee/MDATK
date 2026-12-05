@@ -11,6 +11,11 @@ from mdatk import builder as B
 from mdatk import pdbtools as pt
 from mdatk.secstruct import WATSON_CRICK, WOBBLE, PairDetector
 
+from mdatk.citations import RESOURCES
+
+# the references of the crystal-derived Watson-Crick A-RNA unit every RNA helix cites (MDATK-BUG-115)
+ARNA_CRYSTAL = list(RESOURCES["arna-crystal"].keys)
+
 SEQ = "GATCGTACGT"
 
 
@@ -176,10 +181,11 @@ def test_templates_and_atom_order():
         turned = o3 + v * math.cos(th) + np.cross(k, v) * math.sin(th) + k * (k @ v) * (1 - math.cos(th))
         assert t[name] == pytest.approx(turned, abs=1e-9), name
         assert dist(t[name], cyl[name]) == pytest.approx({"P": 0.106, "OP1": 0.229, "OP2": 0.229}[name], abs=1e-3)
-    # the A-RNA template keeps its table's phosphate
+    # the A-RNA template keeps its table's phosphate (the crystal-derived Watson-Crick unit, MDATK-BUG-115)
     p = B.template("A", False)["P"]
-    assert math.hypot(p[0], p[1]) == pytest.approx(8.71) and math.degrees(math.atan2(p[1], p[0])) == pytest.approx(
-        70.5) and p[2] == pytest.approx(-3.75)
+    assert B._WC_BACKBONE[0] == ("P", 9.063, 70.82, -3.307)
+    assert math.hypot(p[0], p[1]) == pytest.approx(9.063) and math.degrees(math.atan2(p[1], p[0])) == pytest.approx(
+        70.82) and p[2] == pytest.approx(-3.307)
 
 
 @pytest.mark.parametrize("chirality", ["D", "L"])
@@ -398,9 +404,11 @@ def _wobble_fit(na, contacts=False):
 
 
 def test_g_t_wobble_turns_are_derived_as_the_g_u_turns():
-    # the least squares of WOBBLE_TURN reproduces it, and the A-form G·U stays outside the clash distance
-    turns, hb, worst = _wobble_fit("rna")
-    assert turns.tolist() == [B.WOBBLE_TURN["G"], B.WOBBLE_TURN["U"]] and worst < 0
+    # the least squares of WOBBLE_TURN, kept outside the clash distance, reproduces it; on the crystal-derived
+    # A-form unit (MDATK-BUG-115) the fit on its own turns the U's C6 onto its own O5' (on the Arnott fiber it did not)
+    turns, hb, worst = _wobble_fit("rna", contacts=True)
+    assert turns.tolist() == [B.WOBBLE_TURN["G"], B.WOBBLE_TURN["U"]] and worst < -0.04
+    assert hb == pytest.approx([2.82, 2.94], abs=0.01) and _wobble_fit("rna")[2] > 0
     # on the B-form the same fit turns the T onto its own sugar and its 5' neighbour
     turns, hb, worst = _wobble_fit("dna")
     assert turns.tolist() == [-13.5, 11.5] and worst > 0.3
@@ -525,7 +533,8 @@ def test_dna_cli_logs_title_and_citations(tmp_path):
     assert [r.name for r in pt.read_pdb(str(d_dna)).residues()][:2] == ["DG", "DG"]
     assert main(["build", "helix", "--seq", "GGCAT", "-o", str(rna), "-p", str(proj)]) == 0  # RNA by default
     entry = read_log(str(proj))[-1]
-    assert entry["title"] == "Ideal A-form D-RNA helix GGCAT" and entry["citations"] == ["arnott1972"]
+    assert entry["title"] == "Ideal A-form D-RNA helix GGCAT"
+    assert entry["citations"] == ["arnott1972"] + ARNA_CRYSTAL
     assert [r.name for r in pt.read_pdb(str(rna)).residues()][:2] == ["G", "G"]
     assert main(["build", "helix", "--seq", "AAGAG", "--na", "dna", "--pairing", "hoogsteen",
                  "-o", str(tmp_path / "bad.pdb"), "-p", str(proj)]) == 1

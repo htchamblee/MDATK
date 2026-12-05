@@ -18,7 +18,9 @@ with later step types is pinned too.
 ``test_released_output_unchanged`` (tests/test_golden.py) regenerates the same cases with the
 current code and compares.  Two things are normalised before hashing, because they change with
 every release or every day by design: the MDATK version in "written by MDATK x.y.z" texts and
-dates (YYYY-MM-DD).  Everything else must be byte-identical.
+dates (YYYY-MM-DD); and the intended text changes in ``REWRITES`` and the citations added since 0.0.7
+(``NEW_CITATION_*``) are mapped back to the 0.0.7 text.
+Everything else must be byte-identical.
 """
 
 from __future__ import annotations
@@ -37,8 +39,79 @@ VERSION_RE = re.compile(r"\b(MDATK|mdatk) \d+\.\d+\.\d+(?:\.\d+)?\b")
 DATE_RE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 
 
+# Intended changes of text, mapped back to the 0.0.7 text before hashing, so that the rest of each file stays
+# checked byte for byte (a whole-file exemption in tests/test_golden.py would leave the Amber build unchecked):
+REWRITES = [
+    # 0.1.3: the ParmEd comment gives the full reference of Mlýnský et al., JCTC 2026 (docs/NBFIX19.md)
+    (re.compile(re.escape(
+        "# potential (Kuehrova, Mlynsky et al., JCTC 2019, 15, 3288-3305) with the NBfix19 modification\n"
+        "# of Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., JCTC 2026, 22,\n"
+        "# 9154-9166, doi:10.1021/acs.jctc.6c00924; the pair values below are that paper's\n")),
+     "# potential (Kuehrova & Mlynsky et al., JCTC 2019) with the NBfix19 modification;\n"
+     "# for details, see Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., 2026\n"),
+]
+# 0.1.3: references and resources added to the scripts' "Please cite" blocks since 0.0.7, taken out again (with
+# the heading re-wrapped as mdatk.citations.comment_lines wraps it) so that the rest of each block is compared:
+# NBfix19's values are cited to Mlýnský et al. 2026 (docs/NBFIX19.md); the structure builder cites the crystal
+# structures of its Watson-Crick A-RNA unit (MDATK-BUG-115) and of its Hoogsteen helices (MDATK-BUG-107)
+NEW_CITATION_DOIS = ("10.1021/acs.jctc.6c00924",)
+NEW_CITATION_RESOURCES = ("arna-crystal", "rna-triplex-crystal")
+CITE_WIDTH = 100  # mdatk.citations.comment_lines' default width
+
+
+def _new_citations():
+    from mdatk.citations import REFERENCES, RESOURCES
+    dois = set(NEW_CITATION_DOIS)
+    names = []
+    for rid in NEW_CITATION_RESOURCES:
+        names.append(RESOURCES[rid].name)
+        dois |= {REFERENCES[k].doi for k in RESOURCES[rid].keys}
+    return names, dois
+
+
+def _old_citations(text: str) -> str:
+    """The "Please cite" blocks of ``text`` without the references and resources added since 0.0.7."""
+    import textwrap
+    names, dois = _new_citations()
+    lines = text.split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        m = re.match(r"^(.*?)Please cite \(", lines[i])
+        if not m:
+            out.append(lines[i])
+            i += 1
+            continue
+        prefix = m.group(1)
+        head = [lines[i]]
+        while not head[-1].endswith("):") and i + 1 < len(lines):
+            i += 1
+            head.append(lines[i])
+        i += 1
+        entries = []
+        while i < len(lines) and lines[i].startswith(prefix + "  - "):
+            entry = [lines[i]]
+            i += 1
+            while i < len(lines) and lines[i].startswith(prefix + "    "):
+                entry.append(lines[i])
+                i += 1
+            entries.append(entry)
+        heading = " ".join(h[len(prefix):] for h in head)
+        listed = heading[len("Please cite ("):-2]
+        for name in names:
+            listed = listed.replace(", " + name, "").replace(name + ", ", "").replace(name, "")
+        kept = [e for e in entries if not any(d in " ".join(e) for d in dois)]
+        if kept:
+            out += [f"{prefix}{w}" for w in textwrap.wrap(f"Please cite ({listed}):", CITE_WIDTH - len(prefix))]
+            out += [ln for e in kept for ln in e]
+    return "\n".join(out)
+
+
 def normalise(text: str, root: str) -> str:
     text = text.replace(root, "<ROOT>")
+    for rx, old in REWRITES:
+        text = rx.sub(old, text)
+    if "Please cite (" in text:
+        text = _old_citations(text)
     text = VERSION_RE.sub(lambda m: f"{m.group(1)} <VERSION>", text)
     return DATE_RE.sub("<DATE>", text)
 

@@ -34,9 +34,9 @@ from .scripts import namd_energy as _namd_energy
 from .scripts import namd_mdff as _namd_mdff
 
 # Improper dihedral (centre, partner 1-3; scripts/namd_mdff.SUGAR_CENTRES) of each ribose centre of a
-# D-nucleotide, degrees, measured on the C3'-endo Arnott A-RNA fiber monomer of mdatk.builder (the
-# nucleotide of its default Watson-Crick helices); an L residue gets the mirror image (the negative).
-# The same for every base.
+# D-nucleotide, degrees, measured on the C3'-endo Arnott A-RNA fiber monomer (the nucleotide of
+# mdatk.builder's Watson-Crick helices up to MDATK 0.1.2; its crystal-derived unit of 0.1.3 has -35.15, 41.09,
+# 40.23, 31.71); an L residue gets the mirror image (the negative).  The same for every base.
 D_IMPROPERS = {"C1'": -35.01, "C2'": 40.03, "C3'": 38.30, "C4'": 33.31}
 FOUR_SITE = {"opc", "tip4pew", "tip4pd", "tip4p2005"}
 STEPS_PER_CYCLE = 10  # stepspercycle of every run's configuration

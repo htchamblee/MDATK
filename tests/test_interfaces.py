@@ -86,7 +86,8 @@ def test_side_syntax_groups_and_overlap():
 def test_census_of_a_duplex_and_fingerprint_round_trip():
     s = helix("GGCAUCGAUGCC")
     row = I.census(s, side("A"), side("B"))
-    assert row.counts == {"contacts": 350, "stack": 0, "wc": 12, "gu": 0, "other": None, "bph": 0, "ohph": 0,
+    # contacts: 350 on the Arnott fiber helix; the crystal-derived A-form (MDATK-BUG-115, rise 2.655 Å) packs closer
+    assert row.counts == {"contacts": 462, "stack": 0, "wc": 12, "gu": 0, "other": None, "bph": 0, "ohph": 0,
                           "mgbr": 0}
     d = row.as_dict()
     assert d["residues_a"] == "A:1-12" and d["residues_b"] == "B:1-12" and d["other"] == ""
@@ -95,12 +96,16 @@ def test_census_of_a_duplex_and_fingerprint_round_trip():
     assert I.census(helix("GGUC", partner="GGCU"), side("A"), side("B")).counts["gu"] == 2
 
 
-def test_mismatches_and_trans_pairs_are_not_watson_crick():
+def test_mismatches_and_trans_pairs_are_not_watson_crick(monkeypatch):
     """The old wc column was one N1/N3 distance: it counted an A·C mismatch (two acceptors) and trans
     Watson-Crick pairs, although its docstring said trans pairs read as zero."""
     mismatch = helix("GACG", partner="CGCC")
-    assert old_wc_count(mismatch, "A", "B") == 4
+    # 4 on the Arnott fiber helix; the crystal-derived A-form (MDATK-BUG-115) also brings N1 / N3 of the
+    # neighbouring pairs across the strands within 3.4 Å (A2-C4 3.31, G4-G2 3.21 Å)
+    assert old_wc_count(mismatch, "A", "B") == 6
     assert I.census(mismatch, side("A"), side("B")).counts["wc"] == 3
+    # the parallel tWW helix, which build_helix refuses for RNA (MDATK-BUG-108), built past the refusal
+    monkeypatch.setattr(builder, "_refused", lambda *a, **k: None)
     trans = helix("GAGAGA", pairing="reverse-wc")
     assert old_wc_count(trans, "A", "B") == 3
     assert I.census(trans, side("A"), side("B")).counts["wc"] == 0
