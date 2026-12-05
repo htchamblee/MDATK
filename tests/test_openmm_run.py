@@ -380,11 +380,12 @@ def test_four_site_water_and_hmr_run(tmp_path):
     top, crd = str(tmp_path / "tip4pew.parm7"), str(tmp_path / "tip4pew.rst7")
     S.tip4pew_box(top, crd, n=7, ions=1)
     stages = [dict(name="min1", kind="min", maxcyc=30), md("heat", tempi=0.0, nstlim=40),
-              md("eq", ensemble="npt", mcbarint=5, nstlim=40)]
+              md("eq", ensemble="npt", mcbarint=5, nstlim=40, ntp="2", ramp=True, tempi=280.0, ramp_steps=20)]
     _plan, folder = write_plan(tmp_path / "w", top, crd, stages, separate_production=False, dry_pdb=False)
     out = bash(folder / f"omm_02_openmm-md_{STAMP}.sh")
     assert out.returncode == 0, out.stderr
     assert "MDATK-OpenMM virtual sites: 341" in log_of(folder, "eq")
+    assert "280 -> 300 K over 20 steps, Monte Carlo barostat" in log_of(folder, "eq")  # (anisotropic)
     # HMR: the RNA fixture repartitioned runs 4 fs; the same stage on the plain topology is stopped
     rna_top, rna_crd = S.fixture("rna_tip3p", tmp_path)
     hmr = str(tmp_path / "hmr.parm7")

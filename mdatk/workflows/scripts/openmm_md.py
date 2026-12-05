@@ -947,6 +947,7 @@ def _run(cfg, run, log, resuming):
         distance_force(system, restraints, periodic)
         log_line(log, f"{TAG} distance restraints: {len(restraints)} from {cfg['disang']}")
     temp0 = run["temp0"]
+    baro_temperature = ""  # the context parameter of the barostat's temperature (follows a ramp)
     if md and run["ensemble"] == "npt":
         if not periodic:
             raise RunError(f"{run['tag']}: constant pressure needs a periodic box")
@@ -954,8 +955,10 @@ def _run(cfg, run, log, resuming):
         if run["ntp"] == "2":
             baro = mm.MonteCarloAnisotropicBarostat(mm.Vec3(*[run["pres0"]] * 3) * unit.bar, start_t * unit.kelvin,
                                                     True, True, True, run["mcbarint"])
+            baro_temperature = mm.MonteCarloAnisotropicBarostat.Temperature()
         else:
             baro = mm.MonteCarloBarostat(run["pres0"] * unit.bar, start_t * unit.kelvin, run["mcbarint"])
+            baro_temperature = mm.MonteCarloBarostat.Temperature()
         if run["seed"] is not None and run["seed"] >= 0:
             baro.setRandomNumberSeed(run["seed"])
         system.addForce(baro)
@@ -1038,8 +1041,8 @@ def _run(cfg, run, log, resuming):
             else:
                 t_now = temp0
             integrator.setTemperature(t_now * unit.kelvin)
-            if run["ensemble"] == "npt":
-                context.setParameter(mm.MonteCarloBarostat.Temperature(), t_now)
+            if baro_temperature:
+                context.setParameter(baro_temperature, t_now)
             simulation.step(target - step)
             step = target
             if step % run["ntpr"] == 0 or step == steps:
