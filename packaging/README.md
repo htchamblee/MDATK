@@ -1,4 +1,4 @@
-# Stand-alone builds (Linux AppImage, Windows)
+# Stand-alone builds (Linux AppImage, Windows, macOS)
 
 This folder builds MDATK as programs that need no Python, conda or virtual environment:
 
@@ -6,10 +6,11 @@ This folder builds MDATK as programs that need no Python, conda or virtual envir
 |---|---|---|
 | Linux x86-64 | `MDATK-<version>-x86_64.AppImage` | built on Rocky Linux 9, runs on Ubuntu 22.04 / RHEL 9 and newer |
 | Windows 10/11 x64 | `MDATK-<version>-windows-x64.zip`, `MDATK-<version>-windows-x64-setup.exe` | **beta, untested** on real machines (CI smoke test only) |
+| macOS 15+ Apple Silicon | `MDATK-<version>-darwin-arm64.zip` (a bundle folder, no `.app`) | **beta, untested** on real machines; no FFmpeg bundled |
 
-Both are [PyInstaller](https://pyinstaller.org) "one-folder" bundles of the MDATK source tree
+All are [PyInstaller](https://pyinstaller.org) "one-folder" bundles of the MDATK source tree
 with Python 3.12, GTK 3 + PyGObject, NumPy, SciPy, Matplotlib, MDAnalysis, Barnaba (+ mdtraj)
-and a static GPL build of FFmpeg. The GitHub Actions workflow `.github/workflows/release.yml`
+and (Linux, Windows) a static GPL build of FFmpeg. The GitHub Actions workflow `.github/workflows/release.yml`
 builds, tests and publishes them (see [CI](#ci-and-releases)). Each build holds two programs:
 MDATK (analysis and videos) and **RNAdo**, the workflow planner for RNA MD set-ups, as a program of
 its own (see [RNAdo](#rnado)).
@@ -18,13 +19,13 @@ its own (see [RNAdo](#rnado)).
 
 | File | Purpose |
 |---|---|
-| `mdatk.spec` | PyInstaller spec: one Analysis, the `mdatk` console program (+ `mdatk-gui.exe` without console on Windows) and `rnado-gui` (RNAdo, windowed); bundles `mdatk/assets` |
+| `mdatk.spec` | PyInstaller spec: one Analysis, the `mdatk` console program (+ `mdatk-gui`: Windows, without console, and macOS) and `rnado-gui` (RNAdo, windowed); bundles `mdatk/assets` |
 | `entry_cli.py`, `entry_gui.py` | entry scripts; call `mdatk.frozen.setup()` first, then `mdatk.cli.main` |
 | `entry_rnado.py` | entry script of `rnado-gui`: `mdatk.frozen.setup()`, then `mdatk.gui.rnado.main` with every argument |
 | `trim.py` | what the builds leave out (module excludes, data/library filters); `python packaging/trim.py DIR` prints a size report |
 | `make_icon.py` | draws the MDATK icon (PNG + ICO) with Pillow at build time; puts `rnado.ico` together from the committed RNAdo PNGs; `--assets` redraws the committed `mdatk/assets/mdatk-icon-<size>.png` (the icons of `mdatk desktop install`) |
 | `make_rnado_art.py` | draws the RNAdo logo, wordmark banner and icons (`mdatk/assets`, committed) from MDATK's own A-form RNA model; run it after changing the art |
-| `collect_licenses.py` | writes `licenses/` into the bundle: licence files of every bundled Python distribution, system package copyright files (dpkg / rpm / pacman), FFmpeg notice, `THIRD_PARTY_NOTICES.txt` |
+| `collect_licenses.py` | writes `licenses/` into the bundle: licence files of every bundled Python distribution, system package copyright files (dpkg / rpm / pacman / Homebrew), FFmpeg notice, `THIRD_PARTY_NOTICES.txt` |
 | `notices/FFMPEG.txt` | FFmpeg licence / source notice template |
 | `smoke_test.py` | tests a finished build (`--version`, `demo`, `analyze`, `render`, barnaba, GUI and RNAdo start); stdlib only |
 | `linux/build_appimage.sh` | the Linux build: PyInstaller → FFmpeg → licences → AppDir → `appimagetool` |
@@ -33,13 +34,17 @@ its own (see [RNAdo](#rnado)).
 | `windows/build_windows.sh` | the Windows build, in an MSYS2 UCRT64 shell (optionally installs the dependencies) |
 | `windows/mdatk.iss` | Inno Setup installer (per-user by default, optional PATH entry; Start-menu entries and optional desktop shortcuts for MDATK and RNAdo) |
 | `windows/README-Windows.txt` | `README.txt` of the Windows build |
+| `macos/build_macos.sh` | the macOS build: PyInstaller → optional FFmpeg → licences → README → bundle folder and zip |
+| `macos/README-macOS.txt` | the `README.txt` of the macOS bundle (first start, quarantine, PATH, FFmpeg) |
 
 Frozen-app support inside the package is in `mdatk/frozen.py`: the bundled FFmpeg
 (`_internal/tools/ffmpeg[.exe]`) goes in front of `PATH`, programs MDATK starts (generated
 scripts, the file manager, cpptraj) get an environment without the bundle's GTK / library
-settings, and MDAnalysis' warning about the (deliberately left out) netCDF4 is silenced. The GI
-typelib path, GDK pixbuf loaders and GSettings schemas are set up by PyInstaller's own runtime
-hooks. On Windows (`mdatk/workflows/runner.py`, `runner_problem()`), MDATK writes workflow
+settings, and MDAnalysis' warning about the (deliberately left out) netCDF4 is silenced. On macOS
+nothing more is needed: PyInstaller points the bundle's `.dylib` files at each other, so
+`DYLD_LIBRARY_PATH` is not set (and a bundle folder in it is removed for the programs MDATK
+starts). The GI typelib path, GDK pixbuf loaders and GSettings schemas are set up by PyInstaller's
+own runtime hooks. On Windows (`mdatk/workflows/runner.py`, `runner_problem()`), MDATK writes workflow
 scripts but does not run them; the GUI's *Run* explains that they run on Linux, a cluster or WSL.
 
 ## Building locally
@@ -91,6 +96,34 @@ Inno Setup 6 (`ISCC.exe`) is installed. Test from PowerShell or cmd, **not** fro
 (its `PATH` would hide DLLs missing from the bundle):
 `python packaging\smoke_test.py build\windows\dist\mdatk\mdatk.exe --render --bundled-ffmpeg`.
 
+### macOS
+
+On a Mac of the architecture to build for (releases: Apple Silicon, macOS 15), from the repository
+folder, with a Python 3.12 that is not Homebrew's own (python.org or `actions/setup-python`):
+
+```bash
+brew install gtk+3 gobject-introspection adwaita-icon-theme pkg-config
+python3 -m pip install "PyGObject>=3.42,<3.51" "pycairo>=1.20" pyinstaller   # built against Homebrew's GTK
+python3 -m pip install . && python3 -m pip uninstall -y mdatk   # MDATK's dependencies; the bundle uses the source
+python3 -m pip install mdtraj future && python3 -m pip install --no-deps barnaba
+packaging/macos/build_macos.sh       # -> dist/MDATK-<version>-darwin-<arch>/ and .zip
+```
+
+Options: `--work DIR` (default `build/macos`, holds the unpacked bundle `dist/mdatk/`), `--out DIR`
+(default `dist`), `--ffmpeg-archive FILE` (environment `FFMPEG_ARCHIVE`; `FFMPEG_URL` names where it came
+from); `MDATK_NO_BARNABA=1`, `MDATK_NO_TRIM=1`.
+
+The bundle is a folder with PyInstaller's own programs `mdatk`, `mdatk-gui` and `rnado-gui` next to
+`_internal/` (no launcher script, no `DYLD_LIBRARY_PATH`), zipped with `ditto` so that permissions and
+symbolic links survive. **FFmpeg**: BtbN's FFmpeg-Builds (Linux, Windows) has no macOS builds, so none
+is downloaded; `--ffmpeg-archive` bundles a static macOS FFmpeg of your choice (checked to be built for
+the architecture and signed ad hoc), otherwise videos use the ffmpeg on `PATH` (`brew install ffmpeg`).
+The build is not signed with a Developer ID or notarized: users clear the download mark once
+(`xattr -dr com.apple.quarantine <folder>`, see `README.txt` of the bundle).
+
+Test: `python3 packaging/smoke_test.py dist/MDATK-*-darwin-*/mdatk --render --gui 20 --rnado 20`
+(`--render` needs an ffmpeg; `--bundled-ffmpeg` only for a build with `--ffmpeg-archive`).
+
 ## CI and releases
 
 `.github/workflows/release.yml` runs on a pushed tag `v*` (publishing a GitHub release with a
@@ -103,7 +136,9 @@ manual dispatch:
    container (no GTK installed) and on Ubuntu 22.04.
 3. **windows** (windows-2022, MSYS2 UCRT64): build zip + installer, smoke test (`--version`,
    `demo`, `analyze`, headless `render`) with only the bundle's DLLs.
-4. **release** (tags only): attaches the AppImage, the Windows files and `SHA256SUMS.txt` to the
+4. **macos-arm64** (macos-15, beta): build the bundle and its zip, smoke test (`--version`, `demo`,
+   `analyze`, `render` with Homebrew's ffmpeg, installed after the build, the GUI and RNAdo).
+5. **release** (tags only): attaches the AppImage, the Windows files, the macOS zip and `SHA256SUMS.txt` to the
    GitHub release; the notes mark Windows as *beta, untested*. It runs only when all jobs above
    passed, so a failed build leaves the release without files instead of half-filled: fix the
    build and publish a new tag.
@@ -121,7 +156,7 @@ start it like this:
 | Build | RNAdo |
 |---|---|
 | AppImage | `./MDATK-<version>-x86_64.AppImage rnado [PROJECT]`, or a symbolic link to the AppImage named `rnado` (`ln -s MDATK-*.AppImage ~/bin/rnado`); the MDATK desktop entry has an "RNAdo" action (right-click on the launcher) once the AppImage is integrated (AppImageLauncher, appimaged); `./MDATK-<version>-x86_64.AppImage desktop install` (or the GUI's *Add MDATK and RNAdo to the applications menu…*) adds an RNAdo entry of its own |
-| bundle folder (Linux, Windows) | `rnado-gui [PROJECT]` (`rnado-gui.exe` on Windows) next to `mdatk` |
+| bundle folder (Linux, Windows, macOS) | `rnado-gui [PROJECT]` (`rnado-gui.exe` on Windows) next to `mdatk` |
 | Windows installer | Start menu "RNAdo", optional desktop shortcut |
 | source / pip install | `rnado` / `rnado-gui` (console and gui scripts of `pyproject.toml`); `mdatk desktop install` adds the menu entries (templates `mdatk/assets/mdatk.desktop`, `rnado.desktop`) |
 
@@ -161,9 +196,9 @@ Bundled: MDATK (with the `.py` sources: workflow generators embed some of them, 
 in `mdatk/assets`), Python 3.12,
 GTK 3, PyGObject / pycairo, NumPy, SciPy, Matplotlib (Agg/PDF/PS/SVG back-ends), MDAnalysis,
 Barnaba + mdtraj (only what `barnaba.annotate` needs), FFmpeg (`_internal/tools`), the Adwaita
-icon theme and the licence texts (`licenses/`). The AppImage also carries the host's Wayland
-client libraries in `_internal/fallback`: PyInstaller leaves them out because they must match the
-host's graphics drivers, so `AppRun` uses each copy (in a folder of its own, `fallback/<name>/<name>`)
+icon theme and the licence texts (`licenses/`); the macOS build has no FFmpeg unless one is given. The AppImage also carries the host's
+Wayland client libraries in `_internal/fallback`: PyInstaller leaves them out because they must match
+the host's graphics drivers, so `AppRun` uses each copy (in a folder of its own, `fallback/<name>/<name>`)
 only on hosts that lack that library (minimal or server installs, e.g. a cluster node used over
 `ssh -X`); desktops keep their own.
 
@@ -199,7 +234,8 @@ MDATK is GPL v3, so bundling GPL components is fine for these builds:
   users can replace them (AppImage: `--appimage-extract`; Windows: the install folder).
 - **PyInstaller bootloader**: GPL 2+ with the bootloader exception.
 - Everything else: see `licenses/THIRD_PARTY_NOTICES.txt` in a build (generated from the
-  distribution metadata, `dpkg` and `pacman`; entries marked "[no licence file found]" need a look).
+  distribution metadata, `dpkg` and `pacman` / `brew`; entries marked "[no licence file found]"
+  need a look).
 
 `LICENSING.md` (plan for a future C++ version) says Barnaba is never bundled and FFmpeg must be
 LGPL-only; that applies to the C++ version, not to these GPL v3 Python builds.
@@ -212,5 +248,8 @@ LGPL-only; that applies to the C++ version, not to these GPL v3 Python builds.
   WSL, or use already-cleaned ones.
 - AppImages need FUSE 2 or 3 (`fusermount`) to mount; without it run
   `./MDATK-*.AppImage --appimage-extract-and-run` or set `APPIMAGE_EXTRACT_AND_RUN=1`.
+- The macOS build is untested on real machines: a bundle folder (no `.app` or `.dmg`), Apple
+  Silicon only (CI has no Intel build), macOS 15 or newer (Homebrew's libraries of the build
+  machine), not notarized (clear the quarantine mark once), and without FFmpeg unless one is given.
 - Matplotlib's font cache is rebuilt at every start (PyInstaller keeps it in a temporary
   folder); this costs a second or two.

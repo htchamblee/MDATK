@@ -1,4 +1,4 @@
-"""Support for the stand-alone builds (PyInstaller: Linux AppImage, Windows).
+"""Support for the stand-alone builds (PyInstaller: Linux AppImage, Windows, macOS).
 
 From a source checkout or a pip installation every function here is a no-op or
 returns ``None`` (except :func:`child_env` in RNAdo started by the analysis
@@ -8,6 +8,9 @@ window, below).  In a frozen build:
   imported) puts the bundled tools folder (FFmpeg) at the front of ``PATH``,
   so the bundled FFmpeg is found before one on ``PATH``, and gives programs
   started later the library path the user had before the bundle changed it.
+  On macOS nothing more is needed: PyInstaller points the bundle's ``.dylib``
+  files at each other (``@rpath`` / ``@loader_path``), so ``DYLD_LIBRARY_PATH``
+  is neither set nor needed.
 * :func:`child_env` is the environment for external programs (generated
   scripts, the file manager): the bundle's GTK / GObject-introspection
   settings point into the bundle and must not leak into the user's programs.
@@ -38,7 +41,9 @@ _HOOK_VARS = ("GI_TYPELIB_PATH", "GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE", "GT
               "GTK_EXE_PREFIX", "GTK_PATH", "PANGO_LIBDIR", "PANGO_SYSCONFDIR", "MPLCONFIGDIR")
 # Passed on unless they point into the bundle.
 _BUNDLE_VARS = ("GDK_PIXBUF_MODULEDIR", "GSETTINGS_SCHEMA_DIR", "FONTCONFIG_FILE", "FONTCONFIG_PATH")
-_PATH_LISTS = ("LD_LIBRARY_PATH", "XDG_DATA_DIRS", "PATH")
+# (DYLD_*: macOS; MDATK does not set them, but a bundle folder in them would make the user's programs load the
+# bundle's libraries instead of their own)
+_PATH_LISTS = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "XDG_DATA_DIRS", "PATH")
 # The user's PYTHONPATH ("" when unset) in a program that mdatk.gui.launch started with its own.
 ORIG_PYTHONPATH = "MDATK_ORIG_PYTHONPATH"
 

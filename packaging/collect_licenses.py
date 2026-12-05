@@ -10,7 +10,8 @@ Writes ``DIST/mdatk/licenses/``:
   distribution (found through PyInstaller's module lists in the work folder)
 * ``system/<package>/``: copyright files of bundled system libraries (Debian /
   Ubuntu: ``dpkg -S`` and ``/usr/share/doc/<pkg>/copyright``; RHEL / Rocky: ``rpm -qf``
-  and ``rpm -qL``; MSYS2: ``pacman -Qo`` and ``share/licenses/<pkg>``)
+  and ``rpm -qL``; MSYS2: ``pacman -Qo`` and ``share/licenses/<pkg>``; macOS / Homebrew: the
+  formula from the file's ``Cellar/<formula>/`` path, ``brew info --json=v1`` and the keg's licence files)
 * ``ffmpeg/``: FFmpeg's licence and where its source code is
 * ``THIRD_PARTY_NOTICES.txt``: one line per component with its licence
 
@@ -24,6 +25,7 @@ import argparse
 import ast
 import glob
 import importlib.metadata as md
+import json
 import os
 import re
 import shutil
@@ -166,6 +168,14 @@ def _pacman_owner(path: str) -> Optional[str]:
     return out.splitlines()[0] if out else None
 
 
+def _brew_owner(path: str) -> Optional[str]:
+    """The Homebrew formula that owns a file, or None: read from the file's real path
+    (``<prefix>/Cellar/<formula>/<version>/...``; ``<prefix>/opt/<formula>`` links into it), so no
+    ``brew`` command runs per file."""
+    m = re.search(r"/Cellar/([^/]+)/[^/]+/", os.path.realpath(path))
+    return m.group(1) if m else None
+
+
 def _rpm_owner(path: str) -> Optional[str]:
     for cand in dict.fromkeys((os.path.realpath(path), path)):
         out = _run(["rpm", "-qf", "--queryformat", "%{NAME}\n", cand]).strip()
@@ -175,7 +185,9 @@ def _rpm_owner(path: str) -> Optional[str]:
 
 
 def _owner_function():
-    """Function file -> owning system package (MSYS2 pacman, Debian dpkg or RPM), or None."""
+    """Function file -> owning system package (MSYS2 pacman, Debian dpkg, RPM, or Homebrew brew), or None."""
+    if sys.platform == "darwin":  # Homebrew (a Linux machine may have Linuxbrew next to its own packages)
+        return _brew_owner if shutil.which("brew") else None
     for tool, owner in (("pacman", _pacman_owner), ("dpkg", _dpkg_owner), ("rpm", _rpm_owner)):
         if shutil.which(tool):
             return owner
@@ -216,6 +228,23 @@ def _system_licence(pkg: str, dest: str) -> Tuple[str, int]:
                 n += _copy([os.path.join(folder, f) for f in os.listdir(folder)
                             if os.path.isfile(os.path.join(folder, f))], dest)
         return (m.group(1).strip() if m else "see package"), n
+    if sys.platform == "darwin" and shutil.which("brew"):
+        # Homebrew: the licence from `brew info --json=v1` (an SPDX expression), the licence files from the
+        # formula's keg (<prefix>/opt/<formula> -> Cellar/<formula>/<version>, where Homebrew keeps them)
+        lic = "see package"
+        try:
+            info = json.loads(_run(["brew", "info", "--json=v1", pkg]) or "[]")
+            value = info[0].get("license") if info else None
+            if isinstance(value, str) and value:
+                lic = value
+        except (json.JSONDecodeError, AttributeError, IndexError):
+            pass
+        keg = _run(["brew", "--prefix", pkg]).strip()
+        files = []
+        if keg and os.path.isdir(keg):
+            files = [os.path.join(keg, f) for f in sorted(os.listdir(keg))
+                     if os.path.isfile(os.path.join(keg, f)) and LICENSE_NAME.search(f)]
+        return lic, _copy(files, dest)
     if not shutil.which("dpkg") and shutil.which("rpm"):
         lic = _run(["rpm", "-q", "--queryformat", "%{LICENSE}", pkg]).strip()
         files = [f for f in _run(["rpm", "-qL", pkg]).splitlines() if os.path.isfile(f)]

@@ -1,9 +1,10 @@
-"""Smoke test of a stand-alone MDATK build (AppImage, bundle folder or Windows mdatk.exe).
+"""Smoke test of a stand-alone MDATK build (AppImage, bundle folder of Linux or macOS, or Windows mdatk.exe).
 
     python packaging/smoke_test.py EXE [--work DIR] [--render] [--barnaba] [--gui SECONDS]
                                        [--rnado SECONDS] [--bundled-ffmpeg] [--version X.Y.Z]
 
-EXE is the AppImage, ``dist/mdatk/mdatk`` or ``dist\\mdatk\\mdatk.exe``.  Runs, in order:
+EXE is the AppImage, ``dist/mdatk/mdatk`` (Linux, or the macOS bundle folder) or
+``dist\\mdatk\\mdatk.exe``.  Runs, in order:
 
 * ``EXE --version``
 * ``EXE demo DIR --no-solvent`` (a small synthetic system) and ``EXE analyze`` on it

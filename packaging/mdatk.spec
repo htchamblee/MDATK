@@ -1,12 +1,12 @@
 # -*- mode: python -*-
-# PyInstaller spec of the stand-alone MDATK builds (Linux AppImage and Windows).
+# PyInstaller spec of the stand-alone MDATK builds (Linux AppImage, Windows, macOS).
 #
 #   pyinstaller --noconfirm --distpath DIST --workpath WORK packaging/mdatk.spec
 #
 # Produces the folder DIST/mdatk with
 #   mdatk      the command line interface (console program)
-#   mdatk-gui  Windows only: the GTK 3 interface without a console window, same as "mdatk gui"
-#              (on Linux the AppImage's AppRun starts "mdatk gui")
+#   mdatk-gui  Windows and macOS: the GTK 3 interface as a program of its own, same as "mdatk gui"
+#              (Windows: without a console window); on Linux the AppImage's AppRun starts "mdatk gui"
 #   rnado-gui  RNAdo, the workflow planner, as a program of its own (no console window on Windows):
 #              "rnado-gui [PROJECT] [ARGS]" = "python -m mdatk.gui.rnado [PROJECT] [ARGS]"; the
 #              analysis window starts it from here (mdatk.gui.launch.rnado_command)
@@ -16,7 +16,7 @@
 #
 # Environment:
 #   MDATK_ICON_DIR       folder with mdatk.ico and rnado.ico (Windows program icons), from
-#                        packaging/make_icon.py
+#                        packaging/make_icon.py (macOS: a program outside an .app bundle has no icon)
 #   MDATK_NO_BARNABA=1   build without the barnaba base-pair engine
 #   MDATK_NO_TRIM=1      keep everything PyInstaller collects (to measure what trimming saves)
 import os
@@ -29,6 +29,7 @@ from trim import EXCLUDES, keep_entry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 TRIM = not os.environ.get("MDATK_NO_TRIM")
 
 
@@ -111,7 +112,7 @@ exe_cli = EXE(
     icon=ICON,
 )
 exes = [exe_cli]
-if WINDOWS:
+if WINDOWS or MACOS:  # the interface as a program of its own (no console window on Windows)
     exes.append(EXE(
         pyz,
         scripts_for("mdatk-gui"),
@@ -138,7 +139,6 @@ exes.append(EXE(
     console=False,
     icon=RNADO_ICON,
 ))
-
 coll = COLLECT(
     *exes,
     a.binaries,
