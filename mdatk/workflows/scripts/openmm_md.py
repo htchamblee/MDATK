@@ -951,7 +951,8 @@ def _run(cfg, run, log, resuming):
     if md and run["ensemble"] == "npt":
         if not periodic:
             raise RunError(f"{run['tag']}: constant pressure needs a periodic box")
-        start_t = run["tempi"] if run["ramp"] else temp0
+        # (the Monte Carlo acceptance divides by kT: a ramp from 0 K starts the barostat at 1 K)
+        start_t = max(run["tempi"] if run["ramp"] else temp0, 1.0)
         if run["ntp"] == "2":
             baro = mm.MonteCarloAnisotropicBarostat(mm.Vec3(*[run["pres0"]] * 3) * unit.bar, start_t * unit.kelvin,
                                                     True, True, True, run["mcbarint"])
@@ -1042,7 +1043,7 @@ def _run(cfg, run, log, resuming):
                 t_now = temp0
             integrator.setTemperature(t_now * unit.kelvin)
             if baro_temperature:
-                context.setParameter(baro_temperature, t_now)
+                context.setParameter(baro_temperature, max(t_now, 1.0))
             simulation.step(target - step)
             step = target
             if step % run["ntpr"] == 0 or step == steps:

@@ -1759,8 +1759,9 @@ counts its atoms when the topology exists.
 **Engine.** *Platform* CUDA (default), OpenCL, CPU or Reference (tests); *Precision* mixed (default), single or
 double; *GPU (CUDA_VISIBLE_DEVICES)* exported by the scripts; *OpenMM device index* among the visible GPUs (`0,1`
 runs on two); CPU threads; the *Python* that has OpenMM. The *Environment* section loads it (`module load
-OpenMM/…-CUDA-…` on a cluster, `conda activate …` on a workstation); every script first checks that this Python
-imports `openmm`. RNAdo's GPU budget counts one core and the GPUs the step uses.
+OpenMM/…-CUDA-…` on a cluster, `conda activate …` on a workstation); a script that runs anything with OpenMM first
+checks that this Python imports `openmm` (a main script that only waits for its separately run stages needs no
+OpenMM where it runs). RNAdo's GPU budget counts one core and the GPUs the step uses.
 
 **Files.** The step writes `<project>_<NN>_openmm_<stamp>.py`, the run helper (OpenMM and NumPy are all it
 needs), `…_openmm-md_….sh` (the main script), `…_openmm-prod_….sh` (the production stages, run separately, e.g.

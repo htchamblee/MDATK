@@ -219,6 +219,16 @@ def test_generated_scripts_and_helper_settings():
     assert [p.name for p in TOOL.output_ports(st.settings)] == list(outs)
 
 
+def test_a_main_script_that_only_waits_needs_no_openmm():
+    _plan, st = omm_step([md("prod", production=True)], dry_pdb=False)
+    files = generated(st)
+    main = files[f"apt1_03_openmm-md_{STAMP}.sh"].content
+    prod = files[f"apt1_03_openmm-prod_{STAMP}.sh"].content
+    assert "import openmm" not in main and "$HELPER" not in main and "separate_done" in main
+    assert '"$PYTHON" -c "import openmm" ||' in prod and prod.index("$HELPER energy") < prod.index("$HELPER run prod")
+    assert "(the OpenMM import check)" not in main + prod
+
+
 def test_the_previous_reference_follows_the_runs():
     _plan, st = omm_step([dict(name="min1", kind="min", posres=True), md("eq", posres=True)])
     runs = TOOL.helper_settings(st.settings, st.ctx)["runs"]

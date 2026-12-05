@@ -44,6 +44,7 @@ FINISHED_PATTERN = re.escape(_helper.FINISHED)
 FINISHED_FN = ["# a stage run counts as finished when its log ends with the helper's closing line",
                f'finished() {{ [ -s "$1" ] && grep -q "{_helper.FINISHED}" "$1"; }}', ""]
 ENERGY_DONE = "MDATK-OpenMM energy check: (passed|OpenMM only)"
+IMPORT_CHECK = "# (the OpenMM import check)"  # a placeholder line of the generator, replaced or removed
 GPU_PLATFORMS = ("CUDA", "OpenCL")
 # file tags of the step's own files: a stage (or segment) run of the same name would overwrite them
 RESERVED_TAGS = ("openmm", "openmm-md", "openmm-prod", "energy", "dry", "dry-prod", "final", "job")
@@ -813,11 +814,19 @@ class OpenMMMDTool(Tool):
                 + (f" ({s['precision']} precision)" if platform in GPU_PLATFORMS else "") + "."], separate=separate)
             if platform in GPU_PLATFORMS and s["gpu"].strip():
                 lines += [f"export CUDA_VISIBLE_DEVICES={','.join(gpu_ids(s['gpu']))}", ""]
-            lines += [f'PYTHON="{python}"', f"HELPER={helper}", f'TOP="{top}"', "",
-                      '"$PYTHON" -c "import openmm" || { echo "ERROR: $PYTHON cannot import openmm: load its module or '
-                      'activate its conda environment (the step\'s Environment)" >&2; exit 1; }', ""]
+            lines += [f'PYTHON="{python}"', f"HELPER={helper}", f'TOP="{top}"', "", IMPORT_CHECK]
             lines += FINISHED_FN
             return lines
+
+        def checked(lines: List[str]) -> List[str]:
+            """The script without the OpenMM import check when it never calls the helper (a main script that only
+            waits for its separately run stages needs no OpenMM where it runs)."""
+            k = lines.index(IMPORT_CHECK)
+            if any("$HELPER" in ln for ln in lines[k + 1:]):
+                return lines[:k] + ['"$PYTHON" -c "import openmm" || { echo "ERROR: $PYTHON cannot import openmm: '
+                                    "load its module or activate its conda environment (the step's Environment)\" "
+                                    '>&2; exit 1; }', ""] + lines[k + 1:]
+            return lines[:k] + lines[k + 1:]
 
         main_name = n(self.tag, "sh")
         prod_name = n("openmm-prod", "sh")
@@ -880,9 +889,9 @@ class OpenMMMDTool(Tool):
                 f"strip {dry_mask} parmout {n('dry', 'parm7')}", f"trajout {nc}{PART_EXT} netcdf", "run", "EOF",
                 require_file(nc + PART_EXT, "cpptraj"), f"mv -f {nc}{PART_EXT} {nc}", "fi", ""]
         main += waiting + waiting_done(flag)
-        files.append(GeneratedFile(main_name, "\n".join(main), "run", "runs the MD stages with OpenMM"))
+        files.append(GeneratedFile(main_name, "\n".join(checked(main)), "run", "runs the MD stages with OpenMM"))
         if prod_split:
-            files.append(GeneratedFile(prod_name, "\n".join(prod), "run-separate", f"runs {what}"))
+            files.append(GeneratedFile(prod_name, "\n".join(checked(prod)), "run-separate", f"runs {what}"))
         return files
 
     def _energy_lines(self, s, ctx, crd: str) -> List[str]:
