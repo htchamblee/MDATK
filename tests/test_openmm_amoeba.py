@@ -68,6 +68,18 @@ def write(path, text):
     return str(path)
 
 
+def test_ion_counts_follow_openmm_s_modeller():
+    """Counter-ions for the solute's charge, then the salt pairs of the ionic strength from the waters less the
+    counter-ions (OpenMM's count, 55.4 M water), and two Cl- per Mg2+."""
+    base = dict(salt="NaCl", ionic_strength=0.1, neutralize=True, mg_count=0)
+    assert H.ion_counts(-4.0, 3000, base) == {"MG": 0, "NA": 4 + 5, "CL": 5}  # (3000 - 4) * 0.1 / 55.4 = 5.41
+    assert H.ion_counts(-4.0000001, 3000, dict(base, salt="KCl", mg_count=3)) == {"MG": 3, "K": 9, "CL": 11}
+    assert H.ion_counts(2.0, 1000, dict(base, ionic_strength=0.0)) == {"MG": 0, "NA": 0, "CL": 2}
+    assert H.ion_counts(-4.0, 1000, dict(base, neutralize=False, ionic_strength=0.0)) == {"MG": 0, "NA": 0, "CL": 0}
+    d = TOOL.defaults()
+    assert (d["salt_dist"], d["ion_dist"], d["mg_solute_dist"], d["ion_seed"]) == (5.0, 6.0, 6.0, 1)
+
+
 # ---------------------------------------------------------------------------------------------- options, ports
 def test_amoeba_defaults_follow_the_owner_s_choices():
     d = TOOL.defaults()

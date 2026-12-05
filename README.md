@@ -1787,9 +1787,12 @@ module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0
 The *Dry, imaged production trajectory* also needs cpptraj where the main script runs (on Grace, from the
 AmberTools 24 module). The run helper was tested with OpenMM 8.3.1, Grace's version, and 8.6.1, on CPU.
 AMOEBA's `amoeba2018.xml` is the same from 8.0.0 to 8.3.1, and every force's energy of a solvated RNA strand
-with Na⁺, Cl⁻ and Mg²⁺ agrees with 8.6.1 to 5e-9 kJ/mol. Before 8.4, OpenMM's `Modeller` cannot place water and
-ions with the AMOEBA force field; the helper then places them with `amber14-all.xml` + TIP3P (only the solute's
-charge and size enter the placement) and says so in its log. The system it simulates is AMOEBA's either way.
+with Na⁺, Cl⁻ and Mg²⁺ agrees with 8.6.1 to 5e-9 kJ/mol. Before 8.4, OpenMM's `Modeller` cannot place water with
+the AMOEBA force field, so the helper places the water with the van der Waals radii of `amber14-all.xml` + TIP3P
+on every version (they only decide which waters overlap the solute), and places the ions itself: the same
+structure and seed give the same box, waters and ions on every OpenMM version (checked: a 5-nt strand in a
+13 Å octahedron with 3 Mg²⁺ and 0.1 M NaCl gives the same 3386 waters and 25 ions with 8.3.1 and 8.6.1;
+the ions choose among the waters by their places, as OpenMM lists the same waters in another order). The system it simulates is AMOEBA's either way.
 
 **Files.** The step writes `<project>_<NN>_openmm_<stamp>.py`, the run helper (OpenMM and NumPy are all it
 needs), `…_openmm-md_….sh` (the main script), `…_openmm-prod_….sh` (the production stages, run separately, e.g.
@@ -1876,14 +1879,20 @@ in `…_setup_….out`:
   polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
   kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
   assignment) after minimisation and MD.
-- **Solvation** (*Solvate and add ions*, on by default) with OpenMM's `Modeller.addSolvent`: a truncated
-  octahedron by default (cube and rhombic dodecahedron as options), *Padding* 13 Å from the solute (its bounding
-  sphere) to the box faces, as tleap's buffer (OpenMM's own padding is the distance between periodic images, twice
-  this), NaCl (or KCl) at 0.1 M ionic strength plus neutralising ions (Zhang et al. 2018). The water is placed as
-  OpenMM's TIP3P box and takes the AMOEBA geometry in the first minimisation. *Mg²⁺ ions* (default 0) replace
-  waters chosen at random (*seed* 1: the same seed, the same places) at least *Mg²⁺ / Cl⁻ from the solute* (6 Å)
-  from every solute atom and *from other ions* (6 Å) from every ion, each with two Cl⁻ placed the same way, with
-  amoeba2018's Mg²⁺ and Cl⁻; the log gives the nearest solute atom and ion. The setup checks the box against the
+- **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
+  the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
+  OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a
+  truncated octahedron by default (cube and rhombic dodecahedron as options), *Padding* 13 Å from the solute (its
+  bounding sphere) to the box faces, as tleap's buffer (OpenMM's own padding is the distance between periodic
+  images, twice this). The water is placed as OpenMM's TIP3P box and takes the AMOEBA geometry in the first
+  minimisation. The helper then places every ion itself, replacing waters chosen at random with *Ion placement
+  seed* (1): the same seed and structure give the same places on every OpenMM version (OpenMM's own ion placement
+  is not seeded, and before 8.4 it let ions start about 3 Å apart). First the *Mg²⁺ ions* (default 0), each with
+  two Cl⁻, at least *Mg²⁺ / Cl⁻ from the solute* (6 Å) from every solute atom and *from other ions* (6 Å) from
+  every ion; then the counter-ions that neutralise the solute (its AMOEBA charge) and the NaCl (or KCl) pairs of
+  the ionic strength (0.1 M, Zhang et al. 2018), counted as OpenMM counts them (the waters less the counter-ions,
+  times the molarity over 55.4 M), at least *Na⁺ / K⁺ / Cl⁻ from other ions* (5 Å, as OpenMM since 8.4) from every
+  ion. The log gives the solute's charge, the counts and the nearest distances. The setup checks the box against the
   cutoffs (OpenMM takes at most half the box's smallest width), and the planner does too when the PDB exists.
   Without solvation the structure must be a solvated system with its box: the *System* PDB of another AMOEBA step.
 - the energy of every force of the starting coordinates (the AMOEBA counterpart of the energy check; there is no

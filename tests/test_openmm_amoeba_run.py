@@ -9,6 +9,7 @@ helper's own system building, and the helper refuses parameters that are not mir
 water of Tinker's water14.prm is converted the way OpenMM converted amoebabio18's AMOEBA03 water (checked on
 that water), and the setup refuses what AMOEBA cannot describe."""
 
+import math
 import os
 import shutil
 import signal
@@ -196,8 +197,9 @@ def test_a_cube_with_magnesium_at_2_fs_and_helix_restraints(tmp_path, strands):
     out = bash(folder / f"amo_02_openmm-md_{STAMP}.sh")
     assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
     setup = open(name(folder, "setup", "out")).read()
-    assert "solvated: cube box" in setup and "1 Mg2+ and 2 Cl- replaced waters (seed 1)" in setup
-    nearest = float(setup.split("nearest solute atom ")[1].split()[0])
+    ions = next(ln for ln in setup.splitlines() if " ions: " in ln)
+    assert "solvated: cube box" in setup and "1 Mg2+, " in ions and "replaced waters (seed 1)" in ions
+    nearest = float(ions.split("nearest solute atom ")[1].split()[0])
     assert nearest >= 4.0
     system = app.PDBFile(name(folder, "system", "pdb"))
     names = [r.name for r in system.topology.residues()]
@@ -362,34 +364,136 @@ def test_the_mirror_check_knows_the_force_names_of_openmm_8_3(strands):
     assert H.mirror_problems(system, l_atoms) == ["12 SomethingElse terms of an unknown form"]
 
 
-def test_water_and_ions_are_placed_where_openmm_cannot_place_them_with_amoeba(strands, monkeypatch):
-    """OpenMM 8.3's Modeller.addSolvent looks for a NonbondedForce, which AMOEBA has not: the helper then places
-    water and ions with a fixed-charge force field (the solute's charge and size only), as 8.6 does with
-    AMOEBA itself: the same box and the same ions."""
+def test_the_water_is_placed_with_fixed_charge_radii_on_every_openmm_version(strands, monkeypatch, capsys):
+    """OpenMM 8.3 and older cannot place water with AMOEBA, and 8.4+ would keep about 6 % more waters with its
+    radii: the helper always places the water with amber14's radii (the same box and waters on every version),
+    and only falls back to AMOEBA's where amber14 has no template for the solute.  No ions: place_ions adds them."""
     pdb, _atoms, _residues, _links = H.load_structure(strands["D"], strands["D"])
     ff = app.ForceField(H.AMOEBA_FORCEFIELD)
-    kw = dict(model="tip3p", padding=1.0 * unit.nanometer, boxShape="octahedron", positiveIon="Na+",
-              negativeIon="Cl-", ionicStrength=0.1 * unit.molar, neutralize=True)
+    kw = dict(model="tip3p", padding=1.0 * unit.nanometer, boxShape="octahedron")
 
-    def solvated(fail):
-        original = app.Modeller.addSolvent
-
-        def add(self, forcefield, **k):
-            if fail and forcefield is ff:
-                raise ValueError("The ForceField does not specify a NonbondedForce")
-            return original(self, forcefield, **k)
-        monkeypatch.setattr(app.Modeller, "addSolvent", add)
+    def solvated():
         m = app.Modeller(pdb.topology, pdb.positions)
         H.add_solvent(m, ff, kw, None)
-        monkeypatch.setattr(app.Modeller, "addSolvent", original)
         names = [r.name for r in m.topology.residues()]
-        return names.count("NA"), names.count("CL"), m.topology.getPeriodicBoxVectors()
+        assert not set(names) & {"NA", "CL", "K", "MG"}
+        return m
 
-    na, cl, box = solvated(False)
-    na2, cl2, box2 = solvated(True)
-    assert (na2 - cl2) == (na - cl) == 4  # the 5-nt strand's charge, neutralised either way
-    assert abs(na2 - na) <= 1 and abs(cl2 - cl) <= 1
-    assert box2 == box
+    a, b = solvated(), solvated()
+    assert "water placed with the van der Waals radii of amber14-all.xml + amber14/tip3p.xml" in capsys.readouterr().out
+    assert np.allclose(a.positions.value_in_unit(unit.nanometer), b.positions.value_in_unit(unit.nanometer))
+    reference = app.Modeller(pdb.topology, pdb.positions)
+    reference.addSolvent(app.ForceField(*H.PLACEMENT_FORCEFIELD), neutralize=False, **kw)
+    assert a.topology.getNumAtoms() == reference.topology.getNumAtoms()
+    # amber14 without a template for the solute: AMOEBA's radii where this OpenMM can use them, else an error
+    original = app.Modeller.addSolvent
+
+    def add(self, forcefield, **k):
+        if forcefield is not ff:
+            raise ValueError("No template found for residue 1 (X)")
+        return original(self, forcefield, **k)
+    monkeypatch.setattr(app.Modeller, "addSolvent", add)
+    m = app.Modeller(pdb.topology, pdb.positions)
+    try:
+        original(app.Modeller(pdb.topology, pdb.positions), ff, neutralize=False, **kw)
+    except ValueError:
+        with pytest.raises(H.RunError, match="OpenMM cannot solvate the structure: No template found"):
+            H.add_solvent(m, ff, kw, None)
+    else:
+        H.add_solvent(m, ff, kw, None)
+        assert "water placed with AMOEBA's van der Waals radii" in capsys.readouterr().out
+
+
+def test_the_helper_places_the_ions_seeded_and_counted_as_openmm_counts_them(strands):
+    """The helper places every ion: the counts are OpenMM's (neutralising ions, then the salt pairs of the ionic
+    strength from the waters), the same seed gives the same places, another seed others, and the distances hold:
+    Mg2+ and its Cl- 6 A from the solute and from every ion, Na+ / Cl- 5 A from every ion."""
+    pdb, _atoms, _residues, _links = H.load_structure(strands["D"], strands["D"])
+    ff = app.ForceField(H.AMOEBA_FORCEFIELD)
+    n_solute = pdb.topology.getNumAtoms()
+    charge = H.solute_charge(ff, pdb.topology)
+    assert abs(charge + 4.0) < 1e-6  # 5 nucleotides, 4 phosphates
+
+    def water_only():
+        m = app.Modeller(pdb.topology, pdb.positions)
+        H.add_solvent(m, ff, dict(model="tip3p", padding=2.0 * unit.nanometer, boxShape="cube",
+                                  ionicStrength=0.0 * unit.molar, neutralize=False), None)
+        return m
+
+    a = dict(salt="NaCl", ionic_strength=0.15, neutralize=True, mg_count=2, mg_solute_dist=6.0, ion_dist=6.0,
+             salt_dist=5.0, ion_seed=7)
+    m0 = water_only()
+    waters = sum(1 for r in m0.topology.residues() if r.name == "HOH")
+    counts = H.ion_counts(charge, waters, a)
+    pairs = int(math.floor((waters - 4) * 0.15 / 55.4 + 0.5))
+    assert counts == {"MG": 2, "NA": 4 + pairs, "CL": 4 + pairs} and pairs >= 5
+    # OpenMM's own counts for the same box, neutralised, at 0.15 M (where its Modeller can use AMOEBA: 8.4+)
+    ref = app.Modeller(pdb.topology, pdb.positions)
+    try:
+        ref.addSolvent(ff, model="tip3p", padding=2.0 * unit.nanometer, boxShape="cube",
+                       ionicStrength=0.15 * unit.molar, neutralize=True)
+    except ValueError:
+        pass
+    else:
+        names = [r.name for r in ref.topology.residues()]
+        assert (names.count("NA"), names.count("CL")) == (counts["NA"], counts["CL"] - 2 * counts["MG"])
+
+    def placed(seed):
+        m = water_only()
+        H.place_ions(m, n_solute, counts, dict(a, ion_seed=seed), None)
+        pos = np.array(m.positions.value_in_unit(unit.angstrom))
+        box = np.array(m.topology.getPeriodicBoxVectors().value_in_unit(unit.angstrom))
+        ions = {k: [pos[next(r.atoms()).index] for r in m.topology.residues() if r.name == k] for k in ("MG", "NA", "CL")}
+        return m, pos, box, ions
+
+    m, pos, box, ions = placed(7)
+    names = [r.name for r in m.topology.residues()]
+    assert {k: names.count(k) for k in ("MG", "NA", "CL")} == counts
+    assert names.count("HOH") == waters - sum(counts.values())
+    solute = pos[:n_solute]
+    every = ions["MG"] + ions["NA"] + ions["CL"]
+    for k, p in enumerate(every):  # Mg2+ and its Cl- went first, 6 A apart; the later ions keep 5 A from all
+        assert H._min_distance(p, every[:k] + every[k + 1:], box) >= 5.0 - 1e-9
+    assert H._min_distance(ions["MG"][0], ions["MG"][1:], box) >= 6.0
+    assert min(H._min_distance(p, solute, box) for p in ions["MG"]) >= 6.0
+    # the same seed, the same places; another seed, others
+    _m, _pos, _box, again = placed(7)
+    assert all(np.allclose(ions[k], again[k]) for k in ions)
+    _m, _pos, _box, other = placed(8)
+    assert not np.allclose(ions["NA"], other["NA"])
+    # the same waters listed in another order (OpenMM versions list them differently): the same places
+    m1 = water_only()
+    waters_res = [r for r in m1.topology.residues() if r.name == "HOH"]
+    nm = m1.positions.value_in_unit(unit.nanometer)
+    m2 = app.Modeller(m1.topology, m1.positions)
+    m2.delete(waters_res)
+    wt = app.Topology()
+    chain = wt.addChain()
+    wpos = []
+    for r in reversed(waters_res):
+        res = wt.addResidue("HOH", chain)
+        atoms = {at.name: wt.addAtom(at.name, at.element, res) for at in r.atoms()}
+        wpos += [nm[at.index] for at in r.atoms()]
+        o = next(v for k, v in atoms.items() if k.startswith("O"))
+        for k, v in atoms.items():
+            if v is not o:
+                wt.addBond(o, v)
+    m2.add(wt, wpos * unit.nanometer)
+    m2.topology.setPeriodicBoxVectors(m1.topology.getPeriodicBoxVectors())
+    H.place_ions(m2, n_solute, counts, a, None)
+    pos2 = np.array(m2.positions.value_in_unit(unit.angstrom))
+    for kind in ("MG", "NA", "CL"):
+        got = sorted(map(tuple, np.round([pos2[next(r.atoms()).index] for r in m2.topology.residues()
+                                          if r.name == kind], 6)))
+        assert got == sorted(map(tuple, np.round(ions[kind], 6))), kind
+    # an AMOEBA system of the result is neutral
+    system = ff.createSystem(m.topology, nonbondedMethod=app.NoCutoff, constraints=None, rigidWater=False)
+    mp = next(f for f in system.getForces() if isinstance(f, openmm.AmoebaMultipoleForce))
+    total = sum(mp.getMultipoleParameters(i)[0].value_in_unit(unit.elementary_charge) for i in range(mp.getNumMultipoles()))
+    assert abs(total) < 1e-6
+    # too many ions for the waters far enough apart: a clear error
+    with pytest.raises(H.RunError, match="not enough waters to replace by ions"):
+        H.place_ions(water_only(), n_solute, {"MG": 0, "NA": 400, "CL": 400}, a, None)
 
 
 # ---------------------------------------------------------------------------------------------- water models

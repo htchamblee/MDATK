@@ -1357,7 +1357,6 @@ WATER_NAMES = ("HOH", "WAT")
 G_VALENCE, G_VDW, G_MULTIPOLE, G_POSRES, G_DISTRES = 0, 1, 2, 3, 4
 GROUP_LABELS = {G_VALENCE: "AMOEBA valence terms", G_VDW: "AmoebaVdwForce", G_MULTIPOLE: "AmoebaMultipoleForce",
                 G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints"}
-SALTS = {"NaCl": ("Na+", "Cl-"), "KCl": ("K+", "Cl-")}
 BOHR_NM = 0.052917720859  # the Bohr radius OpenMM's Tinker conversion used for amoeba2018.xml (CODATA 2006)
 # AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): Tinker's
 # params/water14.prm (TinkerTools/tinker, release branch), the parameter lines as written there.  Its global
@@ -1702,40 +1701,70 @@ def _min_distance(point, others, box):
     return float(np.sqrt((d * d).sum(1)).min())
 
 
-# places water and ions where OpenMM's Modeller cannot use the AMOEBA force field for it (OpenMM 8.3 and older
-# look for a NonbondedForce): the solute's charge and van der Waals radii only, never the simulated system
+# places the water around the solute (its van der Waals radii decide which waters overlap it), never the simulated
+# system: the same on every OpenMM version (OpenMM 8.3 and older cannot place water with AMOEBA at all, and 8.4+
+# would keep about 6 % more waters with AMOEBA's radii)
 PLACEMENT_FORCEFIELD = ("amber14-all.xml", "amber14/tip3p.xml")
 
 
 def add_solvent(modeller, forcefield, kw, log):
-    """Modeller.addSolvent with the AMOEBA force field, or, where this OpenMM cannot place water with it, with
-    the fixed-charge PLACEMENT_FORCEFIELD (the same integer charges of the nucleotides and ions; the box, the
-    water and the ions are then built as with AMOEBA and the system itself is AMOEBA's)."""
+    """Modeller.addSolvent of the water only, with the fixed-charge PLACEMENT_FORCEFIELD's van der Waals radii,
+    so the same structure gets the same box and waters on every OpenMM version; with the AMOEBA ``forcefield``
+    when PLACEMENT_FORCEFIELD has no template for a solute residue and this OpenMM can use AMOEBA.  The system
+    itself is AMOEBA's; place_ions adds the ions."""
     _mm, app, _unit = _openmm()
-    try:
-        modeller.addSolvent(forcefield, **kw)
-        return
-    except ValueError as exc:
-        if "NonbondedForce" not in str(exc):
-            raise RunError(f"OpenMM cannot solvate the structure: {exc}") from None
-    log_line(log, f"{TAG} note: this OpenMM places water and ions only with a fixed-charge force field: "
-                  f"{' + '.join(PLACEMENT_FORCEFIELD)} gives the solute's charge and size for the placement (the "
-                  "system is AMOEBA's)")
+    kw = dict(kw, neutralize=False)
+    kw.pop("ionicStrength", None)
+    kw.pop("positiveIon", None)
+    kw.pop("negativeIon", None)
     try:
         modeller.addSolvent(app.ForceField(*PLACEMENT_FORCEFIELD), **kw)
+        log_line(log, f"{TAG} water placed with the van der Waals radii of {' + '.join(PLACEMENT_FORCEFIELD)} (the "
+                      "same on every OpenMM version; the system is AMOEBA's)")
+        return
     except ValueError as exc:
-        raise RunError(f"OpenMM cannot solvate the structure (placement with {' + '.join(PLACEMENT_FORCEFIELD)}): "
-                       f"{exc}") from None
+        first = exc
+    try:
+        modeller.addSolvent(forcefield, **kw)
+    except ValueError as exc:
+        raise RunError(f"OpenMM cannot solvate the structure: {first} (with {' + '.join(PLACEMENT_FORCEFIELD)}); "
+                       f"{exc} (with AMOEBA)") from None
+    log_line(log, f"{TAG} note: water placed with AMOEBA's van der Waals radii ({' + '.join(PLACEMENT_FORCEFIELD)} "
+                  f"has no template for the solute: {first})")
 
 
-def place_magnesium(modeller, n_solute, a, log):
-    """Replaces waters by ``mg_count`` Mg2+ and twice as many Cl- (the salt stays neutral), chosen at random
-    (seed ``mg_seed``) among the waters whose oxygen is at least ``mg_solute_dist`` from every solute atom and
-    ``ion_dist`` from every ion; logs the smallest distances."""
+ION_ELEMENTS = {"NA": "Na", "K": "K", "CL": "Cl", "MG": "Mg"}
+ION_LABELS = {"NA": "Na+", "K": "K+", "CL": "Cl-", "MG": "Mg2+"}
+WATER_MOLARITY = 55.4  # mol/L of pure water, as OpenMM's Modeller counts salt pairs from the number of waters
+
+
+def ion_counts(charge, waters, a):
+    """{residue name: count} of the ions the helper adds to a solute of net ``charge`` (e) in ``waters`` waters:
+    ``mg_count`` Mg2+ with 2 Cl- each; the counter-ions that neutralise the solute (``neutralize``); the salt
+    pairs of ``ionic_strength`` M, counted as OpenMM's Modeller counts them (the waters less the counter-ions,
+    times the molarity over 55.4 M, rounded)."""
+    cation = "K" if a.get("salt") == "KCl" else "NA"
+    mg = int(a.get("mg_count") or 0)
+    q = int(round(charge))
+    pos = max(0, -q) if a.get("neutralize", True) else 0
+    neg = max(0, q) if a.get("neutralize", True) else 0
+    pairs = int(math.floor((waters - pos - neg) * float(a.get("ionic_strength") or 0.0) / WATER_MOLARITY + 0.5))
+    return {"MG": mg, cation: pos + pairs, "CL": 2 * mg + neg + pairs}
+
+
+def place_ions(modeller, n_solute, counts, a, log):
+    """Replaces waters by ions, chosen at random with the seed ``ion_seed`` (the same seed and system give the
+    same places, whatever the OpenMM version): first ``counts['MG']`` Mg2+ and two Cl- each, on waters whose oxygen
+    is at least ``mg_solute_dist`` from every solute atom and ``ion_dist`` from every ion; then the counter-ions
+    and salt (Na+ or K+, Cl-) on waters at least ``salt_dist`` from every ion (any distance from the solute, as
+    OpenMM's Modeller).  Logs the counts and the smallest distances."""
     np = _numpy()
     mm, app, unit = _openmm()
-    count = int(a.get("mg_count") or 0)
-    if count <= 0:
+    mg = int(counts.get("MG", 0))
+    cation = "K" if counts.get("K") else "NA"
+    monovalent = [cation] * int(counts.get(cation, 0)) + ["CL"] * (int(counts.get("CL", 0)) - 2 * mg)
+    plan = [("MG", True)] * mg + [("CL", True)] * (2 * mg) + [(k, False) for k in monovalent]
+    if not plan:
         return
     import random
     top = modeller.topology
@@ -1747,46 +1776,69 @@ def place_magnesium(modeller, n_solute, a, log):
               for r in water_res}
     ions = [pos[next(r.atoms()).index] for r in top.residues()
             if len(r) == 1 and r.name.upper() in AMOEBA_ION_NAMES]
-    order = list(range(len(water_res)))
-    random.Random(a.get("mg_seed", 1)).shuffle(order)
-    placed, chosen = [], []
-    used = set()
-    want = ["MG"] * count + ["CL"] * (2 * count)
-    for kind in want:
+    # the waters in an order of their places (fractional coordinates in the box), not of OpenMM's list, which
+    # differs between versions for the same waters: the seed then picks the same waters on every version
+    frac = np.mod(np.array([pos[oxygen[r]] for r in water_res]) @ np.linalg.inv(box), 1.0)
+    order = sorted(range(len(water_res)), key=lambda k: tuple(np.round(frac[k], 6)))
+    random.Random(a.get("ion_seed", 1)).shuffle(order)
+    placed, chosen, used = [], [], set()
+    for kind, with_mg in plan:
+        near_ion = a["ion_dist"] if with_mg else a["salt_dist"]
         for k in order:
             if k in used:
                 continue
             o = pos[oxygen[water_res[k]]]
-            if _min_distance(o, solute, box) < a["mg_solute_dist"]:
+            if with_mg and _min_distance(o, solute, box) < a["mg_solute_dist"]:
                 continue
-            if _min_distance(o, ions + [p for _k, p in placed], box) < a["ion_dist"]:
+            if (ions or placed) and _min_distance(o, ions + [p for _k, p in placed], box) < near_ion:
                 continue
             used.add(k)
             placed.append((kind, o))
             chosen.append(water_res[k])
             break
         else:
-            n_mg = sum(1 for kd, _p in placed if kd == "MG")
-            raise RunError(f"only {n_mg} Mg2+ and {len(placed) - n_mg} Cl- of {count} and {2 * count} found waters "
-                           f"at least {a['mg_solute_dist']:g} A from the solute and {a['ion_dist']:g} A from every "
-                           "ion: a larger padding, fewer Mg2+ or shorter distances")
+            done = {}
+            for kd, _p in placed:
+                done[kd] = done.get(kd, 0) + 1
+            what = ", ".join(f"{done.get(kd, 0)} of {n} {ION_LABELS[kd]}" for kd, n in counts.items() if n)
+            raise RunError(f"not enough waters to replace by ions ({what} placed): "
+                           + (f"Mg2+ and its Cl- need {a['mg_solute_dist']:g} A from the solute and {a['ion_dist']:g} "
+                              "A from every ion" if with_mg else f"Na+ / K+ / Cl- need {a['salt_dist']:g} A from every "
+                              "ion") + "; give a larger padding, fewer ions or shorter distances")
     modeller.delete(chosen)
     ions_top = app.Topology()
     used_ids = {c.id for c in modeller.topology.chains()}
     chain = ions_top.addChain(next((c for c in "MIJKLNOPQRSTUVWXYZ0123456789" if c not in used_ids), "M"))
     for kind, _p in placed:
         res = ions_top.addResidue(kind, chain)
-        ions_top.addAtom(kind, app.Element.getBySymbol("Mg" if kind == "MG" else "Cl"), res)
+        ions_top.addAtom(kind, app.Element.getBySymbol(ION_ELEMENTS[kind]), res)
     modeller.add(ions_top, [mm.Vec3(*(c / 10.0 for c in p)) for _k, p in placed] * unit.nanometer)
-    mg = [p for kd, p in placed if kd == "MG"]
-    cl = [p for kd, p in placed if kd == "CL"]
-    others = [ions + [q for j, (_kd, q) in enumerate(placed) if j != k] for k in range(len(mg))]
-    near_ion = min(_min_distance(p, others[k], box) for k, p in enumerate(mg))
-    near_mg = min((_min_distance(p, mg[:k] + mg[k + 1:], box) for k, p in enumerate(mg)), default=float("inf"))
-    log_line(log, f"{TAG} magnesium: {count} Mg2+ and {2 * count} Cl- replaced waters (seed {a.get('mg_seed', 1)}): "
-                  f"nearest solute atom {min(_min_distance(p, solute, box) for p in mg):.2f} A from an Mg2+, "
-                  f"{min(_min_distance(p, solute, box) for p in cl):.2f} A from a Cl-; nearest ion to an Mg2+ "
-                  f"{near_ion:.2f} A" + (f", nearest Mg2+ pair {near_mg:.2f} A" if count > 1 else ""))
+    every = ions + [p for _k, p in placed]
+    nearest = min((_min_distance(p, every[:k] + every[k + 1:], box) for k, p in enumerate(every)),
+                  default=float("inf")) if len(every) > 1 else float("inf")
+    text = ", ".join(f"{n} {ION_LABELS[kd]}" for kd, n in counts.items() if n)
+    line = f"{TAG} ions: {text} replaced waters (seed {a.get('ion_seed', 1)})"
+    mgs = [p for kd, p in placed[:mg]]
+    if mgs:
+        line += f"; nearest solute atom {min(_min_distance(p, solute, box) for p in mgs):.2f} A from an Mg2+"
+    if nearest != float("inf"):
+        line += f"; nearest ion pair {nearest:.2f} A"
+    log_line(log, line)
+
+
+def solute_charge(forcefield, topology):
+    """The net charge (e) of ``topology`` with ``forcefield``: the AMOEBA multipoles' charges (or a fixed-charge
+    force field's, for the placement force field)."""
+    mm, app, unit = _openmm()
+    system = forcefield.createSystem(topology, nonbondedMethod=app.NoCutoff, constraints=None, rigidWater=False)
+    for force in system.getForces():
+        if isinstance(force, mm.AmoebaMultipoleForce):
+            return sum(force.getMultipoleParameters(i)[0].value_in_unit(unit.elementary_charge)
+                       for i in range(force.getNumMultipoles()))
+        if isinstance(force, mm.NonbondedForce):
+            return sum(force.getParticleParameters(i)[0].value_in_unit(unit.elementary_charge)
+                       for i in range(force.getNumParticles()))
+    raise RunError("the force field gives the solute no charges")
 
 
 def box_widths(vectors_nm):
@@ -1963,18 +2015,19 @@ def _setup(cfg, a, log):
                            "without one (the step's 'Solvate and add ions')")
         n_solute = topology.getNumAtoms()
         modeller = app.Modeller(topology, positions)
-        positive, negative = SALTS[a["salt"]]
+        charge = solute_charge(forcefield, topology)
+        # OpenMM adds the water only; the helper places every ion (seeded, the same on every OpenMM version)
         add_solvent(modeller, forcefield, dict(
-            model="tip3p", padding=2.0 * a["padding"] / 10.0 * unit.nanometer, boxShape=a["box_shape"],
-            positiveIon=positive, negativeIon=negative, ionicStrength=a["ionic_strength"] * unit.molar,
-            neutralize=a["neutralize"]), log)
+            model="tip3p", padding=2.0 * a["padding"] / 10.0 * unit.nanometer, boxShape=a["box_shape"]), log)
+        waters = sum(1 for r in modeller.topology.residues() if r.name in WATER_NAMES)
+        counts = ion_counts(charge, waters, a)
+        place_ions(modeller, n_solute, counts, a, log)
         names = [r.name for r in modeller.topology.residues()]
         log_line(log, f"{TAG} solvated: {a['box_shape']} box, {a['padding']:g} A from the solute (its bounding "
-                      f"sphere) to the box faces, {names.count('HOH')} waters, {names.count('NA')} Na+, "
-                      f"{names.count('K')} K+, {names.count('CL')} Cl- ({a['salt']} {a['ionic_strength']:g} M"
-                      + (", neutralised" if a["neutralize"] else "") + "; water placed as OpenMM's TIP3P box, "
-                      "relaxed to AMOEBA geometry by the first minimisation)")
-        place_magnesium(modeller, n_solute, a, log)
+                      f"sphere) to the box faces, solute charge {charge:+.2f} e, {names.count('HOH')} waters, "
+                      f"{names.count('NA')} Na+, {names.count('K')} K+, {names.count('MG')} Mg2+, {names.count('CL')} "
+                      f"Cl- ({a['salt']} {a['ionic_strength']:g} M" + (", neutralised" if a["neutralize"] else "")
+                      + "; water placed as OpenMM's TIP3P box, relaxed to AMOEBA geometry by the first minimisation)")
         topology, positions = modeller.topology, modeller.positions
     elif topology.getPeriodicBoxVectors() is None and not a.get("state"):
         raise RunError(f"{a['structure']} has no box (CRYST1): solvate it (the step's 'Solvate and add ions') or "
