@@ -25,14 +25,14 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from .. import PROJECT_ABBREV, __version__
 from .amber import (DEFAULT_STRIP, DRY_PROD, OUT_OF_DATE_FN, PART_EXT, SOLVENT_MASK, WATERS, AmberMDTool,
                     _stage_list)
 from .base import (SEPARATE_CONDA, WAITING_EXIT, PortValue, Tool, env_section, fortran_float, require_file, script_header,
                    separate_check, shell_quote, skip_when_done, waiting_done, waiting_file)
-from .budget import ALL_CORES, Resources, gpu_ids, gpu_step
+from .budget import ALL_CORES, Resources, env_gpus, gpu_ids, gpu_step
 from .cluster import CLUSTER_SECTION
 from .namd import topology_facts
 from .registry import register
@@ -199,9 +199,11 @@ def parm7_facts(path: str) -> Dict[str, Any]:
                         flags.add(line[5:].strip())
             s = _helper.read_parm7(path, {"POINTERS", "BOX_DIMENSIONS"})
             ptr = s.get("POINTERS", [])
+            if len(ptr) < 28:  # not a (complete) topology: nothing to say
+                raise ValueError("no POINTERS")
             facts["c4"] = "LENNARD_JONES_CCOEF" in flags
-            facts["atoms"] = ptr[0] if ptr else None
-            ifbox = ptr[27] if len(ptr) > 27 else 0
+            facts["atoms"] = ptr[0]
+            ifbox = ptr[27]
             dims = s.get("BOX_DIMENSIONS", [])
             facts["box"] = bool(ifbox)
             if ifbox and len(dims) >= 4:
@@ -690,8 +692,14 @@ class OpenMMMDTool(Tool):
 
     def run_resources(self, s):
         if s["platform"] in GPU_PLATFORMS:
-            devices = len(gpu_ids(s["device_index"])) or 1
-            return gpu_step(1, devices, s, gpu_ids(s["gpu"]))
+            # one core drives the GPUs; OpenMM's device index counts the GPUs left visible (the GPU option, else
+            # the Environment's CUDA_VISIBLE_DEVICES), as NAMD's +devices does
+            index = gpu_ids(s["device_index"])
+            visible = gpu_ids(s["gpu"]) or env_gpus(s) or ()
+            pinned: Tuple[str, ...] = gpu_ids(s["gpu"])
+            if visible and index and all(d.isdigit() and int(d) < len(visible) for d in index):
+                pinned = tuple(visible[int(d)] for d in index)
+            return gpu_step(1, len(index) or 1, s, pinned)
         if s["platform"] == "CPU":
             return Resources(int(s["threads"]) if s["threads"] else ALL_CORES)
         return Resources()

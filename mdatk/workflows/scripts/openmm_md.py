@@ -204,7 +204,7 @@ def _tokens(mask):
             k += 1
         elif c in ":@":
             j = k
-            while j < len(mask) and mask[j] not in "()!&|" and not mask[j].isspace():
+            while j < len(mask) and mask[j] not in "()!&|<>" and not mask[j].isspace():
                 j += 1
             tokens.append(mask[k:j])
             k = j
