@@ -279,6 +279,11 @@ class Tool:
         runner.missing_programs), so a missing program stops the step at once, not hours into it."""
         return []
 
+    def cluster_modules(self, s: Dict[str, Any]) -> List[str]:
+        """The program families (mdatk.clusters.MODULES: amber, openmm, gromacs, namd) the step's cluster job runs:
+        the job script loads the cluster profile's module lines of these only."""
+        return []
+
     def run_resources(self, s: Dict[str, Any]) -> Resources:
         """CPU cores, GPUs and named GPU ids one run of the step's scripts uses (see mdatk.workflows.budget);
         MDATK starts the script when they are free.  Default: one core."""

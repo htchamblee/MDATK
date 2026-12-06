@@ -1044,9 +1044,28 @@ profile* (or a *Job header* of its own) also writes `<project>_<NN>_job_<stamp>.
 profiles…* (kept in `~/.config/mdatk/clusters.toml`, for every project on this computer; `mdatk cluster list`).
 *Duplicate* makes the profile of a similar cluster. A profile has:
 
-- the *Job header*: the scheduler's directives and the module loads every job of the cluster starts with, without
-  the wall time and the queue (a wall-time line in it is left out, with a note); `{job_name}` (`<project>_<NN>`),
-  `{project}`, `{step}` and `{folder}` are filled in, e.g. `#SBATCH --output={job_name}.%j`;
+- the *Job header*: the scheduler's directives and the commands every job of the cluster starts with (e.g.
+  `module purge`), without the wall time and the queue (a wall-time line in it is left out, with a note);
+  `{job_name}` (`<project>_<NN>`), `{project}`, `{step}` and `{folder}` are filled in, e.g.
+  `#SBATCH --output={job_name}.%j`;
+- the *Modules*: the commands that set up each program family (Amber / AmberTools, OpenMM, GROMACS, NAMD), several
+  separated by `;`. A job runs, after the header, only those of the programs its step uses: an Amber MD job
+  Amber's; an OpenMM job OpenMM's, and Amber's too when it needs cpptraj (the dry production trajectory) or must
+  compare with sander (*Stop without sander*); a GROMACS job GROMACS's, and Amber's for the ParmEd / acpype
+  conversion when the job runs the whole step. The planner warns when a step's program has no line, when a header
+  loads modules in every job, and notes when a job loads two families (check that they load together, e.g. builds
+  for different CUDA versions). A new profile starts with the lines of TAMU HPRC's Grace:
+
+  | Program | Module line (Grace, December 2026) | Other versions there |
+  |---|---|---|
+  | Amber | `module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1` | `Amber/22.4-AmberTools-22.5-CUDA-11.7.0` |
+  | OpenMM | `module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0` | 7.5.0 to 8.2.0 (CUDA 11.7 to 12.2) |
+  | GROMACS | `module load GROMACS/2024.4-CUDA-12.4.1` | 2021.5 to 2024.4, with or without CUDA / PLUMED |
+  | NAMD | `module load NAMD/3.0.1-muliticore-CUDA` (the module's own spelling) | `NAMD/2.14-CUDA-11.7.0`, `NAMD/2.14-mpi`, `NAMD/3.0-mpi` |
+
+  The GROMACS and NAMD lines are the module names only: if `module spider` lists toolchain modules to load first
+  (as `GCC/13.2.0 OpenMPI/4.1.6` for Amber and OpenMM), add them. NAMD steps write no cluster jobs yet: the line
+  is kept for them;
 - the *GPU* the header asks for, as part of the name pmemd gives the device (`A100` for `NVIDIA A100-SXM4-40GB`);
 - the *Queues*: each with its wall-time limit and the lines that choose it (`#SBATCH --partition=gpu`);
 - the *Cushion*, 1-20 %, added to every estimate; how a job asks for its wall time (by default the scheduler's

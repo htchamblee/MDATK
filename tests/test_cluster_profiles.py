@@ -45,8 +45,8 @@ def pmemd_out(path, gpu="NVIDIA A100-SXM4-40GB", natom=50000, dt=0.004, s_per_ns
 def grace(**kw):
     p = clusters.ClusterProfile(
         name="Grace", header="#SBATCH --nodes=1\n#SBATCH --time=12:00:00\n#SBATCH --gres=gpu:a100:1\n"
-                             "#SBATCH --output={job_name}.%j\nmodule load Amber/24",
-        gpu="A100", queues=[clusters.Queue("long", 168.0, "#SBATCH --partition=long"),
+                             "#SBATCH --output={job_name}.%j\nmodule purge",
+        module_amber="module load Amber/24", gpu="A100", queues=[clusters.Queue("long", 168.0, "#SBATCH --partition=long"),
                             clusters.Queue("gpu", 48.0, "#SBATCH --partition=gpu")],
         benchmarks=[clusters.Benchmark("NVIDIA A100-SXM4-40GB", 50000, 0.004, 160.0, "2026-11-12", "/x/a.out")])
     for k, v in kw.items():
@@ -166,7 +166,7 @@ def test_a_profile_job_gets_the_queue_and_the_estimated_wall_time(tmp_path):
     # every directive before the first command: Slurm reads none after it
     assert head == ["#!/bin/bash", "#SBATCH --nodes=1", "#SBATCH --gres=gpu:a100:1", "#SBATCH --output=dlval_04.%j",
                     "#SBATCH --account=chem123", "#SBATCH --partition=gpu", "#SBATCH --time=10:15:00", "",
-                    "module load Amber/24"]
+                    "module purge", "module load Amber/24  # Amber / AmberTools"]
     assert "# Cluster profile Grace, queue gpu (up to 48 h)" in job
     assert "# Wall time: 50,000 atoms, 206 ns at 160.0 s/ns" in job
     levels = notes(plan)
@@ -182,7 +182,7 @@ def test_a_profile_job_gets_the_queue_and_the_estimated_wall_time(tmp_path):
 def test_without_atoms_or_speeds_the_job_asks_for_the_queue_limit(tmp_path):
     plan = md_plan(tmp_path, [grace()], atoms=0)
     job = (tmp_path / "plan" / "04_amber-md" / f"dlval_04_job_{STAMP}.slurm").read_text()
-    assert "#SBATCH --partition=long\n#SBATCH --time=168:00:00\n\nmodule load Amber/24\n" in job
+    assert "#SBATCH --partition=long\n#SBATCH --time=168:00:00\n\nmodule purge\nmodule load Amber/24  # Amber" in job
     assert any("the system's atoms are not known until its topology exists" in m for _, m in notes(plan))
     plan = md_plan(tmp_path / "b", [grace(benchmarks=[])])
     assert any("no earlier run on the profile's GPU (A100)" in m for _, m in notes(plan))
@@ -307,7 +307,7 @@ def test_only_the_wall_time_leaves_a_resource_list():
 def test_the_scheduler_is_told_from_any_queue(tmp_path):
     # a header of commands only, the directives in the queues, the first queue listed without one: the job was
     # written as <...>.job and submitted with bash, #SBATCH lines and all
-    p = grace(header="module load Amber/24", queues=[clusters.Queue("any", 4.0, ""),
+    p = grace(header="module purge", queues=[clusters.Queue("any", 4.0, ""),
                                                       clusters.Queue("gpu", 48.0, "#SBATCH --partition=gpu")])
     plan = md_plan(tmp_path, [p])
     job = (tmp_path / "plan" / "04_amber-md" / f"dlval_04_job_{STAMP}.slurm").read_text()
@@ -341,3 +341,40 @@ def test_a_profiles_file_that_is_no_text_or_no_list_gives_no_profiles(config_hom
     with open(path, "w", encoding="utf-8") as fh:
         fh.write('[profile]\nname = "Grace"\n')
     assert clusters.load_profiles() == []
+
+
+# ---------------------------------------------------------------------------------------------- module lines
+def test_a_job_loads_the_module_lines_of_the_programs_its_step_runs_only(tmp_path):
+    """The profile's module lines per program: an Amber MD job loads Amber's, an AMOEBA job OpenMM's only, an
+    OpenMM job with the dry trajectory (cpptraj) both, a GROMACS job with the ParmEd conversion GROMACS's and
+    Amber's; a step whose program has no line, and a header that loads modules in every job, are warned about."""
+    g = clusters.grace_example()
+    g.name = "Grace"
+    g.benchmarks = []
+    assert g.module_amber == "module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1"
+    assert g.module_openmm == "module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0"
+    assert g.module_namd == "module load NAMD/3.0.1-muliticore-CUDA" and "module load" not in g.header
+    clusters.save_profiles([g])
+    assert clusters.load_profiles()[0] == g  # the module lines are kept in clusters.toml
+    cases = {("amber-md", ()): ["amber"], ("openmm-md", (("source", "amoeba"),)): ["openmm"],
+             ("openmm-md", (("dry_traj", True),)): ["openmm", "amber"], ("openmm-md", ()): ["openmm"],
+             ("gromacs", ()): ["gromacs", "amber"], ("gromacs", (("convert", "none"),)): ["gromacs"],
+             ("gromacs", (("job_scope", "separate"),)): ["gromacs"]}
+    for (tool, extra), keys in cases.items():
+        t = TOOLS[tool]
+        s = t.normalise(dict(extra, cluster="Grace"))
+        assert t.cluster_modules(s) == keys, (tool, extra)
+    plan = md_plan(tmp_path, [g])
+    job = (tmp_path / "plan" / "04_amber-md" / f"dlval_04_job_{STAMP}.slurm").read_text()
+    assert "module purge\nmodule load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1  # Amber / AmberTools\n" \
+        in job and "OpenMM/" not in job and "NAMD/" not in job and "GROMACS/" not in job
+    assert not [m for lv, m in notes(plan) if lv == "warning" and "module" in m]
+    # a header that loads modules in every job, a program without a line
+    old = grace(header="#SBATCH --gres=gpu:a100:1\nmodule load Amber/24", module_amber="")
+    plan = md_plan(tmp_path / "b", [old])
+    warnings = [m for lv, m in notes(plan) if lv == "warning"]
+    assert any("loads modules in every job (module load Amber/24)" in m for m in warnings)
+    assert any("has no module line for Amber / AmberTools" in m for m in warnings)
+    # several modules in one line, ';'-separated
+    assert grace(module_openmm="module purge; module load A B").module_lines("openmm") == ["module purge",
+                                                                                         "module load A B"]

@@ -283,7 +283,8 @@ class NamdMDFFTool(Tool):
                    "as its coordinates and topology (and this step's fitted model as its map-frame model) and "
                    "continues the fit with restraints of its own. Connecting either output turns this on."),
         ], tooltip="How the NAMD runs are started."),
-        env_section("module load NAMD/3.0   and   module load Amber/24   (sander, cpptraj)"),
+        env_section("module load NAMD/3.0.1-muliticore-CUDA   and   module load GCC/13.2.0 OpenMPI/4.1.6 "
+                    "Amber/24-NCCL-2.20.5-CUDA-12.4.1   (sander, cpptraj)"),
     ]
 
     # ------------------------------------------------------------------ helpers

@@ -2793,6 +2793,9 @@ class AmberMDTool(Tool):
         separate = self.roles(s).separate
         return [r["out"] for r in self._segments(s, ctx) if separate[r["index"]] and r["stage"]["kind"] == "md"]
 
+    def cluster_modules(self, s):
+        return ["amber"]
+
     def run_resources(self, s):
         # pmemd.cuda: one GPU (its GPU option names it) and the core that drives it; pmemd.MPI: its MPI
         # processes; pmemd: one core

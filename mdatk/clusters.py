@@ -2,7 +2,8 @@
 (mdatk.workflows.cluster), kept outside project files in ``<config>/mdatk/clusters.toml`` so that every project on
 this computer uses them.
 
-A profile holds the job header (the scheduler's directives and module loads), the GPU the jobs ask for, the
+A profile holds the job header (the scheduler's directives and what every job runs first), the module lines of each
+program family (MODULES: a job loads only those of the programs its step runs), the GPU the jobs ask for, the
 cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs:
 GPU, atoms, time step and seconds/ns read from finished pmemd ``.out`` files and from the ``.out`` logs of the
 OpenMM step's GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda and OpenMM at
@@ -65,11 +66,38 @@ class ClusterProfile:
     time_directive: str = ""  # "": from the scheduler ({time} HH:MM:SS, {hhmm} HH:MM, {minutes})
     submit: str = ""  # "": from the scheduler ({name}, {file})
     benchmarks: List[Benchmark] = field(default_factory=list)
+    # the commands that set up each program family, run in the jobs of the steps that use it only (MODULES)
+    module_amber: str = ""
+    module_openmm: str = ""
+    module_gromacs: str = ""
+    module_namd: str = ""
+
+    def module_lines(self, key: str) -> List[str]:
+        """The setup commands of the program family ``key`` (MODULES), one per line (';'-separated or on lines of
+        their own in the file)."""
+        text = getattr(self, f"module_{key}", "") or ""
+        return [ln.strip() for part in str(text).splitlines() for ln in part.split(";") if ln.strip()]
 
     def speeds(self, engine: str = "") -> List[Benchmark]:
         """The earlier runs on the profile's GPU (``engine``: of that engine only)."""
         want = self.gpu.strip().lower()
         return [b for b in self.benchmarks if (not want or want in b.gpu.lower()) and (not engine or b.engine == engine)]
+
+
+# the program families a profile sets up for the steps that use them: (key, label, what the steps run)
+MODULES: Sequence[Tuple[str, str, str]] = (
+    ("amber", "Amber / AmberTools", "pmemd, sander, cpptraj, ParmEd"),
+    ("openmm", "OpenMM", "the OpenMM step's helper"),
+    ("gromacs", "GROMACS", "gmx"),
+    ("namd", "NAMD", "namd3 / namd2"),
+)
+MODULE_LABELS = {key: label for key, label, _what in MODULES}
+_MODULE_LOAD = re.compile(r"^\s*(module|ml)\s+(load|add|swap)\b|^\s*ml\s+[A-Za-z]", re.I)
+
+
+def header_module_lines(header: str) -> List[str]:
+    """The lines of a job header that load modules (run in every job of the profile)."""
+    return [ln.strip() for ln in (header or "").splitlines() if _MODULE_LOAD.match(ln)]
 
 
 # ---------------------------------------------------------------------------- storage
@@ -375,13 +403,19 @@ def without_time(lines: Sequence[str]) -> Tuple[List[str], List[str]]:
 
 
 def grace_example() -> ClusterProfile:
-    """A starting point for a new profile (Slurm, one GPU, a 48 h queue and a longer one)."""
+    """A starting point for a new profile (Slurm, one GPU, a 48 h queue and a longer one), with the module lines
+    of TAMU HPRC's Grace (December 2026): Amber 24 (Amber/22.4-AmberTools-22.5-CUDA-11.7.0 is the older one there),
+    OpenMM 8.3.1, GROMACS 2024.4 and NAMD 3.0.1 built for CUDA."""
     return ClusterProfile(
         name="New cluster",
         header="#SBATCH --nodes=1\n#SBATCH --ntasks=1\n#SBATCH --mem=8G\n#SBATCH --gres=gpu:a100:1\n"
-               "#SBATCH --output={job_name}.%j\n\nmodule purge\nmodule load Amber/24",
+               "#SBATCH --output={job_name}.%j\n\nmodule purge",
         gpu="A100",
-        queues=[Queue("gpu", 48.0, "#SBATCH --partition=gpu"), Queue("long", 168.0, "#SBATCH --partition=long")])
+        queues=[Queue("gpu", 48.0, "#SBATCH --partition=gpu"), Queue("long", 168.0, "#SBATCH --partition=long")],
+        module_amber="module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1",
+        module_openmm="module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0",
+        module_gromacs="module load GROMACS/2024.4-CUDA-12.4.1",
+        module_namd="module load NAMD/3.0.1-muliticore-CUDA")
 
 
 def atoms_in(path: str) -> Optional[int]:

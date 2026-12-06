@@ -193,6 +193,11 @@ class GromacsTool(Tool):
     def resources(self, s):
         return ["gromacs"] + {"parmed": ["parmed"], "acpype": ["acpype"]}.get(s["convert"], [])
 
+    def cluster_modules(self, s):
+        """GROMACS; with a conversion, also AmberTools (ParmEd / acpype) when the job runs the whole step."""
+        convert = s.get("convert") in ("parmed", "acpype") and s.get("job_scope", "step") == "step"
+        return ["gromacs"] + (["amber"] if convert else [])
+
     def run_resources(self, s):
         # mdrun's OpenMP threads times its thread-MPI ranks (-ntmpi among the extra flags; -nt is the
         # total); without -ntomp mdrun takes every core it finds.  One GPU when the work is offloaded;

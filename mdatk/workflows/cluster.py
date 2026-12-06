@@ -40,7 +40,7 @@ HEADER_EXAMPLE = """\
 #SBATCH --gres=gpu:a100:1
 #SBATCH --output={job_name}.%j
 module purge
-module load Amber/24"""
+module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1"""
 
 CLUSTER_SECTION = Section("cluster", "Cluster job", [
     Option("cluster", "Cluster profile", "text", "",
@@ -176,7 +176,33 @@ def job_plan(s: Dict[str, Any], ctx, tool=None, profiles: Optional[Sequence[clus
                                    ": no job script"), ("cluster",)))
             if not own:
                 return JobPlan([], "", "job", "", issues=issues)
-    base = merge_header(_lines(profile.header), own) if profile else own
+    modules: List[str] = []
+    if profile is not None:
+        keys = tool.cluster_modules(s) if tool is not None else []
+        missing = []
+        for key in keys:
+            got = profile.module_lines(key)
+            if got:
+                # (the label after the command: a leading comment line would count as a directive)
+                modules += [f"{got[0]}  # {clusters.MODULE_LABELS.get(key, key)}"] + got[1:]
+            else:
+                missing.append(clusters.MODULE_LABELS.get(key, key))
+        if missing:
+            issues.append(Issue("warning", f"the cluster profile {profile.name} has no module line for "
+                                f"{' or '.join(missing)}: the job finds the programs only through the profile's "
+                                "header or the step's Environment (RNAdo menu > Cluster profiles…, Modules)",
+                                ("cluster",)))
+        everywhere = clusters.header_module_lines(profile.header)
+        if everywhere:
+            issues.append(Issue("warning", f"the job header of the cluster profile {profile.name} loads modules in "
+                                f"every job ({'; '.join(everywhere)}): give them as the profile's module lines "
+                                "(Amber, OpenMM, GROMACS, NAMD), which a job loads only for the programs its step "
+                                "runs", ("cluster",)))
+        if len(keys) > 1 and all(profile.module_lines(k) for k in keys):
+            issues.append(Issue("info", "the job loads the modules of " + " and ".join(
+                clusters.MODULE_LABELS.get(k, k) for k in keys) + ": check on the cluster that they load together "
+                "(e.g. builds for different CUDA versions)", ("cluster",)))
+    base = merge_header(_lines(profile.header), modules, own) if profile else own
     lines, dropped = clusters.without_time(base) if profile else (base, [])
     if dropped:
         issues.append(Issue("info", "the wall time comes from the estimate: left out of the header: "

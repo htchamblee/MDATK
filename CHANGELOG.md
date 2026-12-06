@@ -42,6 +42,18 @@ the notes below.
   OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
+### Cluster profiles: module lines per program
+
+- A profile has a module line for each program family (Amber / AmberTools, OpenMM, GROMACS, NAMD); a job loads only
+  those of the programs its step runs (Amber MD: Amber; OpenMM: OpenMM, plus Amber for cpptraj or a required sander
+  comparison; GROMACS: GROMACS, plus Amber for the ParmEd / acpype conversion). Before, the header's
+  `module load Amber/24` ran in every job, whatever the step. The planner warns when a header loads modules in every
+  job and when a step's program has no line.
+- New profiles start with TAMU HPRC Grace's lines: `GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1`,
+  `GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0`, `GROMACS/2024.4-CUDA-12.4.1`, `NAMD/3.0.1-muliticore-CUDA`;
+  the header keeps `module purge` only.
+- The Cluster profiles window shows the job header, the modules and the queues on tabs.
+
 ### OpenMM · add hydrogens (new step type, category OpenMM)
 
 - Adds the missing hydrogens of a PDB with OpenMM's `Modeller.addHydrogens` (amber14's templates, at a pH; relaxed

@@ -1084,6 +1084,15 @@ class OpenMMMDTool(Tool):
             out.append(("cpptraj", r"(^|[\s;(&|])cpptraj\b"))
         return out
 
+    def cluster_modules(self, s):
+        """OpenMM; AmberTools too when the job needs one of its programs: cpptraj for the dry production trajectory,
+        sander for an energy check that must compare (without 'Stop without sander' the check runs without it)."""
+        if self.amoeba(s):
+            return ["openmm"]
+        amber = (s.get("dry_traj") and DRY_PROD in self.roles(s).dry) or (s.get("energy_check")
+                                                                          and s.get("require_sander"))
+        return ["openmm"] + (["amber"] if amber else [])
+
     def run_resources(self, s):
         if s["platform"] in GPU_PLATFORMS:
             # one core drives the GPUs; OpenMM's device index counts the GPUs left visible (the GPU option, else
