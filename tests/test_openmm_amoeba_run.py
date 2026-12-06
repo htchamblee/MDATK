@@ -348,6 +348,43 @@ def test_parameters_that_are_not_mirror_symmetric_are_refused(strands):
     assert H.check_mirror(system, pdb.topology, [dict(r, hand="D") for r in residues]) == 0
 
 
+def test_the_reference_check_compares_a_platform_with_the_cpu_reference(strands, capsys):
+    """The setup's check on a GPU: the energies by force and the forces against OpenMM's Reference platform.
+    Here the CPU platform stands in for the GPU: it agrees; a system that differs (one torsion changed, as wrong
+    GPU code would compute) stops the step and names what differs."""
+    pdb, _atoms, _residues, _links = H.load_structure(strands["D"], strands["D"])
+    m = app.Modeller(pdb.topology, pdb.positions)
+    ff = app.ForceField(H.AMOEBA_FORCEFIELD)
+    H.add_solvent(m, ff, dict(model="tip3p", padding=1.0 * unit.nanometer, boxShape="cube"), None)
+    cfg = amoeba_cfg()
+    cfg["amoeba"].update(vdw_cutoff=8.0)
+    _ff, system = H.amoeba_system(cfg, m.topology)
+    groups = H.force_groups(system)
+    xyz = [tuple(10.0 * c for c in p) for p in m.positions.value_in_unit(unit.nanometer)]
+    box = H.lengths_angles([tuple(10.0 * c for c in v) for v in
+                            m.topology.getPeriodicBoxVectors().value_in_unit(unit.nanometer)])
+
+    def context(sys_):
+        ctx = openmm.Context(sys_, openmm.VerletIntegrator(0.001), openmm.Platform.getPlatformByName("CPU"))
+        ctx.setPeriodicBoxVectors(*H._box_nm(box))
+        ctx.setPositions(H._vec_nm(xyz))
+        return ctx
+
+    H.reference_check(system, groups, context(system), xyz, box, 1e-3, None)
+    out = capsys.readouterr().out
+    assert "reference check: CPU against Reference (CPU, double precision)" in out
+    assert "check total: CPU" in out and "check forces: root-mean-square difference" in out
+    assert "reference check: passed" in out
+    wrong = openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(system))
+    torsions = next(f for f in wrong.getForces() if isinstance(f, openmm.PeriodicTorsionForce))
+    for k in range(torsions.getNumTorsions()):
+        *atoms, n, phase, kk = torsions.getTorsionParameters(k)
+        torsions.setTorsionParameters(k, *atoms, n, phase, kk * 2.0)
+    with pytest.raises(H.RunError, match=r"differ from the Reference platform.s by more than 0.001") as err:
+        H.reference_check(system, groups, context(wrong), xyz, box, 1e-3, None)
+    assert "PeriodicTorsionForce" in str(err.value) and "forces" in str(err.value)
+
+
 def test_the_mirror_check_knows_the_force_names_of_openmm_8_3(strands):
     """OpenMM 8.3 (Grace's module) names the AMOEBA valence forces without "Force" (AmoebaPiTorsion, ...), with
     the same energy expressions: the check treats both names alike and still refuses an unknown one."""

@@ -42,6 +42,15 @@ the notes below.
   OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
+### OpenMM · add hydrogens (new step type, category OpenMM)
+
+- Adds the missing hydrogens of a PDB with OpenMM's `Modeller.addHydrogens` (amber14's templates, at a pH; relaxed
+  on one CPU thread), for the AMOEBA source, which needs every hydrogen: FARFAR2, SimRNA, Phenix and crystal
+  models have none. The residue and atom names, chains and numbers of the file and its LINK records are kept;
+  new hydrogens take the standard names. The C5' (and DNA C2') hydrogens are named by their side for the sugar's
+  hand: OpenMM alone gives L sugars the D names. *Rebuild every hydrogen* replaces the file's own. CH and
+  residues without a template are refused, named. The AMOEBA step's messages about missing hydrogens point to it.
+
 ### OpenMM · MD stages: AMOEBA (polarisable)
 
 - AMOEBA as a second system source: OpenMM's amoeba2018.xml (Tinker amoebabio18: AMOEBA nucleic acids, Zhang et
@@ -74,6 +83,9 @@ the notes below.
   energy agrees with 8.6.1 to 5e-9 kJ/mol. OpenMM before 8.4 cannot place water with AMOEBA, so the step places the
   water with amber14's van der Waals radii on every version and the ions itself: the same structure and seed
   give the same box, waters and ions on every OpenMM version.
+- *Check the GPU against the CPU* (on by default on CUDA / OpenCL): the setup computes every force's energy
+  and the forces of the starting system again on OpenMM's Reference platform and stops the step when they
+  differ by more than a relative tolerance (1e-3).
 - Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
 - The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
 - Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.

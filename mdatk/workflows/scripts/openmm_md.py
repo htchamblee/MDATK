@@ -872,6 +872,51 @@ def group_energies(context, groups):
     return out
 
 
+def reference_check(system, groups, context, xyz, box, tol, log):
+    """Compares the energy of every force group, the total and the forces of ``context`` (the run platform, e.g.
+    the GPU) with those of OpenMM's Reference platform (the CPU, double precision) for the same system and
+    coordinates; logs both and stops when they differ by more than ``tol`` (relative; at least 0.01 kcal/mol for
+    an energy; the forces: root-mean-square difference over root-mean-square force)."""
+    mm, _app, unit = _openmm()
+    np = _numpy()
+    started = time.time()
+    ref = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    ref.setPeriodicBoxVectors(*_box_nm(box))
+    ref.setPositions(_vec_nm(xyz))
+    run_e, ref_e = group_energies(context, groups), group_energies(ref, groups)
+    force_unit = unit.kilocalorie_per_mole / unit.angstrom
+    f_run = np.asarray(context.getState(getForces=True).getForces(asNumpy=True).value_in_unit(force_unit))
+    f_ref = np.asarray(ref.getState(getForces=True).getForces(asNumpy=True).value_in_unit(force_unit))
+    name = context.getPlatform().getName()
+    log_line(log, f"{TAG} reference check: {name} against Reference (CPU, double precision), relative tolerance "
+                  f"{tol:g} (kcal/mol):")
+    bad = []
+    for (label, e), (_label, r) in zip(run_e, ref_e):
+        diff = e - r
+        log_line(log, f"{TAG} check {label}: {name} {e:.4f}, Reference {r:.4f}, difference {diff:+.4f}")
+        if not abs(diff) <= max(0.01, tol * abs(r)):
+            bad.append(label)
+    total_run, total_ref = sum(e for _l, e in run_e), sum(r for _l, r in ref_e)
+    scale = sum(abs(r) for _l, r in ref_e)
+    log_line(log, f"{TAG} check total: {name} {total_run:.4f}, Reference {total_ref:.4f}, difference "
+                  f"{total_run - total_ref:+.4f}")
+    if not abs(total_run - total_ref) <= max(0.01, tol * scale):
+        bad.append("total")
+    rms_ref = float(np.sqrt((f_ref ** 2).sum(1).mean()))
+    rms_diff = float(np.sqrt(((f_run - f_ref) ** 2).sum(1).mean()))
+    worst = float(np.sqrt(((f_run - f_ref) ** 2).sum(1)).max())
+    rel = rms_diff / rms_ref if rms_ref > 0 else 0.0
+    log_line(log, f"{TAG} check forces: root-mean-square difference {rms_diff:.3e} kcal/mol/A ({rel:.2e} of the "
+                  f"root-mean-square force {rms_ref:.3f}), largest {worst:.3e}")
+    if not (math.isfinite(rel) and rel <= tol):
+        bad.append("forces")
+    if bad:
+        raise RunError(f"the {name} platform's {', '.join(bad)} differ from the Reference platform's by more than "
+                       f"{tol:g} (see the check lines of the setup log): OpenMM's {name} code may be wrong for "
+                       "this system with this OpenMM version; try another OpenMM build, or precision double")
+    log_line(log, f"{TAG} reference check: passed ({time.time() - started:.0f} s)")
+
+
 def hydrogen_masses(prmtop, system):
     """Mean mass of the hydrogens outside water (Da), or None without any."""
     _mm, _app, unit = _openmm()
@@ -1661,8 +1706,8 @@ def template_problems(forcefield, topology, atoms, residues):
         info = residues[index[res]]
         names = {atoms[i]["name"] for i in info["atoms"]}
         if not info["hydrogens"]:
-            why = "it has no hydrogens (AMOEBA needs every one: MDATK's structure builder writes them with " \
-                  "'Hydrogens')"
+            why = "it has no hydrogens (AMOEBA needs every one: an 'OpenMM · add hydrogens' step adds them, " \
+                  "MDATK's structure builder writes them with 'Hydrogens')"
         elif info["nucleotide"] and ("OP3" in names or ("P" in names and _chain_start(residues, info))):
             why = "a 5'-phosphate: amoeba2018 has 5'-OH ends only (build without the 5'-phosphate)"
         elif info["nucleotide"]:
@@ -2077,6 +2122,8 @@ def _setup(cfg, a, log):
     if not math.isfinite(total):
         raise RunError("the energy of the starting coordinates is not a number (overlapping atoms?)")
     log_line(log, f"{TAG} energy total: {total:.4f}")
+    if a.get("reference_check") and platform.getName() != "Reference":
+        reference_check(system, groups, context, xyz, box, a.get("reference_tol", 1e-3), log)
     apply_names(topology, atoms)
     write_pdb(a["system_pdb"], topology, xyz, box, keep_ids=True)
     wrote = [a["system_pdb"]]
@@ -2245,6 +2292,135 @@ def pdb_command(cfg, coordinates, target, dry):
     return 0
 
 
+# prochiral methylene hydrogens named by their side: (centre, (partner 1, partner 2), the hydrogen whose chiral
+# volume (centre; partner 1, partner 2, H) is positive in a D sugar, the other one); an L sugar is the mirror image
+# (MDATK's builder names them so: H5' and the DNA H2' on the positive side in D, on the negative side in L)
+PROCHIRAL_H = (("C5'", ("O5'", "C4'"), "H5'", "H5''"), ("C2'", ("C1'", "C3'"), "H2'", "H2''"))
+
+
+def name_prochiral(topology, positions, hands):
+    """Names the two hydrogens of every nucleotide's C5' (and C2' of a 2'-deoxynucleotide) H5' / H5'' (H2' /
+    H2'') by their side and the residue's hand (``hands``: residue index -> 'D' / 'L'); returns how many names
+    changed."""
+    _mm, _app, unit = _openmm()
+    xyz = positions.value_in_unit(unit.angstrom)
+    bonded = {}
+    for a, b in topology.bonds():
+        bonded.setdefault(a.index, []).append(b)
+        bonded.setdefault(b.index, []).append(a)
+    changed = 0
+    for res in topology.residues():
+        hand = hands.get(res.index)
+        if hand not in ("D", "L"):
+            continue
+        by_name = {at.name: at for at in res.atoms()}
+        for centre, (p1, p2), first, second in PROCHIRAL_H:
+            if centre not in by_name or p1 not in by_name or p2 not in by_name:
+                continue
+            hs = [at for at in bonded.get(by_name[centre].index, [])
+                  if at.element is not None and at.element.symbol == "H"]
+            if len(hs) != 2:
+                continue
+            c, a, b = (xyz[by_name[n].index] for n in (centre, p1, p2))
+            v = chiral_volume(c, a, b, xyz[hs[0].index])
+            positive = hs[0] if v > 0 else hs[1]
+            want = {positive: first if hand == "D" else second}
+            want[hs[1] if positive is hs[0] else hs[0]] = second if hand == "D" else first
+            for at, name in want.items():
+                if at.name != name:
+                    at.name = name
+                    changed += 1
+    return changed // 2
+
+
+def hydrogens_command(cfg, source, target):
+    """Writes ``source`` with every hydrogen: OpenMM's Modeller.addHydrogens with the fixed-charge
+    PLACEMENT_FORCEFIELD's templates (OpenMM cannot add hydrogens with AMOEBA) at the step's pH, the nucleotides
+    read under OpenMM's standard names (L under D) and written back under their own residue and atom names, chain
+    ids and numbers; the C5' (and DNA C2') hydrogens named by their side for the residue's hand (OpenMM would give
+    an L sugar the D names); LINK records kept.  The hydrogens the file has are kept unless ``replace``."""
+    mm, app, unit = _openmm()
+    h = cfg.get("hydrogens") or {}
+    log = open(h["log"], "w", encoding="utf-8") if h.get("log") else None
+    try:
+        pdb, atoms, residues, links = load_structure(source, target)
+        log_line(log, f"{TAG} {cfg.get('version', '')} add hydrogens: {source}")
+        log_line(log, f"{TAG} openmm: {mm.__version__}")
+        ch = [residue_label(r) for r in residues if r["name"].upper() == PROTONATED_C]
+        if ch:
+            raise RunError(f"{len(ch)} N3-protonated cytidine(s) {PROTONATED_C} ({_listing(ch)}): OpenMM has no "
+                           "hydrogens or template for the C+ of G·C+ Hoogsteen pairs (MDATK's structure builder "
+                           "writes its hydrogens with 'Hydrogens')")
+        before = sum(r["hydrogens"] for r in residues)
+        modeller = app.Modeller(pdb.topology, pdb.positions)
+        if h.get("replace") and before:
+            modeller.delete([at for at in modeller.topology.atoms()
+                             if at.element is not None and at.element.symbol == "H"])
+            log_line(log, f"{TAG} removed the {before} hydrogens of the file (replace)")
+        kept = {(at.residue.index, at.name): k for k, at in enumerate(pdb.topology.atoms())
+                if not (h.get("replace") and at.element is not None and at.element.symbol == "H")}
+        ph = float(h.get("ph", 7.0))
+        try:
+            # OpenMM relaxes the new hydrogens: on the CPU (one thread, OPENMM_CPU_THREADS from the script), so
+            # every machine places them alike
+            try:
+                cpu = mm.Platform.getPlatformByName("CPU")
+            except Exception:  # noqa: BLE001 - OpenMM raises a plain Exception
+                cpu = mm.Platform.getPlatformByName("Reference")
+            modeller.addHydrogens(app.ForceField(*PLACEMENT_FORCEFIELD), pH=ph, platform=cpu)
+        except Exception as exc:  # noqa: BLE001 - OpenMM raises ValueError or a plain Exception
+            text = str(exc)
+            m = re.search(r"residue (\d+) \((\w+)\)", text)
+            where = ""
+            if m and int(m.group(1)) < len(residues):  # OpenMM counts residues from 0
+                where = f" ({residue_label(residues[int(m.group(1))])})"
+            raise RunError(f"OpenMM cannot add the hydrogens{where}: {text} (it knows the standard nucleotides, "
+                           f"amino acids, water and ions of {' + '.join(PLACEMENT_FORCEFIELD)}; the N3-protonated "
+                           f"cytidine {PROTONATED_C} and modified residues are not among them)") from None
+        topology, positions = modeller.topology, modeller.positions
+        hands = {k: r["hand"] for k, r in enumerate(residues) if r["nucleotide"]}
+        renamed = name_prochiral(topology, positions, hands)
+        # names: the atoms of the file keep theirs; new hydrogens take the standard names (the CCD's in 0DA / 0DT)
+        added = {}
+        for at in topology.atoms():
+            res = residues[at.residue.index]
+            k = kept.get((at.residue.index, at.name))
+            if k is not None and at.name not in ("H5'", "H5''", "H2'", "H2''"):
+                at.name = atoms[k]["name"]
+            elif k is None:
+                inverse = {v: n for n, v in CCD_STANDARD_ATOMS.get(res["name"].upper(), {}).items()}
+                at.name = inverse.get(at.name, at.name)
+                added[at.residue.index] = added.get(at.residue.index, 0) + 1
+        for res in topology.residues():
+            res.name = residues[res.index]["name"]
+        xyz = [tuple(10.0 * c for c in p) for p in positions.value_in_unit(unit.nanometer)]
+        write_pdb(target + ".part.pdb", topology, xyz, None, keep_ids=True)
+        with open(target + ".part.pdb", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        if links:
+            first = next((k for k, ln in enumerate(lines) if ln.startswith(("ATOM", "HETATM"))), len(lines))
+            lines[first:first] = links
+        with open(target + ".part.pdb", "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        os.replace(target + ".part.pdb", target)
+        total = sum(added.values())
+        where = _listing(residue_label(residues[k]) for k in sorted(added))
+        log_line(log, f"{TAG} pH {ph:g}; hydrogens: {before} in the file, {total} added ({len(added)} of "
+                      f"{len(residues)} residues: {where})" if total
+                 else f"{TAG} pH {ph:g}; hydrogens: {before} in the file, none missing")
+        if renamed:
+            log_line(log, f"{TAG} C5' / C2' hydrogens named by their side for the sugar's hand: {renamed} pair(s)")
+        n_l = sum(1 for r in residues if r["nucleotide"] and r["hand"] == "L")
+        if n_l:
+            log_line(log, f"{TAG} L nucleotides: {n_l} (their H5' / H5'' as MDATK's builder names them)")
+        log_line(log, f"{TAG} wrote: {target}")
+        log_line(log, FINISHED)
+        return 0
+    finally:
+        if log is not None:
+            log.close()
+
+
 def mask_topology(cfg):
     """What masks select in: the parm7, or the system PDB of an AMOEBA system."""
     if cfg.get("source") == "amoeba":
@@ -2253,7 +2429,7 @@ def mask_topology(cfg):
 
 
 USAGE = ("usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | setup | pdb COORDS OUT.pdb | "
-         "drypdb COORDS OUT.pdb | mask MASK")
+         "drypdb COORDS OUT.pdb | hydrogens IN.pdb OUT.pdb | mask MASK")
 
 
 def main(argv, cfg):
@@ -2273,6 +2449,8 @@ def main(argv, cfg):
             return compare_command(cfg, argv[1])
         if argv[:1] in (["pdb"], ["drypdb"]) and len(argv) == 3:
             return pdb_command(cfg, argv[1], argv[2], argv[0] == "drypdb")
+        if argv[:1] == ["hydrogens"] and len(argv) == 3:
+            return hydrogens_command(cfg, argv[1], argv[2])
         if argv[:1] == ["mask"] and len(argv) == 2:
             atoms = mask_select(argv[1], mask_topology(cfg))
             print(f"{argv[1]}: {len(atoms)} atoms" + (f" ({atoms[0] + 1} ... {atoms[-1] + 1})" if atoms else ""))

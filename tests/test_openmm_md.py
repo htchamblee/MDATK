@@ -62,7 +62,7 @@ def messages(issues, level=None):
 # ---------------------------------------------------------------------------------------------- registry, defaults
 def test_the_step_is_registered_in_the_openmm_category_and_cites_openmm():
     assert TOOL.generates and TOOL.label == "OpenMM · MD stages" and TOOL.category == "OpenMM"
-    assert ("OpenMM", [TOOL]) in tools_by_category()
+    assert ("OpenMM", [TOOLS["add-hydrogens"], TOOL]) in tools_by_category()
     ids = TOOL.resources(TOOL.defaults())
     assert ids[0] == "openmm" and all(i in C.RESOURCES for i in ids)
     ref = C.REFERENCES["eastman2024openmm"]

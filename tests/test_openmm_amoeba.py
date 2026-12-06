@@ -189,7 +189,8 @@ def test_structures_amoeba_refuses_by_their_port_data():
 
     assert errs({"build": "helix", "hydrogens": True, "chirality": "L"}) == []
     assert "the structure builder writes no hydrogens with these settings: AMOEBA needs every one (tick its " \
-           "'Hydrogens')" in errs({"build": "helix", "chirality": "D"})
+           "'Hydrogens', or add an 'OpenMM · add hydrogens' step between them)" in errs({"build": "helix",
+                                                                                         "chirality": "D"})
     assert any("D/L chimera" in m for m in errs({"build": "chimera", "chirality": "mixed", "hydrogens": True}))
     assert any("N3-protonated cytidine(s) CH" in m and "refused for now" in m
                for m in errs({"build": "helix", "hydrogens": True, "protonated_c": 2}))
@@ -344,6 +345,12 @@ def test_generated_scripts_and_helper_settings():
         ("/data/rna.pdb", "", "amoeba14", "cube", 4, True, 0.5)
     assert (a["elec_cutoff"], a["vdw_cutoff"], a["ewald_tol"], a["induced_eps"], a["padding"]) == \
         (7.0, 12.0, 1e-4, 1e-5, 13.0)
+    # on a GPU the setup checks its energies and forces against the Reference platform (the CPU)
+    assert (a["reference_check"], a["reference_tol"]) == (True, 1e-3)
+    assert TOOL.amoeba_settings(dict(st.settings, platform="CPU"), st.ctx)["reference_check"] is False
+    assert TOOL.amoeba_settings(dict(st.settings, reference_check=False), st.ctx)["reference_check"] is False
+    opts = TOOL.flat_options()
+    assert opts["reference_check"].requires == {"source": "amoeba", "platform": ("CUDA", "OpenCL")}
     runs = {r["tag"]: r for r in cfg["runs"]}
     assert runs["min1"]["input"] == f"amo_03_setup_{STAMP}.xml" and runs["min1"]["rst7"] == ""
     assert all(not r["constraints"] and r["tol"] is None for r in runs.values())
