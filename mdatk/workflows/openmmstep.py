@@ -872,8 +872,8 @@ class OpenMMMDTool(Tool):
         bare = [_helper.residue_label(r) for r in residues if not r["hydrogens"] and len(r["atoms"]) > 1]
         if bare:
             out.append(Issue("error", f"{name}: {len(bare)} residue(s) without hydrogens ({_helper._listing(bare)}): "
-                                      "AMOEBA needs every hydrogen (MDATK's structure builder writes them with "
-                                      "'Hydrogens')", key))
+                                      "AMOEBA needs every hydrogen (add them with an 'OpenMM · add hydrogens' "
+                                      "step, or MDATK's structure builder's 'Hydrogens')", key))
         starts = [r for k, r in enumerate(residues) if r["nucleotide"]
                   and (k == 0 or residues[k - 1]["chain"] != r["chain"] or atoms[residues[k - 1]["atoms"][-1]]["ter"])]
         phos = [_helper.residue_label(r) for r in starts if {"P", "OP3"} & {atoms[i]["name"] for i in r["atoms"]}]
@@ -968,7 +968,8 @@ class OpenMMMDTool(Tool):
                                       "amoeba2018 has no template for it (refused for now)", key))
         if data.get("build") and not data.get("hydrogens"):
             out.append(Issue("error", "the structure builder writes no hydrogens with these settings: AMOEBA needs "
-                                      "every one (tick its 'Hydrogens')", key))
+                                      "every one (tick its 'Hydrogens', or add an 'OpenMM · add hydrogens' step "
+                                      "between them)", key))
         if data.get("phosphate5"):
             out.append(Issue("error", "the structure builder keeps the 5'-phosphates: amoeba2018's 5' ends are 5'-OH "
                                       "(untick its '5'-phosphate')", key))

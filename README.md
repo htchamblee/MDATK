@@ -1328,6 +1328,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 | **Amber · helix restraints** | DISANG file of the hydrogen bonds of every base pair (G–C ×3, A–U ×2, optional G·U), found by residue number and atom name in the final topology | written directly when the topology exists, otherwise by a small Python script (no ParmEd needed) the step runs |
 | **Amber · MD stages** | one mdin per stage and the run scripts | see below and [Amber MD stages](#amber-md-stages) |
 | **GROMACS · MD** | ParmEd (or acpype) conversion, RNA position restraints, mdp files, grompp / mdrun scripts | 2024+ (workstation) or 2023.3 (cluster module `GROMACS/2023.3-CUDA-11.8.0`) |
+| **OpenMM · add hydrogens** | a script running the OpenMM step's helper (`hydrogens IN OUT`; needs Python with OpenMM) | adds the missing hydrogens of a PDB with OpenMM, keeping its names; the C5' hydrogens of L sugars named for their hand; for the AMOEBA source, see [Adding hydrogens](#adding-hydrogens) |
 | **OpenMM · MD stages** | a run helper (needs only Python with OpenMM), the sander mdin of the energy check, the main and production scripts | OpenMM reads the Amber build's parm7 itself: nothing is converted; or the AMOEBA force field on a PDB, solvated by the helper; see [OpenMM MD stages](#openmm-md-stages) |
 | **VMD** | Tcl script + start script | one representation per residue group in the MDATK colours (chain groups keep to their chain), bases as licorice, Mg²⁺ spheres, frame alignment, smoothing, snapshot or movie (Tachyon + ffmpeg) |
 | **Structure builder (MDATK)** | a script calling `python3 -m mdatk build` (the step's *Python*; from the Linux AppImage, the AppImage itself): ideal A-form RNA or B-form DNA helix (D or L), a D/L chimera of such helices, base mutations with compensatory partners, or a rigid-body fit into a map | the PDB tells the steps it feeds its hand (D, L, or mixed for a chimera of both) and whether it has L-RNA; see [Structure builder](#structure-builder) and [D/L chimeras](#dl-chimeras) |
@@ -1860,12 +1861,10 @@ in `…_setup_….out`:
   3'-OH ends) match; the original residue and atom names are put back for every output (the system PDB, the
   final and dry PDBs keep the input's names, chain ids and residue numbers), so MDATK still knows which residues
   are L.
-- **Hydrogens are required.** AMOEBA needs every hydrogen, and the step does not add them: OpenMM's
-  `Modeller.addHydrogens` cannot use `amoeba2018.xml` at all (it stops with *Invalid nonbonded method for
-  AmoebaMultipoleForce*, as it minimises the new hydrogens without a box), and adding them with another force
-  field's templates (amber14, checked) places the prochiral H5'/H5'' of L sugars under the D names. MDATK's
-  structure builder writes every hydrogen with *Hydrogens*, for D and L alike; the planner refuses a builder step
-  without it, and a PDB on disk whose residues have none.
+- **Hydrogens are required.** AMOEBA needs every hydrogen, and the step itself does not add them: MDATK's
+  structure builder writes every hydrogen with *Hydrogens*, for D and L alike, and an *OpenMM · add hydrogens*
+  step adds them to any other PDB (see [Adding hydrogens](#adding-hydrogens)). The planner refuses a builder step
+  without *Hydrogens* connected directly, and a PDB on disk whose residues have none.
 - **Refused, with the residue named:** N3-protonated cytidines CH (the C+ of G·C+ Hoogsteen pairs built with
   hydrogens: no template, refused for now), D/L chimeras (LINK records of 3'-3' / 5'-5' junctions, D and L
   nucleotides in one chain: out of scope for now), 5'-phosphates (amoeba2018's 5' ends are 5'-OH) and any residue
@@ -1959,6 +1958,30 @@ on average over the second half, ±5-7 K, none above 304 K) and the same potenti
 (−5714 ± 21 kcal/mol at 1 fs, −5710 to −5730 ± 27-35 with MTS). These are short runs on one small system; the
 reference code gives no speed-up on the CPU (about 0.8 s of wall time per simulated fs either way), so the GPU speed-up of
 MTS, and longer stability, are still to be measured on a GPU.
+
+#### Adding hydrogens
+
+*OpenMM · add hydrogens* (category OpenMM) takes a PDB with no hydrogens, or some, and writes it with every
+hydrogen, for the AMOEBA source above: the models of FARFAR2, SimRNA, Phenix or a crystal structure have none.
+Connect its *Structure with hydrogens (PDB)* output to the OpenMM step's *Structure (PDB)* input.
+
+- OpenMM's `Modeller.addHydrogens` places the missing hydrogens with the templates of `amber14-all.xml` (it cannot
+  use `amoeba2018.xml`: it stops with *Invalid nonbonded method for AmoebaMultipoleForce*) at the step's *pH* (7;
+  it matters for amino acids: the nucleotides stay neutral A, C, G, U), and relaxes them on one CPU thread, so
+  every machine places them alike. The hydrogens the file has are kept; *Rebuild every hydrogen* removes them first
+  (for hydrogens under names OpenMM does not know, or at bad places).
+- The nucleotides are read under OpenMM's standard names (L under D) and written back under their own residue and
+  atom names, chain ids and residue numbers; new hydrogens take the standard names (the CCD's in 0DA / 0DT), as
+  MDATK's structure builder names them. LINK records are kept.
+- OpenMM gives the C5' hydrogens of an L sugar the D names (3 of 5 residues of an L strand whose hydrogens were
+  rebuilt, checked), so the helper names H5' / H5'' (and the C2' hydrogens of DNA, H2' / H2'') by their side for
+  the residue's hand: in a D sugar H5' is on the positive side of the chiral volume (C5'; O5', C4', H), in an L
+  sugar on the negative side, as the builder places them.
+- Refused, with the residue named: the N3-protonated cytidine CH (OpenMM has no hydrogens for C+; the builder
+  writes them with *Hydrogens*) and any residue OpenMM has no template for (modified nucleotides).
+- Checked (`tests/test_add_hydrogens.py`, OpenMM 8.3.1 and 8.6.1): bare D and L strands of RNA and DNA get the
+  builder's atom names, every hydrogen, with the H5' / H5'' and H2' / H2'' within 0.25 Å of the builder's places
+  (a swapped pair would be about 1.7 Å off); the hands stay; the AMOEBA templates match the result.
 
 ### FARFAR2 decoys: scores, run audit and frames
 

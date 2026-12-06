@@ -42,6 +42,15 @@ the notes below.
   OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
+### OpenMM · add hydrogens (new step type, category OpenMM)
+
+- Adds the missing hydrogens of a PDB with OpenMM's `Modeller.addHydrogens` (amber14's templates, at a pH; relaxed
+  on one CPU thread), for the AMOEBA source, which needs every hydrogen: FARFAR2, SimRNA, Phenix and crystal
+  models have none. The residue and atom names, chains and numbers of the file and its LINK records are kept;
+  new hydrogens take the standard names. The C5' (and DNA C2') hydrogens are named by their side for the sugar's
+  hand: OpenMM alone gives L sugars the D names. *Rebuild every hydrogen* replaces the file's own. CH and
+  residues without a template are refused, named. The AMOEBA step's messages about missing hydrogens point to it.
+
 ### OpenMM · MD stages: AMOEBA (polarisable)
 
 - AMOEBA as a second system source: OpenMM's amoeba2018.xml (Tinker amoebabio18: AMOEBA nucleic acids, Zhang et

@@ -189,7 +189,8 @@ def test_structures_amoeba_refuses_by_their_port_data():
 
     assert errs({"build": "helix", "hydrogens": True, "chirality": "L"}) == []
     assert "the structure builder writes no hydrogens with these settings: AMOEBA needs every one (tick its " \
-           "'Hydrogens')" in errs({"build": "helix", "chirality": "D"})
+           "'Hydrogens', or add an 'OpenMM · add hydrogens' step between them)" in errs({"build": "helix",
+                                                                                         "chirality": "D"})
     assert any("D/L chimera" in m for m in errs({"build": "chimera", "chirality": "mixed", "hydrogens": True}))
     assert any("N3-protonated cytidine(s) CH" in m and "refused for now" in m
                for m in errs({"build": "helix", "hydrogens": True, "protonated_c": 2}))
