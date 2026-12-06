@@ -74,6 +74,9 @@ the notes below.
   energy agrees with 8.6.1 to 5e-9 kJ/mol. OpenMM before 8.4 cannot place water with AMOEBA, so the step places the
   water with amber14's van der Waals radii on every version and the ions itself: the same structure and seed
   give the same box, waters and ions on every OpenMM version.
+- *Check the GPU against the CPU* (on by default on CUDA / OpenCL): the setup computes every force's energy
+  and the forces of the starting system again on OpenMM's Reference platform and stops the step when they
+  differ by more than a relative tolerance (1e-3).
 - Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
 - The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
 - Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.

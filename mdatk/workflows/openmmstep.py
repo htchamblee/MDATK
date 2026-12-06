@@ -388,6 +388,17 @@ class OpenMMMDTool(Tool):
             Option("require_sander", "Stop without sander", "bool", False,
                    "Without sander the check logs OpenMM's energies only; tick to make the comparison a must.",
                    requires={"energy_check": True, "source": "amber"}),
+            Option("reference_check", "Check the GPU against the CPU", "bool", True,
+                   "AMOEBA: the setup also computes the energy of every force and the forces of the starting "
+                   "system with OpenMM's Reference platform (the CPU, double precision; about a minute for 10,000 "
+                   "atoms) and stops the step when the GPU's differ by more than the tolerance: a check of the "
+                   "GPU code of the OpenMM version the cluster has.", requires={"source": "amoeba",
+                                                                              "platform": GPU_PLATFORMS}),
+            Option("reference_tol", "Tolerance (relative)", "float", 1e-3,
+                   "Largest relative difference allowed: for each force's energy (at least 0.01 kcal/mol), the "
+                   "total, and the root-mean-square force difference over the root-mean-square force.",
+                   minimum=1e-7, maximum=0.1, digits=7,
+                   requires={"source": "amoeba", "platform": GPU_PLATFORMS, "reference_check": True}),
         ], tooltip="Which OpenMM platform runs the stages and how."),
         Section("stages", "Stages", STAGE_OPTIONS, repeat=True, item_label="name", templates=_STAGE_TEMPLATES,
                 default_items=("min1", "min2", "heat", "eq", "eq-free", "prod"),
@@ -1135,7 +1146,9 @@ class OpenMMMDTool(Tool):
                 "ion_seed": s["ion_seed"],
                 "polarization": s["polarization"], "induced_eps": s["induced_eps"], "elec_cutoff": s["elec_cutoff"],
                 "vdw_cutoff": s["vdw_cutoff"], "ewald_tol": s["amoeba_ewald_tol"], "mts": bool(s["mts"]),
-                "mts_inner": float(s["mts_inner"])}
+                "mts_inner": float(s["mts_inner"]),
+                "reference_check": bool(s["reference_check"] and s["platform"] in GPU_PLATFORMS),
+                "reference_tol": s["reference_tol"]}
 
     def start_file(self, s, ctx) -> str:
         """The coordinates the first stage starts from: the input restart, or an AMOEBA system's starting state

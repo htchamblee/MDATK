@@ -1896,7 +1896,12 @@ in `…_setup_….out`:
   cutoffs (OpenMM takes at most half the box's smallest width), and the planner does too when the PDB exists.
   Without solvation the structure must be a solvated system with its box: the *System* PDB of another AMOEBA step.
 - the energy of every force of the starting coordinates (the AMOEBA counterpart of the energy check; there is no
-  sander comparison).
+  sander comparison). On a GPU platform, *Check the GPU against the CPU* (Engine section, on by default) computes
+  the same energies and the forces again with OpenMM's Reference platform (the CPU, double precision; about a
+  minute for 10,000 atoms), logs both side by side, and stops the step when a force's energy differs by more than
+  the *Tolerance* (relative, 1e-3; at least 0.01 kcal/mol), or the root-mean-square force difference exceeds it
+  relative to the root-mean-square force. This checks the GPU code of the OpenMM version the cluster has (Grace:
+  8.3.1; FASTER: 8.0.0) on the actual system.
 
 | AMOEBA setting | Default | |
 |---|---|---|

@@ -872,6 +872,51 @@ def group_energies(context, groups):
     return out
 
 
+def reference_check(system, groups, context, xyz, box, tol, log):
+    """Compares the energy of every force group, the total and the forces of ``context`` (the run platform, e.g.
+    the GPU) with those of OpenMM's Reference platform (the CPU, double precision) for the same system and
+    coordinates; logs both and stops when they differ by more than ``tol`` (relative; at least 0.01 kcal/mol for
+    an energy; the forces: root-mean-square difference over root-mean-square force)."""
+    mm, _app, unit = _openmm()
+    np = _numpy()
+    started = time.time()
+    ref = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    ref.setPeriodicBoxVectors(*_box_nm(box))
+    ref.setPositions(_vec_nm(xyz))
+    run_e, ref_e = group_energies(context, groups), group_energies(ref, groups)
+    force_unit = unit.kilocalorie_per_mole / unit.angstrom
+    f_run = np.asarray(context.getState(getForces=True).getForces(asNumpy=True).value_in_unit(force_unit))
+    f_ref = np.asarray(ref.getState(getForces=True).getForces(asNumpy=True).value_in_unit(force_unit))
+    name = context.getPlatform().getName()
+    log_line(log, f"{TAG} reference check: {name} against Reference (CPU, double precision), relative tolerance "
+                  f"{tol:g} (kcal/mol):")
+    bad = []
+    for (label, e), (_label, r) in zip(run_e, ref_e):
+        diff = e - r
+        log_line(log, f"{TAG} check {label}: {name} {e:.4f}, Reference {r:.4f}, difference {diff:+.4f}")
+        if not abs(diff) <= max(0.01, tol * abs(r)):
+            bad.append(label)
+    total_run, total_ref = sum(e for _l, e in run_e), sum(r for _l, r in ref_e)
+    scale = sum(abs(r) for _l, r in ref_e)
+    log_line(log, f"{TAG} check total: {name} {total_run:.4f}, Reference {total_ref:.4f}, difference "
+                  f"{total_run - total_ref:+.4f}")
+    if not abs(total_run - total_ref) <= max(0.01, tol * scale):
+        bad.append("total")
+    rms_ref = float(np.sqrt((f_ref ** 2).sum(1).mean()))
+    rms_diff = float(np.sqrt(((f_run - f_ref) ** 2).sum(1).mean()))
+    worst = float(np.sqrt(((f_run - f_ref) ** 2).sum(1)).max())
+    rel = rms_diff / rms_ref if rms_ref > 0 else 0.0
+    log_line(log, f"{TAG} check forces: root-mean-square difference {rms_diff:.3e} kcal/mol/A ({rel:.2e} of the "
+                  f"root-mean-square force {rms_ref:.3f}), largest {worst:.3e}")
+    if not (math.isfinite(rel) and rel <= tol):
+        bad.append("forces")
+    if bad:
+        raise RunError(f"the {name} platform's {', '.join(bad)} differ from the Reference platform's by more than "
+                       f"{tol:g} (see the check lines of the setup log): OpenMM's {name} code may be wrong for "
+                       "this system with this OpenMM version; try another OpenMM build, or precision double")
+    log_line(log, f"{TAG} reference check: passed ({time.time() - started:.0f} s)")
+
+
 def hydrogen_masses(prmtop, system):
     """Mean mass of the hydrogens outside water (Da), or None without any."""
     _mm, _app, unit = _openmm()
@@ -2077,6 +2122,8 @@ def _setup(cfg, a, log):
     if not math.isfinite(total):
         raise RunError("the energy of the starting coordinates is not a number (overlapping atoms?)")
     log_line(log, f"{TAG} energy total: {total:.4f}")
+    if a.get("reference_check") and platform.getName() != "Reference":
+        reference_check(system, groups, context, xyz, box, a.get("reference_tol", 1e-3), log)
     apply_names(topology, atoms)
     write_pdb(a["system_pdb"], topology, xyz, box, keep_ids=True)
     wrote = [a["system_pdb"]]
