@@ -99,7 +99,11 @@ def test_names_are_checked_and_closing_saves(window):
 
 
 def edit_cell(view, row, column):
-    """Open a cell of a table like a click would; returns its entry."""
+    """Open a cell of a table like a click would (on its tab first, as a user shows it); returns its entry."""
+    tabs = view.get_ancestor(Gtk.Notebook)
+    if tabs is not None:
+        tabs.set_current_page(tabs.page_num(next(c for c in tabs.get_children() if view.is_ancestor(c))))
+        pump(0.1)
     col = view.get_column(column)
     opened = []
     cell = col.get_cells()[0]

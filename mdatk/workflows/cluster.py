@@ -14,6 +14,7 @@ a job longer than the longest queue as that many jobs in a row, ``--dependency=a
 from __future__ import annotations
 
 import datetime as _dt
+import inspect
 import os
 import re
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ HEADER_EXAMPLE = """\
 #SBATCH --gres=gpu:a100:1
 #SBATCH --output={job_name}.%j
 module purge
-module load Amber/24"""
+module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1"""
 
 CLUSTER_SECTION = Section("cluster", "Cluster job", [
     Option("cluster", "Cluster profile", "text", "",
@@ -176,7 +177,33 @@ def job_plan(s: Dict[str, Any], ctx, tool=None, profiles: Optional[Sequence[clus
                                    ": no job script"), ("cluster",)))
             if not own:
                 return JobPlan([], "", "job", "", issues=issues)
-    base = merge_header(_lines(profile.header), own) if profile else own
+    modules: List[str] = []
+    if profile is not None:
+        keys = tool.cluster_modules(s) if tool is not None else []
+        missing = []
+        for key in keys:
+            got = profile.module_lines(key)
+            if got:
+                # (the label after the command: a leading comment line would count as a directive)
+                modules += [f"{got[0]}  # {clusters.MODULE_LABELS.get(key, key)}"] + got[1:]
+            else:
+                missing.append(clusters.MODULE_LABELS.get(key, key))
+        if missing:
+            issues.append(Issue("warning", f"the cluster profile {profile.name} has no module line for "
+                                f"{' or '.join(missing)}: the job finds the programs only through the profile's "
+                                "header or the step's Environment (RNAdo menu > Cluster profiles…, Modules)",
+                                ("cluster",)))
+        everywhere = clusters.header_module_lines(profile.header)
+        if everywhere:
+            issues.append(Issue("warning", f"the job header of the cluster profile {profile.name} loads modules in "
+                                f"every job ({'; '.join(everywhere)}): give them as the profile's module lines "
+                                "(Amber, OpenMM, GROMACS, NAMD), which a job loads only for the programs its step "
+                                "runs", ("cluster",)))
+        if len(keys) > 1 and all(profile.module_lines(k) for k in keys):
+            issues.append(Issue("info", "the job loads the modules of " + " and ".join(
+                clusters.MODULE_LABELS.get(k, k) for k in keys) + ": check on the cluster that they load together "
+                "(e.g. builds for different CUDA versions)", ("cluster",)))
+    base = merge_header(_lines(profile.header), modules, own) if profile else own
     lines, dropped = clusters.without_time(base) if profile else (base, [])
     if dropped:
         issues.append(Issue("info", "the wall time comes from the estimate: left out of the header: "
@@ -209,13 +236,17 @@ def job_plan(s: Dict[str, Any], ctx, tool=None, profiles: Optional[Sequence[clus
 def _add_queue_and_time(plan: JobPlan, s, ctx, tool) -> None:
     """The queue line(s) and the wall time of a job with a cluster profile."""
     profile = plan.profile
-    work = tool.cluster_work(s, s.get("job_scope", "step") == "separate") if hasattr(tool, "cluster_work") \
-        else None
+    work = None
+    if hasattr(tool, "cluster_work"):
+        separate_only = s.get("job_scope", "step") == "separate"
+        # (a step whose time step depends on its inputs, e.g. NAMD's with HMR, reads them through the context)
+        takes_ctx = "ctx" in inspect.signature(tool.cluster_work).parameters
+        work = tool.cluster_work(s, separate_only, ctx=ctx) if takes_ctx else tool.cluster_work(s, separate_only)
     atoms = _system_atoms(tool, s, ctx) if work is not None else None
     queues = sorted(profile.queues, key=lambda q: q.max_hours)
     est = None
     if work is None:
-        why = "MDATK estimates the wall time of Amber pmemd.cuda and OpenMM GPU (CUDA / OpenCL) steps only"
+        why = "MDATK estimates the wall time of Amber pmemd.cuda, OpenMM GPU (CUDA / OpenCL) and NAMD steps only"
     elif atoms is None:
         why = ("the system's atoms are not known until its topology exists (the build has run): the job file is "
                "written again when the step waits for its separate script, or with Write cluster jobs")
@@ -239,7 +270,11 @@ def _add_queue_and_time(plan: JobPlan, s, ctx, tool) -> None:
         level = "warning" if est.jobs > 1 else "info"
         plan.issues.append(Issue(level, f"wall time {clusters.hms(est.seconds)} in queue {queue.name}: "
                                         f"{est.basis}" + (" (finished stages and segments are skipped)"
-                                                          if est.jobs > 1 else ""), ("cluster",)))
+                                                          if est.jobs > 1 else "")
+                                 + ("; a NAMD run cut off by the wall time starts over in the next job: give long "
+                                    "stages more segments, each shorter than the queue's limit"
+                                    if est.jobs > 1 and getattr(tool, "cluster_main_only", False) else ""),
+                                 ("cluster",)))
     plan.comment.insert(0, f"# Cluster profile {profile.name}, queue {queue.name} (up to {queue.max_hours:g} h)")
     extra = _lines(queue.directives)
     timeline = clusters.time_line(profile, plan.scheduler or _scheduler_of(extra)[0], seconds)
@@ -251,17 +286,19 @@ def job_file(s: Dict[str, Any], ctx, files: Sequence[GeneratedFile], title: str 
              plan: Optional[JobPlan] = None) -> Optional[GeneratedFile]:
     """The step's cluster job script, or None (no job asked for, or no separately run script)."""
     separate = [f.name for f in files if f.role == "run-separate"]
+    main = [f.name for f in files if f.role == "run"]
+    # a step with one script (NAMD MDFF) runs it whole in the job
+    main_only = not separate and bool(main) and getattr(tool, "cluster_main_only", False)
     plan = plan or job_plan(s, ctx, tool)
-    if plan is None or not plan.lines or not separate:
+    if plan is None or not plan.lines or not (separate or main_only):
         return None
     lines = list(plan.lines)
     values = {"{project}": ctx.project, "{step}": f"{ctx.step:02d}", "{job_name}": job_name(ctx),
               "{folder}": ctx.folder or "."}
     for key, value in values.items():  # not ${folder}: that is a variable of the header's own shell lines
         lines = [re.sub(r"(?<!\$)" + re.escape(key), lambda _m, v=value: v, ln) for ln in lines]
-    main = [f.name for f in files if f.role == "run"]
     name = ctx.name(JOB_TAG, plan.ext)
-    whole = s.get("job_scope", "step") != "separate" and bool(main)
+    whole = (s.get("job_scope", "step") != "separate" or main_only) and bool(main)
     first = shell_quote(main[0]) if main else ""
     out = ["#!/bin/bash"] + lines + [
         "",
@@ -270,7 +307,8 @@ def job_file(s: Dict[str, Any], ctx, files: Sequence[GeneratedFile], title: str 
         *plan.comment,
         "# Submit it from its step folder (the plan's submit script does): "
         + (f"cd {ctx.folder} && " if ctx.folder else "") + submit_line(plan, ctx, name),
-        ("# Runs the main script (the stages before the separate ones; finished stages are skipped), the separate"
+        ("# Runs the step's script (finished runs are skipped)." if main_only else
+         "# Runs the main script (the stages before the separate ones; finished stages are skipped), the separate"
          " script(s), then the main script again (the stages after them and the step's last files)."
          if whole else "# Runs the separate script(s); the main script runs before and after the job (MDATK, "
                        "RNAdo's Run)."),
@@ -279,14 +317,17 @@ def job_file(s: Dict[str, Any], ctx, files: Sequence[GeneratedFile], title: str 
         'cd "${SLURM_SUBMIT_DIR:-${PBS_O_WORKDIR:-${LS_SUBCWD:-${SGE_O_WORKDIR:-$(dirname "$0")}}}}"',
         "# the step's scripts skip their conda lines in the job (the modules above set up the programs)",
         f"export {JOB_VAR}=1",
-        f"[ -f {shell_quote(separate[0])} ] || {{ echo \"ERROR: {separate[0]} is not in $PWD: submit the job "
+        f"[ -f {shell_quote((separate or main)[0])} ] || {{ echo \"ERROR: {(separate or main)[0]} is not in $PWD: "
+        "submit the job "
         f"from its step folder{(' ' + ctx.folder) if ctx.folder else ''}\" >&2; exit 2; }}",
         "# the first job of the step here leaves this: runs at least as new ran on the cluster (their speeds are",
         "# learnt for the cluster profile, not those of runs on another computer)",
         f"[ -e {shell_quote(started_name(name))} ] || hostname > {shell_quote(started_name(name))} 2>/dev/null || true",
         "",
     ]
-    if whole:
+    if main_only:
+        out.append(f"bash {first} || exit $?")
+    elif whole:
         out += [f"bash {first}",
                 "status=$?",
                 f"# {WAITING_STATUS}: waiting for the separate script (next)",
@@ -295,7 +336,7 @@ def job_file(s: Dict[str, Any], ctx, files: Sequence[GeneratedFile], title: str 
                 "fi"]
     for sep in separate:
         out.append(f"bash {shell_quote(sep)} || exit $?")
-    if whole:
+    if whole and not main_only:
         out += ["# the stages after the separate ones and the step's last files", f"bash {first}"]
     what = plan.profile.name if plan.profile else (plan.scheduler or "no scheduler directives")
     return GeneratedFile(name, "\n".join(out) + "\n", "job",

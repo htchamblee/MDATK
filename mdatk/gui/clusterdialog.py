@@ -1,7 +1,7 @@
-"""RNAdo's Cluster profiles window: the per-user cluster profiles (mdatk.clusters) that the Amber MD and GROMACS
-steps' cluster job scripts use - header, GPU, queues, cushion, how to submit, and the speeds of earlier runs (learnt
-from pmemd.cuda .out files).  Kept on this computer in <config>/mdatk/clusters.toml, for every project; saved when
-the window closes, and with Save."""
+"""RNAdo's Cluster profiles window: the per-user cluster profiles (mdatk.clusters) that the MD steps' cluster job
+scripts use - header, module lines per program, GPU, queues, cushion, how to submit, and the speeds of earlier runs
+(learnt from pmemd.cuda, OpenMM and NAMD logs).  Kept on this computer in <config>/mdatk/clusters.toml, for every
+project; saved when the window closes, and with Save."""
 
 from __future__ import annotations
 
@@ -19,16 +19,23 @@ from .. import clusters, tomlio  # noqa: E402
 from . import widgets as W  # noqa: E402
 
 HEADER_TIP = ("The lines every job script of this cluster starts with (after #!/bin/bash): the scheduler's "
-              "directives (#SBATCH, #PBS, #BSUB or #$) and the commands that set up its programs (module "
-              "load ...). Leave out the wall time and the queue: MDATK adds them per job. {job_name}, {project}, "
-              "{step} and {folder} are filled in, e.g. #SBATCH --output={job_name}.%j")
+              "directives (#SBATCH, #PBS, #BSUB or #$) and the commands every job needs (e.g. module purge). Load "
+              "the programs under Modules instead: a job loads only those its step runs. Leave out the wall time "
+              "and the queue: MDATK adds them per job. {job_name}, {project}, {step} and {folder} are filled in, "
+              "e.g. #SBATCH --output={job_name}.%j")
+MODULES_TIP = ("The commands that set up each program on this cluster, e.g. module load GCC/13.2.0 OpenMPI/4.1.6 "
+               "Amber/24-NCCL-2.20.5-CUDA-12.4.1 (several separated by ';'). A job runs those of the programs its "
+               "step uses only, after the header: an Amber MD step Amber's, an OpenMM step OpenMM's (and Amber's for "
+               "cpptraj / sander when it needs them), a GROMACS step GROMACS's (and Amber's for the ParmEd / acpype "
+               "conversion). Empty: the job relies on the header and the step's Environment.")
 GPU_TIP = ("The GPU the header asks for, as part of the name pmemd gives the device (e.g. A100 for NVIDIA "
            "A100-SXM4-40GB): only earlier runs on it set the speed. Empty: any GPU.")
 QUEUES_TIP = ("The cluster's queues: a job goes into the shortest whose limit holds its estimated wall time (with "
               "the cushion); one longer than every limit is submitted as several jobs in a row (finished stages and "
               "segments are skipped). Directives: the lines that choose the queue, e.g. #SBATCH --partition=gpu "
               "(several separated by ';').")
-SPEEDS_TIP = ("Earlier runs: GPU, atoms, time step and seconds/ns from pmemd.cuda .out files. A job's speed is "
+SPEEDS_TIP = ("Earlier runs: GPU, atoms, time step and seconds/ns from pmemd.cuda .out files, the OpenMM step's "
+              ".out logs and NAMD logs (each engine apart). A job's speed is "
               "the median of the nearest runs in size on the profile's GPU, scaled by atoms and time step. Write "
               "cluster jobs (menu) learns the runs of the open plan's cluster jobs; Learn from runs reads any "
               "folder.")
@@ -66,7 +73,8 @@ def tidy(profile: clusters.ClusterProfile) -> clusters.ClusterProfile:
     """The values of a profile read from a file edited by hand as the window (and a job) needs them: text as
     text, a queue's limit a positive number (48 h otherwise), run speeds with their numbers (others are left
     out)."""
-    for name in ("name", "header", "gpu", "time_directive", "submit"):
+    for name in ("name", "header", "gpu", "time_directive", "submit") + tuple(
+            f"module_{key}" for key, _label, _what in clusters.MODULES):
         setattr(profile, name, _text(getattr(profile, name)))
     profile.queues = [clusters.Queue(_text(q.name), _positive(q.max_hours) or 48.0, _text(q.directives))
                       for q in profile.queues]
@@ -146,7 +154,19 @@ class ClusterProfilesWindow(Gtk.Window):
         self.header = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE)
         self.header.set_tooltip_text(HEADER_TIP)
         self.header.get_buffer().connect("changed", self._changed)
-        right.pack_start(W.frame("Job header", _scroller(self.header, 70)), True, True, 0)
+        # the job header, the module lines and the queues share one place (tabs): the window fits a small screen
+        self.tabs = Gtk.Notebook()
+        self.tabs.append_page(_scroller(self.header, 70), Gtk.Label(label="Job header"))
+        right.pack_start(self.tabs, True, True, 0)
+        mods = W.Form()
+        self.modules = {}
+        for key, label, what in clusters.MODULES:
+            self.modules[key] = mods.add(label, W.entry("e.g. module load ...", f"{MODULES_TIP} ({label}: {what})", 48))
+            self.modules[key].connect("changed", self._changed)
+        mods_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
+        mods_box.pack_start(W.hint("Loaded by the jobs of the steps that use them, after the header."), False, False, 0)
+        mods_box.pack_start(mods, False, False, 0)
+        self.tabs.append_page(mods_box, Gtk.Label(label="Modules"))
 
         self.queues = Gtk.ListStore(str, float, str)
         self._commit_cells: list = []
@@ -170,7 +190,7 @@ class ClusterProfilesWindow(Gtk.Window):
         qb.pack_start(W.button("Add queue", self.add_queue), False, False, 0)
         qb.pack_start(W.button("Remove queue", self.remove_queue), False, False, 0)
         qbox.pack_start(qb, False, False, 0)
-        right.pack_start(W.frame("Queues", qbox), False, False, 0)
+        self.tabs.append_page(qbox, Gtk.Label(label="Queues"))
 
         self.speeds = Gtk.ListStore(str, str, int, float, float, str)
         sview = Gtk.TreeView(model=self.speeds)
@@ -191,7 +211,8 @@ class ClusterProfilesWindow(Gtk.Window):
         sbox.pack_start(_scroller(sview, 70), True, True, 0)
         sb = Gtk.Box(spacing=4)
         sb.pack_start(W.button("Learn from runs…", self.learn_from_folder,
-                               "Read the speeds of the finished pmemd.cuda runs and OpenMM GPU runs (.out files) in a "
+                               "Read the speeds of the finished pmemd.cuda, OpenMM and NAMD GPU runs (.out / .log) "
+                               "in a "
                                "folder"),
                       False, False, 0)
         sb.pack_start(W.button("Remove", self.remove_speeds, "Forget the selected runs"), False, False, 0)
@@ -304,6 +325,8 @@ class ClusterProfilesWindow(Gtk.Window):
             self.time_directive.set_text(p.time_directive)
             self.submit.set_text(p.submit)
             self.header.get_buffer().set_text(p.header)
+            for key, entry in self.modules.items():
+                entry.set_text(getattr(p, f"module_{key}", "") or "")
             self.queues.clear()
             for q in p.queues:
                 self.queues.append([q.name, float(q.max_hours), q.directives.replace("\n", "; ")])
@@ -336,6 +359,8 @@ class ClusterProfilesWindow(Gtk.Window):
         p.time_directive = self.time_directive.get_text().strip()
         p.submit = self.submit.get_text().strip()
         p.header = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False).rstrip()
+        for key, entry in self.modules.items():
+            setattr(p, f"module_{key}", entry.get_text().strip())
         p.queues = [clusters.Queue(row[0].strip(), float(row[1]), "\n".join(
             x.strip() for x in row[2].split(";") if x.strip())) for row in self.queues if row[0].strip()]
         if p.name != old_name:

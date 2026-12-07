@@ -142,11 +142,12 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
 
 ### Also new in 0.1.0
 
-- **Cluster jobs.** The Amber MD and GROMACS steps write a job script for your cluster beside their production
-  script, and the plan a script that submits them all. Clusters are described once, in **cluster profiles** kept
-  outside project files (RNAdo's menu > *Cluster profiles…*): job header, GPU, queues and their limits, a
-  cushion. The wall time of each Amber job is estimated from the stages it runs, the system's atoms and the
-  seconds/ns of earlier runs on that GPU, and the job goes into the shortest queue that holds it. See
+- **Cluster jobs.** The Amber MD, GROMACS, OpenMM and NAMD MDFF steps write a job script for your cluster beside
+  their scripts, and the plan a script that submits them all. Clusters are described once, in **cluster profiles**
+  kept outside project files (RNAdo's menu > *Cluster profiles…*): job header, module lines per program, GPU,
+  queues and their limits, a cushion. The wall time of an Amber, OpenMM or NAMD job is estimated from the stages
+  it runs, the system's atoms and the seconds/ns of earlier runs of that engine on that GPU, and the job goes into
+  the shortest queue that holds it. See
   [Cluster job scripts](#cluster-job-scripts).
 - **RNA force field *None*** in the Amber build, for DNA-only systems: tleap sources no RNA force field.
 - **A pre-release audit of the whole code base**: about 90 fixes, each reproduced first and covered by a test. The
@@ -1044,9 +1045,28 @@ profile* (or a *Job header* of its own) also writes `<project>_<NN>_job_<stamp>.
 profiles…* (kept in `~/.config/mdatk/clusters.toml`, for every project on this computer; `mdatk cluster list`).
 *Duplicate* makes the profile of a similar cluster. A profile has:
 
-- the *Job header*: the scheduler's directives and the module loads every job of the cluster starts with, without
-  the wall time and the queue (a wall-time line in it is left out, with a note); `{job_name}` (`<project>_<NN>`),
-  `{project}`, `{step}` and `{folder}` are filled in, e.g. `#SBATCH --output={job_name}.%j`;
+- the *Job header*: the scheduler's directives and the commands every job of the cluster starts with (e.g.
+  `module purge`), without the wall time and the queue (a wall-time line in it is left out, with a note);
+  `{job_name}` (`<project>_<NN>`), `{project}`, `{step}` and `{folder}` are filled in, e.g.
+  `#SBATCH --output={job_name}.%j`;
+- the *Modules*: the commands that set up each program family (Amber / AmberTools, OpenMM, GROMACS, NAMD), several
+  separated by `;`. A job runs, after the header, only those of the programs its step uses: an Amber MD job
+  Amber's; an OpenMM job OpenMM's, and Amber's too when it needs cpptraj (the dry production trajectory) or must
+  compare with sander (*Stop without sander*); a GROMACS job GROMACS's, and Amber's for the ParmEd / acpype
+  conversion when the job runs the whole step. The planner warns when a step's program has no line, when a header
+  loads modules in every job, and notes when a job loads two families (check that they load together, e.g. builds
+  for different CUDA versions). A new profile starts with the lines of TAMU HPRC's Grace:
+
+  | Program | Module line (Grace, December 2026) | Other versions there |
+  |---|---|---|
+  | Amber | `module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1` | `Amber/22.4-AmberTools-22.5-CUDA-11.7.0` |
+  | OpenMM | `module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0` | 7.5.0 to 8.2.0 (CUDA 11.7 to 12.2) |
+  | GROMACS | `module load GROMACS/2024.4-CUDA-12.4.1` | 2021.5 to 2024.4, with or without CUDA / PLUMED |
+  | NAMD | `module load NAMD/3.0.1-muliticore-CUDA` (the module's own spelling) | `NAMD/2.14-CUDA-11.7.0`, `NAMD/2.14-mpi`, `NAMD/3.0-mpi` |
+
+  The GROMACS and NAMD lines are the module names only: if `module spider` lists toolchain modules to load first
+  (as `GCC/13.2.0 OpenMPI/4.1.6` for Amber and OpenMM), add them. A NAMD MDFF job loads NAMD's line and Amber's
+  (sander for the energy comparison, cpptraj for NetCDF coordinates);
 - the *GPU* the header asks for, as part of the name pmemd gives the device (`A100` for `NVIDIA A100-SXM4-40GB`);
 - the *Queues*: each with its wall-time limit and the lines that choose it (`#SBATCH --partition=gpu`);
 - the *Cushion*, 1-20 %, added to every estimate; how a job asks for its wall time (by default the scheduler's
@@ -1054,11 +1074,13 @@ profiles…* (kept in `~/.config/mdatk/clusters.toml`, for every project on this
   {file}`, `qsub -N …`, `bsub -J … <`);
 - the *Run speeds*: GPU, atoms, time step and seconds/ns of finished pmemd.cuda runs, read from their `.out` files,
   and of finished GPU runs (CUDA / OpenCL) of the OpenMM step, read from the `MDATK-OpenMM` lines of their `.out`
-  logs; each speed records its engine (shown as *(OpenMM)* or, for an AMOEBA system, *(OpenMM AMOEBA)* in the
-  list), as one GPU runs pmemd.cuda, OpenMM and OpenMM with AMOEBA at very different speeds (*Learn from runs…*, `mdatk cluster learn PROFILE FOLDER…`, and *Write cluster jobs*, below).
+  logs, and of finished NAMD MD runs on a GPU, read from NAMD's run logs (`Info: Benchmark time: … days/ns`, else
+  the wall clock over the ns run; the GPU from `binding to CUDA device … '<name>'`); each speed records its engine
+  (shown as *(OpenMM)*, *(OpenMM AMOEBA)* or *(NAMD)* in the list), as one GPU runs pmemd.cuda, OpenMM, OpenMM
+  with AMOEBA and NAMD at very different speeds (*Learn from runs…*, `mdatk cluster learn PROFILE FOLDER…`, and *Write cluster jobs*, below).
 
-**The wall time** of an Amber pmemd.cuda job, or of an OpenMM job on CUDA / OpenCL, is estimated when its job file
-is written: the ns of the stages the job runs (each stage's `nstlim` × segments × `dt`) times the seconds/ns of the
+**The wall time** of an Amber pmemd.cuda job, of an OpenMM job on CUDA / OpenCL, or of a NAMD MDFF job, is estimated
+when its job file is written: the ns of the stages the job runs (each stage's `nstlim` × segments × `dt`) times the seconds/ns of the
 profile's nearest earlier runs of the same engine on its
 GPU - the median of the three nearest in size, each scaled by the system's atoms (from the step's topology) and
 time step - plus 5 minutes and 2 per minimisation, plus the cushion, rounded up to 5 minutes. The job goes into
@@ -1075,6 +1097,13 @@ writes the plan's job files and submit script again and nothing else - no comple
 speeds of the runs that came back from the cluster to the profiles: only those of the separate script's MD runs
 at least as new as the note `<job file>.started` that the step's first cluster job leaves (the host it ran on), so
 runs made on another computer never count as the cluster's.
+
+**A NAMD MDFF job** runs the step's one script (the step has no separate script, so there is no *The job runs*
+choice): the coordinate conversion, the MDFF preparation, the energy comparison, every stage (finished runs are
+skipped) and the fitted model. Its MD runs' logs are learnt as NAMD speeds. A NAMD run has no checkpoint here: a job
+cut off by the wall time starts that run over in the next one, so the planner warns when a NAMD job is longer than
+the longest queue (give long stages more segments, each shorter than the queue's limit). The NAMD log format was
+taken from NAMD 2.14 / 3.0 logs as documented, not from a run on Grace.
 
 **The job** changes to its step folder (where it was submitted from: `$SLURM_SUBMIT_DIR`, `$PBS_O_WORKDIR` …; it
 stops with a message if the step's scripts are not there) and runs, with *The job runs: The whole step* (the

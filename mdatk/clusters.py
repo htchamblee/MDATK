@@ -2,13 +2,14 @@
 (mdatk.workflows.cluster), kept outside project files in ``<config>/mdatk/clusters.toml`` so that every project on
 this computer uses them.
 
-A profile holds the job header (the scheduler's directives and module loads), the GPU the jobs ask for, the
-cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs:
-GPU, atoms, time step and seconds/ns read from finished pmemd ``.out`` files and from the ``.out`` logs of the
-OpenMM step's GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda and OpenMM at
-different speeds).  A job's wall time (:func:`estimate`) is the ns of the stages it runs times the seconds/ns of
-the nearest earlier runs of its engine on that GPU, scaled to the system's atoms and time step, plus a few minutes,
-plus the cushion; the job goes into the shortest queue whose limit holds it.
+A profile holds the job header (the scheduler's directives and what every job runs first), the module lines of each
+program family (MODULES: a job loads only those of the programs its step runs), the GPU the jobs ask for, the
+cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs: GPU,
+atoms, time step and seconds/ns read from finished pmemd ``.out`` files, from the ``.out`` logs of the OpenMM step's
+GPU runs and from NAMD's logs of GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda,
+OpenMM and NAMD at different speeds). A job's wall time (:func:`estimate`) is the ns of the stages it runs times the
+seconds/ns of the nearest earlier runs of its engine on that GPU, scaled to the system's atoms and time step, plus a
+few minutes, plus the cushion; the job goes into the shortest queue whose limit holds it.
 """
 
 from __future__ import annotations
@@ -40,8 +41,8 @@ class Queue:
 
 # the MD engines whose speeds are learnt: pmemd.cuda, OpenMM on a GPU with a fixed-charge (Amber) system, and OpenMM
 # with AMOEBA (polarisable: an order of magnitude slower on the same GPU)
-ENGINES = ("pmemd", "openmm", "openmm-amoeba")
-ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA"}
+ENGINES = ("pmemd", "openmm", "openmm-amoeba", "namd")
+ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA", "namd": "NAMD"}
 
 
 @dataclass
@@ -65,11 +66,38 @@ class ClusterProfile:
     time_directive: str = ""  # "": from the scheduler ({time} HH:MM:SS, {hhmm} HH:MM, {minutes})
     submit: str = ""  # "": from the scheduler ({name}, {file})
     benchmarks: List[Benchmark] = field(default_factory=list)
+    # the commands that set up each program family, run in the jobs of the steps that use it only (MODULES)
+    module_amber: str = ""
+    module_openmm: str = ""
+    module_gromacs: str = ""
+    module_namd: str = ""
+
+    def module_lines(self, key: str) -> List[str]:
+        """The setup commands of the program family ``key`` (MODULES), one per line (';'-separated or on lines of
+        their own in the file)."""
+        text = getattr(self, f"module_{key}", "") or ""
+        return [ln.strip() for part in str(text).splitlines() for ln in part.split(";") if ln.strip()]
 
     def speeds(self, engine: str = "") -> List[Benchmark]:
         """The earlier runs on the profile's GPU (``engine``: of that engine only)."""
         want = self.gpu.strip().lower()
         return [b for b in self.benchmarks if (not want or want in b.gpu.lower()) and (not engine or b.engine == engine)]
+
+
+# the program families a profile sets up for the steps that use them: (key, label, what the steps run)
+MODULES: Sequence[Tuple[str, str, str]] = (
+    ("amber", "Amber / AmberTools", "pmemd, sander, cpptraj, ParmEd"),
+    ("openmm", "OpenMM", "the OpenMM step's helper"),
+    ("gromacs", "GROMACS", "gmx"),
+    ("namd", "NAMD", "namd3 / namd2"),
+)
+MODULE_LABELS = {key: label for key, label, _what in MODULES}
+_MODULE_LOAD = re.compile(r"^\s*(module|ml)\s+(load|add|swap)\b|^\s*ml\s+[A-Za-z]", re.I)
+
+
+def header_module_lines(header: str) -> List[str]:
+    """The lines of a job header that load modules (run in every job of the profile)."""
+    return [ln.strip() for ln in (header or "").splitlines() if _MODULE_LOAD.match(ln)]
 
 
 # ---------------------------------------------------------------------------- storage
@@ -207,6 +235,39 @@ def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
     return bench if bench.s_per_ns > 0 and bench.atoms > 0 and bench.dt > 0 else None
 
 
+# the log of a NAMD run (NAMD 2.14 / 3.0 write these lines; the step's runs are NAMD MDFF on the Amber topology)
+_NAMD = re.compile(r"^Info: NAMD \d", re.M)
+_NAMD_GPU = re.compile(r"binding to CUDA device \d+ on [^:]*:\s*'([^']+)'")
+_NAMD_ATOMS = re.compile(r"^Info:\s+(\d+)\s+ATOMS\s*$", re.M)
+_NAMD_DT = re.compile(r"^Info:\s+TIMESTEP\s+([0-9.]+(?:[eE][-+]?\d+)?)", re.M)
+_NAMD_RUN = re.compile(r"^TCL: Running for (\d+) steps", re.M)
+_NAMD_BENCH = re.compile(r"^Info: Benchmark time:.*?([0-9.]+(?:[eE][-+]?\d+)?)\s+days/ns", re.M)
+_NAMD_WALL = re.compile(r"^WallClock:\s*([0-9.]+)", re.M)
+
+
+def parse_namd_log(text: str, path: str) -> Optional[Benchmark]:
+    """The speed of a finished NAMD MD run on a GPU (its log): the last 'Benchmark time' (days/ns, NAMD's own
+    measure after load balancing), else the wall clock over the ns run; None for anything else (a minimisation, a
+    CPU-only run, a run that has not finished).  Engine 'namd'."""
+    gpu, atoms, dt, runs, wall = (_NAMD_GPU.search(text), _NAMD_ATOMS.search(text), _NAMD_DT.search(text),
+                                  _NAMD_RUN.findall(text), _NAMD_WALL.findall(text))
+    if not (gpu and atoms and dt and runs and wall):
+        return None
+    try:
+        dt_ps = float(dt.group(1)) / 1000.0
+        bench = _NAMD_BENCH.findall(text)
+        if bench:
+            s_per_ns = float(bench[-1]) * 86400.0
+        else:
+            ns = sum(int(n) for n in runs) * dt_ps / 1000.0
+            s_per_ns = float(wall[-1]) / ns if ns > 0 else 0.0
+        result = Benchmark(gpu.group(1).strip(), int(atoms.group(1)), dt_ps, s_per_ns,
+                           _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path), "namd")
+    except (ValueError, OSError):
+        return None
+    return result if result.s_per_ns > 0 and result.atoms > 0 and result.dt > 0 else None
+
+
 def parse_out(path: str) -> Optional[Benchmark]:
     """The speed of a finished pmemd.cuda MD run (its .out file), or of an MD run of the OpenMM step on a GPU (its
     .out log, :func:`parse_openmm_log`); None for anything else (a minimisation, a CPU run, a run that has not
@@ -218,6 +279,8 @@ def parse_out(path: str) -> Optional[Benchmark]:
         return None
     if text.startswith(_OPENMM):
         return parse_openmm_log(text, path)
+    if _NAMD.search(text[:20000]):
+        return parse_namd_log(text, path)
     gpu, natom, timing = _GPU.search(text), _NATOM.search(text), _ALL.findall(text)
     if not (gpu and natom and timing):
         return None
@@ -239,14 +302,15 @@ def out_files(paths: Iterable[str]) -> List[str]:
         elif os.path.isdir(p):
             for root, dirs, files in os.walk(p):
                 dirs[:] = [d for d in dirs if d != "superseded"]
-                found += [os.path.join(root, f) for f in sorted(files) if f.endswith(".out")]
+                # .out: pmemd and the OpenMM step; .log: NAMD (the others are read and left out)
+                found += [os.path.join(root, f) for f in sorted(files) if f.endswith((".out", ".log"))]
     return found
 
 
 def learn(profile: ClusterProfile, paths: Iterable[str]) -> List[Benchmark]:
-    """Adds the speeds of the finished pmemd.cuda runs and OpenMM GPU runs in ``paths`` (.out files, or folders
-    searched for them) to the profile (a file read before is replaced); returns the new ones - not those it already
-    had, unchanged.  Not saved: :func:`save_profiles`."""
+    """Adds the speeds of the finished pmemd.cuda runs, OpenMM GPU runs and NAMD GPU runs in ``paths`` (.out / .log
+    files, or folders searched for them) to the profile (a file read before is replaced); returns the new ones -
+    not those it already had, unchanged. Not saved: :func:`save_profiles`."""
     added = []
     for path in out_files(paths):
         bench = parse_out(path)
@@ -375,13 +439,19 @@ def without_time(lines: Sequence[str]) -> Tuple[List[str], List[str]]:
 
 
 def grace_example() -> ClusterProfile:
-    """A starting point for a new profile (Slurm, one GPU, a 48 h queue and a longer one)."""
+    """A starting point for a new profile (Slurm, one GPU, a 48 h queue and a longer one), with the module lines
+    of TAMU HPRC's Grace (December 2026): Amber 24 (Amber/22.4-AmberTools-22.5-CUDA-11.7.0 is the older one there),
+    OpenMM 8.3.1, GROMACS 2024.4 and NAMD 3.0.1 built for CUDA."""
     return ClusterProfile(
         name="New cluster",
         header="#SBATCH --nodes=1\n#SBATCH --ntasks=1\n#SBATCH --mem=8G\n#SBATCH --gres=gpu:a100:1\n"
-               "#SBATCH --output={job_name}.%j\n\nmodule purge\nmodule load Amber/24",
+               "#SBATCH --output={job_name}.%j\n\nmodule purge",
         gpu="A100",
-        queues=[Queue("gpu", 48.0, "#SBATCH --partition=gpu"), Queue("long", 168.0, "#SBATCH --partition=long")])
+        queues=[Queue("gpu", 48.0, "#SBATCH --partition=gpu"), Queue("long", 168.0, "#SBATCH --partition=long")],
+        module_amber="module load GCC/13.2.0 OpenMPI/4.1.6 Amber/24-NCCL-2.20.5-CUDA-12.4.1",
+        module_openmm="module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0",
+        module_gromacs="module load GROMACS/2024.4-CUDA-12.4.1",
+        module_namd="module load NAMD/3.0.1-muliticore-CUDA")
 
 
 def atoms_in(path: str) -> Optional[int]:
