@@ -145,8 +145,17 @@ def test_kept_rebuilt_and_refused(tmp_path, capsys):
             assert "34 in the file, 22 added (2 of 5 residues: 0C A:2, 0A A:3)" in text_log
         if tag == "complete":
             assert "56 in the file, none missing" in text_log
-        if tag == "rebuilt":  # OpenMM alone gives some L sugars the D names of their C5' hydrogens
-            assert "56 added" in text_log and "named by their side for the sugar's hand" in text_log
+        if tag == "rebuilt":
+            # every hydrogen placed anew; whatever names OpenMM gave the C5' hydrogens (it gives some L sugars the D
+            # names, how many varies with its multi-threaded relaxation), each H5' / H5'' ends up on the builder's
+            # side of the sugar: about where the builder put that name, the other name ~1.7 A away
+            assert "56 added" in text_log
+            ref = atoms_of(full)
+            for k, names in ref.items():
+                for n in ("H5'", "H5''"):
+                    if n in names:
+                        other = "H5''" if n == "H5'" else "H5'"
+                        assert math.dist(got[k][n], names[n]) < math.dist(got[k][n], names[other]), (k, n)
     ch = tmp_path / "ch.pdb"
     ch.write_text("\n".join((ln[:17] + " CH" + ln[20:]) if ln.startswith("ATOM") and ln[22:26].strip() == "2" else ln
                             for ln in B.build_helix("GCAUC", partner="none").splitlines()))
