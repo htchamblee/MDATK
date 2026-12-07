@@ -114,7 +114,8 @@ L_VARIANTS = tuple(p + t for p in L_PARENTS for t in "53")
 # 'mdatk pdb clean' renames RNA only: DNA residues get the CCD names from the builder or by hand
 DNA_FIX = ("rename them to the CCD components DA, DC, DG, DT (L-DNA: 0DA, 0DC, 0DG, 0DT; no 5'/3' variants) "
            "first: 'mdatk pdb clean' renames RNA only, and the structure builder writes these names with "
-           "Residue names 'CCD for Coot / Phenix' ('mdatk build ... --scheme ccd')")
+           "Residue names 'CCD for Coot / Phenix' ('mdatk build ... --scheme ccd'); a 'PDB hygiene' step before this "
+           "one renames RNA and DNA")
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +276,7 @@ def model_issues(s: Dict[str, Any], ctx: StepContext, program: str) -> List[Issu
     if report.problem:
         out.append(Issue("warning", report.problem, ("input:model",)))
         return out
-    fix = "convert with 'mdatk pdb clean --scheme ccd' first"
+    fix = "convert with 'mdatk pdb clean --scheme ccd' or a 'PDB hygiene' step first"
     if report.foreign:
         names = [f"{n} x{c}" for n, c in sorted(report.foreign.items(), key=lambda kv: -kv[1])]
         out.append(Issue("warning", f"{program} does not recognise the residue names {_listing(names)} "
