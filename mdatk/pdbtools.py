@@ -497,6 +497,31 @@ def _coords_ok(tail: str) -> bool:
     return True
 
 
+def pdb_number(field: str) -> int:
+    """A residue number (or atom serial) as PDB writers print it: decimal, or past the field's width (9999 for a
+    residue, 99999 for a serial) OpenMM's hexadecimal (10000 is 'A000': the value shifted so that it starts at A)
+    or hybrid-36 ('A000' .. 'ZZZZ', then 'a000' .. 'zzzz').  A field of hexadecimal digits is read as OpenMM's
+    (MDATK's own systems come from OpenMM), anything else as hybrid-36; both are one-to-one, so residues stay
+    apart either way.  ValueError for anything else."""
+    text = field.strip()
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    width = len(field)
+    if not text.isalnum():
+        raise ValueError(field)
+    if len(text) == width and text[0] in "ABCDEF" and all(c in "0123456789ABCDEF" for c in text):
+        return int(text, 16) - 10 * 16 ** (width - 1) + 10 ** width
+    if len(text) == width and text[0].isalpha() and text.upper() == text:
+        return int(text, 36) - 10 * 36 ** (width - 1) + 10 ** width
+    if len(text) == width and text[0].isalpha() and text.lower() == text:
+        return int(text, 36) + 16 * 36 ** (width - 1) + 10 ** width
+    # any other id of letters and digits ('A', '100A': OpenMM keeps its water-box tiles' ids past 9999 residues):
+    # base 36; residues are told apart where the id changes from one atom to the next
+    return int(text, 36)
+
+
 def _parse_atom(line: str, lineno: int) -> Tuple[Atom, str, str, int, str, bool]:
     line = line.ljust(80)
     fused = _fused_field(line)
@@ -505,7 +530,7 @@ def _parse_atom(line: str, lineno: int) -> Tuple[Atom, str, str, int, str, bool]
         alt, resname, chain, colon = fused
         rest = line[colon + 1:].ljust(58)  # aligned like columns 23-80 when the shift is uniform
         try:
-            resseq, icode, tail = int(rest[0:4]), rest[4].strip(), rest[5:54]
+            resseq, icode, tail = pdb_number(rest[0:4]), rest[4].strip(), rest[5:54]
             element, charge = rest[54:56].strip(), rest[56:58].strip()
             if not _coords_ok(tail):
                 raise ValueError
@@ -515,7 +540,7 @@ def _parse_atom(line: str, lineno: int) -> Tuple[Atom, str, str, int, str, bool]
     else:
         alt, resname, chain = line[16], line[17:21].strip(), line[21]
         try:
-            resseq = int(line[22:26])
+            resseq = pdb_number(line[22:26])
         except ValueError:
             raise PDBError(f"line {lineno}: unreadable residue number {line[22:26]!r}") from None
         icode, tail = line[26].strip(), line[27:76]

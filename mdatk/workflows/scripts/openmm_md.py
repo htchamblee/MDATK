@@ -1225,6 +1225,102 @@ def _state_arrays(state, natom):
     return xyz[:natom], vel, box
 
 
+_CHAIN_IDS = "WXYZ" + "0123456789" + "ABCDEFGHIJKLMNOPQRSTUV" + "abcdefghijklmnopqrstuvwxyz"
+
+
+def fit_pdb_numbers(lines):
+    """PDB lines as OpenMM writes them, made readable past 9999 residues / 99999 atoms: OpenMM then writes residue
+    numbers and atom serials in hexadecimal (10000 is 'A000') and, with its residue ids kept, repeats the ids of its
+    water-box tiles - MDAnalysis merges such residues, other readers stop.  A chain whose residue numbers are not
+    plain decimal numbers increasing along it is numbered 1, 2 ... again, in chains of at most 9999 residues (the
+    first keeps its chain id, the next get ids no chain of the file has, with a TER between); atom serials past
+    99999 wrap (then the CONECT records, which would point to the wrong atoms, are left out).  The order of the
+    atoms never changes (a trajectory still fits); a file that needs none of this comes back unchanged.
+    Returns (lines, note); note is '' when nothing changed."""
+    atom_idx = [k for k, ln in enumerate(lines) if ln.startswith(("ATOM  ", "HETATM"))]
+    if not atom_idx:
+        return lines, ""
+
+    def decimal(field):
+        text = field.strip()
+        return text.lstrip("-").isdigit()
+
+    serial_over = any(not decimal(lines[k][6:11]) for k in atom_idx)
+    # chains: runs of one chain id between TER records
+    segment, seg_of, last_chain = 0, {}, None
+    for k, ln in enumerate(lines):
+        if ln.startswith("TER"):
+            segment += 1
+            last_chain = None
+            continue
+        if k in atom_idx:
+            chain = ln[21]
+            if last_chain is not None and chain != last_chain:
+                segment += 1
+            seg_of[k] = segment
+            last_chain = chain
+    renumber = set()
+    previous, last_key = {}, {}
+    for k in atom_idx:
+        seg, field = seg_of[k], lines[k][22:27]
+        key = (field, lines[k][17:21])
+        if key == last_key.get(seg):
+            continue
+        last_key[seg] = key
+        if not decimal(field[:4]) or field[4] != " ":
+            renumber.add(seg)
+            continue
+        number = int(field[:4])
+        if seg in previous and number <= previous[seg]:
+            renumber.add(seg)
+        previous[seg] = number
+    if not renumber and not serial_over:
+        return lines, ""
+    used = {lines[k][21] for k in atom_idx}
+    spare = (c for c in _CHAIN_IDS if c not in used)
+    out, serial, new_chains = [], 0, []
+    count, block, chain_of, last_key = {}, {}, {}, {}
+    for k, ln in enumerate(lines):
+        if ln.startswith("CONECT") and serial_over:
+            continue
+        if ln.startswith("TER"):
+            out.append("TER" if serial_over or any(seg_of.get(j) in renumber for j in range(max(0, k - 1), k))
+                       else ln)
+            continue
+        if k not in seg_of:
+            out.append(ln)
+            continue
+        serial += 1
+        seg = seg_of[k]
+        if serial_over:
+            ln = f"{ln[:6]}{serial % 100000:5d}{ln[11:]}"
+        if seg in renumber:
+            key = (ln[22:27], ln[17:21])
+            if key != last_key.get(seg):
+                last_key[seg] = key
+                count[seg] = count.get(seg, 0) + 1
+                b = (count[seg] - 1) // 9999
+                if b != block.get(seg, 0):
+                    block[seg] = b
+                    chain_of[(seg, b)] = next(spare, ln[21])
+                    new_chains.append(chain_of[(seg, b)])
+                    out.append("TER")
+            b = block.get(seg, 0)
+            chain = chain_of.get((seg, b), ln[21])
+            ln = f"{ln[:21]}{chain}{(count[seg] - 1) % 9999 + 1:4d} {ln[27:]}"
+        out.append(ln)
+    parts = []
+    if renumber:
+        parts.append(f"residues numbered again in {len(renumber)} chain(s) whose numbers OpenMM had written past 9999 "
+                     "or repeated" + (f", continued in chains {', '.join(new_chains)}" if new_chains else ""))
+    if serial_over:
+        parts.append("atom serials past 99999 wrap (CONECT records left out)")
+    note = "; ".join(parts)
+    header = [k for k, ln in enumerate(out) if ln.startswith(("ATOM  ", "HETATM", "MODEL"))]
+    out.insert(header[0] if header else 0, f"REMARK   1 MDATK: {note}"[:80])
+    return out, note
+
+
 def write_pdb(path, topology, xyz, box=None, strip=None, keep_ids=False):
     """The coordinates as a PDB (``strip``: atom indices left out; ``keep_ids``: the topology's chain ids and residue
     numbers, as an AMOEBA system keeps those of its structure)."""
@@ -1240,6 +1336,12 @@ def write_pdb(path, topology, xyz, box=None, strip=None, keep_ids=False):
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as fh:
         app.PDBFile.writeFile(topology, positions, fh, keepIds=keep_ids)
+    with open(tmp, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    lines, note = fit_pdb_numbers(lines)
+    if note:  # (a large system: OpenMM's numbers past 9999 / 99999 made readable)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
     os.replace(tmp, path)
 
 
