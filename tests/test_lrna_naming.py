@@ -303,9 +303,10 @@ def _ligand_builds(tmp_path):
 # cytidine; then 0.1.4: the PDB preparation lists the input's ions and drops them when asked ('Ions of the input'),
 # the topology check reports the ions with their concentrations, the residue labels whose hand disagrees with the
 # sugar geometry and the ions of a build by concentration; then its comment on the water molarity, 55.4 M as
-# OpenMM's Modeller uses); the build scripts, leap / ParmEd inputs and messages are those of a3b572c
+# OpenMM's Modeller uses; then mdatk.pdbtools reading residue numbers past 9999 as OpenMM, hybrid-36 and OpenMM's
+# water-box tiles write them); the build scripts, leap / ParmEd inputs and messages are those of a3b572c
 _LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "c34fff6d74b5", "parmed.in": "19a1cbd00ec2",
-                "pdbtools.py": "439efa33d10d", "prep.py": "699244793841"}
+                "pdbtools.py": "283e0b3e8cac", "prep.py": "699244793841"}
 LIGAND_BUILDS_A3B572C = {
     "helix": dict(_LIGAND_SAME, **{":issues": "6a48b36ce705", "amber-build.sh": "6afa8ca98cf5",
                                    "tleap.leap": "74b75b71fbec"}),

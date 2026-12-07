@@ -213,6 +213,18 @@ the notes below.
 - Builds by numbers without the new options write the same scripts, leap and ParmEd inputs as before (the
   copied helpers prep.py and check.py changed).
 
+### Large systems: PDB residue numbers
+
+- Past 9,999 residues OpenMM writes residue numbers in hexadecimal (10000 is `A000`) and repeats its water-box
+  tiles' ids: MDAnalysis merged the waters of such a System PDB (21,005 residues read for 90,345) and MDATK's PDB
+  reader stopped. The OpenMM step's helper now writes the System, final and dry PDBs with such chains numbered
+  1 … 9999 again, continued in chains of their own after a TER (serials past 99,999 wrap; CONECT then left out;
+  the atom order unchanged); MDATK's PDB reader reads OpenMM's hexadecimal numbers, hybrid-36 and the tiles' ids
+  (`mdatk pdb check` of PDBs written before).
+- README (AMOEBA): the speed of a first GPU run (83,733 atoms, RTX A2000: 0.58 ns/day at 1 fs) and what to trade
+  for speed (multiple time stepping, a smaller box, a shorter van der Waals cutoff, extrapolated polarisation, the
+  GPU check).
+
 ## 0.1.3 (2026-11-28)
 
 Structure-builder geometry (the second addendum of the external bug report, MDATK-BUG-107 to 115: all nine

@@ -2100,6 +2100,36 @@ engine (*openmm-amoeba*, shown as *(OpenMM AMOEBA)*) and used only for AMOEBA jo
 system PDB once the setup has run; in generalized Kirkwood implicit solvent the engine is *openmm-amoeba-gk*
 (*(OpenMM AMOEBA GK)*).
 
+**Speed, and what to trade for it.** A first GPU run (December 2026): a 73-nt RNA complex (44 D + 29 L
+nucleotides) in a 13 Å octahedron, 83,733 atoms (27,065 AMOEBA03 waters, Na⁺ / Cl⁻ at 0.1 M, 5 Mg²⁺), on an NVIDIA
+RTX A2000 (OpenMM 8.6.1, CUDA, mixed precision, 1 fs, mutual polarisation to 1e-5 D, 7 / 12 Å cutoffs) ran at
+0.63 ns/day in NVT and 0.57–0.58 ns/day in NPT: 175 ps of heating, equilibration and production took about 7 h,
+and 100 ns would take about half a year on that card. The run was stable (300 ± 1.5 K; the box settled from the
+TIP3P-placed 873 nm³ to about 830 nm³ in 10 ps of NPT, 1.03 g/cm³ with the RNA and ions, about 1.00 g/cm³ of water,
+AMOEBA03's density), and its setup's GPU check agreed with the Reference platform to a few parts per million; that
+check took 45 min on one CPU core at this size (it grows with about the square of the atoms). A data-centre GPU
+(e.g. an A100) should be several times faster than the RTX A2000 (not measured here). What makes AMOEBA faster, in
+order of how little it changes the model:
+
+- *Multiple time stepping* (2 fs, inner steps 0.5 fs): the multipoles and van der Waals once per 2 fs, close to
+  twice the ns/day on a GPU (the multipoles dominate the cost);
+- a smaller box: *Padding* 10 Å instead of 13 Å has about a quarter fewer atoms here;
+- a shorter *van der Waals cutoff*: 9 Å (OpenMM's AMOEBA examples) instead of 12 Å (Zhang et al. 2018);
+- *Polarisation: Extrapolated* (OPT): no iterations of the induced dipoles, about 1.5–2 times faster, an
+  approximation of the mutual dipoles whose energies differ slightly;
+- untick *Check the GPU against the CPU* once a cluster's OpenMM has passed it on a system of this kind: it costs
+  CPU time at setup only, but much of it for a large system.
+
+**Large systems: residue numbers.** Past 9,999 residues (a system of 27,000 waters is one) OpenMM writes residue
+numbers in hexadecimal (10000 is `A000`) and repeats its water-box tiles' residue ids; MDAnalysis then merges waters
+(21,005 residues read for 90,345) and MDATK's PDB reader stopped (`unreadable residue number 'A000'`). The helper
+therefore writes the System, final and dry PDBs with every chain whose numbers would not be plain and increasing
+numbered 1 … 9999 again, continued in chains of their own (`W`, `X` …: ids no chain of the file has) after a TER;
+atom serials past 99,999 wrap (the CONECT records are then left out). The solute keeps its chains and numbers, the
+atom order never changes (the DCDs fit), and a `REMARK   1 MDATK:` line says what was done. MDATK's PDB reader also
+reads OpenMM's hexadecimal numbers, hybrid-36 and the tiles' ids, for PDBs written before (`mdatk pdb check` on
+them works).
+
 **What was tested here.** OpenMM 8.6.1 (pip; CPU and Reference platforms only, so no GPU speeds): 2-nt L strands
 and a 2-bp L duplex built by MDATK with hydrogens, solvated with a 5 Å padding (845 atoms in the octahedron, 3175
 for the duplex in a cube; the CPU platform took about 0.3-0.5 s per 1 fs step of the strand and 5 s per 2 fs MTS
