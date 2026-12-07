@@ -683,3 +683,22 @@ def test_amber_restarts_ascii_and_netcdf(tmp_path):
     got_xyz, got_vel, got_box = H.read_coordinates(nc, 2)
     assert flat(got_xyz) == pytest.approx(flat(xyz)) and got_box == pytest.approx(box)
     assert [c for v_ in got_vel for c in v_] == pytest.approx([c for v_ in vel for c in v_])
+
+
+def test_tempi_counts_only_for_new_velocities_or_a_ramp():
+    """tempi is enabled (in the wizard) for new velocities, Auto, or a ramp; not for continued velocities. The
+    default heat stage takes new velocities, the equilibration and production stages continue them (both MD steps)."""
+    from mdatk.workflows.schema import ANY, requirements_met
+    assert requirements_met({ANY: ({"a": 1}, {"b": True})}, {"a": 2, "b": True})
+    assert not requirements_met({"k": "md", ANY: ({"a": 1}, {"b": True})}, {"k": "md", "a": 2, "b": False})
+    for tool in (TOOL, TOOLS["amber-md"]):
+        opt = next(o for o in tool.section("stages").options if o.key == "tempi")
+        base = {"kind": "md", "ramp": False}
+        assert [opt.is_enabled(dict(base, restart=r)) for r in ("auto", "new", "continue")] == [True, True, False]
+        assert opt.is_enabled(dict(base, restart="continue", ramp=True))
+        assert not opt.is_enabled({"kind": "min", "restart": "new", "ramp": False})
+        stages = {st["name"]: st["restart"] for st in tool.defaults()["stages"] if st["kind"] == "md"}
+        assert stages == {"heat": "new", "eq": "continue", "eq-free": "continue", "prod": "continue"}, tool.name
+        for tid, _label, values in tool.section("stages").templates:
+            if values.get("kind") == "md":
+                assert values["restart"] == ("new" if tid.startswith("heat") else "continue"), (tool.name, tid)

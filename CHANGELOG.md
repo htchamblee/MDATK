@@ -42,6 +42,15 @@ the notes below.
   OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
+### MD stages: velocities and tempi
+
+- The default heat stage and the heating templates take new velocities (*Velocities: New*), the equilibration and
+  production stages and templates continue them (*Continue*), in the Amber MD and OpenMM steps; before, every
+  stage was on Auto (the same runs: the mdin files are unchanged).
+- The stage's *Initial temperature (tempi)* is greyed out in the wizard when the stage continues the velocities
+  (it is unused then), unless the temperature is ramped (the ramp starts at tempi). Options can now require one
+  of several conditions (`schema.ANY`).
+
 ### Cluster profiles: module lines per program
 
 - A profile has a module line for each program family (Amber / AmberTools, OpenMM, GROMACS, NAMD); a job loads only

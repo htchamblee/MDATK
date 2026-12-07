@@ -25,7 +25,7 @@ from .base import (SEPARATE_CONDA, WAITING_EXIT, PortValue, StepContext, Tool, e
 from .budget import Resources, gpu_ids, gpu_step
 from .naming import sanitize_tag
 from .registry import register
-from .schema import GeneratedFile, Issue, Option, Port, Section
+from .schema import ANY, GeneratedFile, Issue, Option, Port, Section
 from .scripts import cp_retype as _cp_retype
 from .scripts import embed
 from .scripts import helix_dist as _helix_dist
@@ -2081,8 +2081,10 @@ STAGE_OPTIONS = [
     Option("vrand", "Randomisation interval (vrand)", "int", 1000, "Andersen: steps between velocity "
            "randomisations.", minimum=1, maximum=10_000_000,
            requires={"kind": "md", "thermostat": "andersen"}),
-    Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of the new velocities (K).",
-           minimum=0.0, maximum=1000.0, step=10.0, digits=1, unit="K", requires=_MD_KIND),
+    Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of the new velocities (K). Unused, "
+           "and greyed out, when the stage continues the previous stage's velocities (Velocities: Continue), unless "
+           "the temperature is ramped: the ramp starts at tempi.", minimum=0.0, maximum=1000.0, step=10.0, digits=1,
+           unit="K", requires=dict(_MD_KIND, **{ANY: ({"restart": ("auto", "new")}, {"ramp": True})})),
     Option("temp0", "Temperature (temp0)", "float", 300.0, "Reference temperature (K).",
            minimum=0.0, maximum=1000.0, step=1.0, digits=1, unit="K", requires=_MD_KIND),
     Option("ramp", "Ramp the temperature", "bool", False,
@@ -2188,22 +2190,28 @@ _STAGE_TEMPLATES = [
         name="min2", title="Unrestrained min, helix pairs held", kind="min", maxcyc=2000, ncyc=500,
         distres=True, ntpr=100)),
     ("heat", "Heating (NVT, Langevin)", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K, helix pairs held", kind="md", nstlim=25000, dt=0.002,
         ensemble="nvt", tempi=0.0, temp0=300.0, tol=1.0e-6, distres=True)),
     ("heat-ramp", "Heating with a temperature ramp", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K (ramp), helix pairs held", kind="md", nstlim=25000,
         ensemble="nvt", tempi=0.0, temp0=300.0, ramp=True, ramp_steps=20000, tol=1.0e-6,
         distres=True)),
     ("eq", "NPT equilibration", dict(
+        restart="continue",
         name="eq", title="NPT eq, light restraint", kind="md", nstlim=50000, ensemble="npt",
         distres=True)),
     ("eq-free", "NPT equilibration (no positional restraints)", dict(
+        restart="continue",
         name="eq-free", title="Unrestrained NPT eq", kind="md", nstlim=50000, ensemble="npt",
         distres=True, listout=True)),
     ("prod", "Production (NPT, helix pairs held)", dict(
+        restart="continue",
         name="prod", title="Production, helix pairs held", kind="md", nstlim=150_000_000,
         ensemble="npt", distres=True, ntwx=5000, ntwr=50000, production=True)),
     ("prod-free", "Production (NPT, unrestrained)", dict(
+        restart="continue",
         name="prod", title="Production", kind="md", nstlim=150_000_000, ensemble="npt",
         ntwx=5000, ntwr=50000, production=True)),
     ("min-all", "Minimisation, no restraints", dict(

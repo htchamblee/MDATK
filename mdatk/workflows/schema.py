@@ -108,8 +108,16 @@ class Option:
         return requirements_met(self.requires, values)
 
 
+# a requirement that holds when any one of its alternatives does: requires={ANY: ({"restart": "new"}, {"ramp": True})}
+ANY = "__any__"
+
+
 def requirements_met(requires: Dict[str, Any], values: Dict[str, Any]) -> bool:
     for key, wanted in requires.items():
+        if key == ANY:
+            if not any(requirements_met(alt, values) for alt in wanted):
+                return False
+            continue
         have = values.get(key)
         if wanted is True:
             if not have:

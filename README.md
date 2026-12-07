@@ -1729,6 +1729,14 @@ The checks:
   everything runs in one script`. *tempi is ignored when velocities are continued* is not given for a
   ramp, which starts at tempi.
 
+*Velocities* (Auto, New, Continue) and *Initial temperature (tempi)*: the default heat stage takes new
+velocities (New, at tempi = 0 K: the atoms start at rest and the thermostat warms them), the equilibration and
+production stages continue the previous stage's (Continue), in the Amber MD and OpenMM steps alike, and so do the
+stage templates (*Heating* New, *Equilibration* / *Production* Continue). The wizard greys out tempi when a stage
+continues the velocities, as it is not used then, unless the temperature is ramped (the ramp starts at tempi).
+A Continue stage right after a minimisation is an error (`cannot continue velocities after a minimisation`):
+remove the heat stage only together with setting the next stage's Velocities to New (or Auto).
+
 The outputs:
 
 | Output | Offered when | File |

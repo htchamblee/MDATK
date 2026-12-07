@@ -42,7 +42,7 @@ from .budget import ALL_CORES, Resources, env_gpus, gpu_ids, gpu_step
 from .cluster import CLUSTER_SECTION
 from .namd import topology_facts
 from .registry import register
-from .schema import GeneratedFile, Issue, Option, Port, Section
+from .schema import ANY, GeneratedFile, Issue, Option, Port, Section
 from .scripts import embed
 from .scripts import openmm_md as _helper
 
@@ -106,7 +106,10 @@ STAGE_OPTIONS = [
     Option("gamma_ln", "Friction (gamma_ln)", "float", 1.0, "Friction coefficient of the Langevin middle "
            "integrator in ps⁻¹ (Amber's gamma_ln).", minimum=0.0, maximum=100.0, step=0.5, digits=2, requires=_MD),
     Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of new velocities (K); 0: the atoms "
-           "start at rest.", minimum=0.0, maximum=1000.0, step=10.0, digits=1, unit="K", requires=_MD),
+           "start at rest. Unused, and greyed out, when the stage continues the previous stage's velocities "
+           "(Velocities: Continue), unless the temperature is ramped: the ramp starts at tempi.", minimum=0.0,
+           maximum=1000.0, step=10.0, digits=1, unit="K",
+           requires=dict(_MD, **{ANY: ({"restart": ("auto", "new")}, {"ramp": True})})),
     Option("temp0", "Temperature (temp0)", "float", 300.0, "Thermostat temperature (K).", minimum=0.0,
            maximum=1000.0, step=1.0, digits=1, unit="K", requires=_MD),
     Option("ramp", "Ramp the temperature", "bool", False,
@@ -179,24 +182,32 @@ _STAGE_TEMPLATES = [
         name="min2", title="Unrestrained min, helix pairs held", kind="min", maxcyc=2000, distres=True,
         ntpr=100)),
     ("heat", "Heating (NVT, Langevin)", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K, helix pairs held", kind="md", nstlim=25000,
         ensemble="nvt", tempi=0.0, temp0=300.0, tol=1.0e-6, distres=True)),
     ("heat-ramp", "Heating with a temperature ramp", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K (ramp), helix pairs held", kind="md", nstlim=25000,
         ensemble="nvt", tempi=0.0, temp0=300.0, ramp=True, ramp_steps=20000, tol=1.0e-6, distres=True)),
     ("eq", "NPT equilibration", dict(
+        restart="continue",
         name="eq", title="NPT eq, light restraint", kind="md", nstlim=50000, ensemble="npt", distres=True)),
     ("eq-posres", "NPT equilibration with positional restraints", dict(
+        restart="continue",
         name="eq-posres", title="NPT eq, solute restrained", kind="md", nstlim=50000, ensemble="npt", posres=True,
         posres_wt=1.0, distres=True)),
     ("eq-free", "NPT equilibration (no positional restraints)", dict(
+        restart="continue",
         name="eq-free", title="Unrestrained NPT eq", kind="md", nstlim=50000, ensemble="npt", distres=True)),
     ("nvt-eq", "NVT equilibration", dict(
+        restart="continue",
         name="nvt-eq", title="NVT eq", kind="md", nstlim=50000, ensemble="nvt", distres=True)),
     ("prod", "Production (NPT, helix pairs held)", dict(
+        restart="continue",
         name="prod", title="Production, helix pairs held", kind="md", nstlim=150_000_000, ensemble="npt",
         distres=True, ntwx=5000, ntwr=50000, production=True)),
     ("prod-free", "Production (NPT, unrestrained)", dict(
+        restart="continue",
         name="prod", title="Production", kind="md", nstlim=150_000_000, ensemble="npt", ntwx=5000, ntwr=50000,
         production=True)),
     ("min-all", "Minimisation, no restraints", dict(name="min", title="Minimisation", kind="min", maxcyc=2000,

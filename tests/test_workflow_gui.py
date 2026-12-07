@@ -674,3 +674,47 @@ def test_open_folder_without_a_file_manager_says_so(main, tmp_path, monkeypatch)
     monkeypatch.setattr(main.wizard, "_error", lambda text, detail="": said.append((text, detail)))
     main.wizard.open_folder()
     assert len(said) == 2 and said[1][0] == "Could not open the folder" and "no file manager" in said[1][1]
+
+
+def test_tempi_is_greyed_out_when_a_stage_continues_the_velocities(tmp_path):
+    """The stage's Initial temperature (tempi) is used only for new velocities (or as the start of a ramp): greyed
+    out with Velocities: Continue, in the OpenMM and the Amber MD steps; the default heat stage takes new
+    velocities, the equilibration and production stages continue them."""
+    from mdatk.gui.rnado import RNAdoWindow
+    from mdatk.config import Project
+
+    app = Gtk.Application(application_id=None)
+    app.register(None)
+    p = Project()
+    p.workflow.project_name = "apt1"
+    win = RNAdoWindow(app, p, None)
+    win.show_all()
+    try:
+        pl = win.planner
+        for tool in ("openmm-md", "amber-md"):
+            node = pl.add_step(tool, 300, 100)
+            pl.changed()
+            pl.open_wizard(node)
+            end = time.time() + 2
+            while node.id not in pl.wizards and time.time() < end:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+            wz = pl.wizards[node.id]
+            editor = wz.forms["stages"]
+            names = [r["name"] for r in editor.records]
+            assert [r["restart"] for r in editor.records if r["kind"] == "md"] == ["new", "continue", "continue",
+                                                                                   "continue"], tool
+            tempi = editor.form.rows["tempi"][1]
+            for name, sensitive in (("heat", True), ("eq", False), ("prod", False)):
+                editor.select(names.index(name))
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                assert tempi.get_sensitive() is sensitive, (tool, name)
+            # a continued stage whose temperature is ramped starts the ramp at tempi: enabled again
+            editor.form.rows["ramp"][4](True)
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            assert tempi.get_sensitive(), tool
+            wz.destroy()
+    finally:
+        win.destroy()
