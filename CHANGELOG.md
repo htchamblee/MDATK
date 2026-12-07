@@ -186,6 +186,33 @@ the notes below.
   wizards of the steps feeding a step show their checks again when its settings change.
 - Phenix / Coot and the AMOEBA source: their messages about unusable PDBs name the PDB hygiene step.
 
+### Amber · system build: ions of the input, ions by concentration, L names in the topology
+
+- Ions of the input (Solvent & ions; keep / remove, default keep as before): the PDB preparation lists the
+  single-atom ions an input PDB holds (MG, NA / Na+, K, CL ...) and drops them with 'Remove'. The planner counts
+  them (an existing input PDB, or an earlier step's data such as the PDB hygiene step's) and warns when the build
+  adds Mg²⁺ or salt on top, with the Mg²⁺ in all, the concentration in an estimated box and the fix; an input
+  that kept 10 Mg²⁺ and a build that added 10 more gave about 45 mM where 10 mM was meant.
+- Mg²⁺ and the extra salt can be given as a concentration (Mg²⁺ given as / Extra salt given as; 10 mM and
+  150 mM by default). The build script saves the solvated box without ions with a first tleap run, a helper
+  counts its waters N and writes the addIonsRand lines, round(c × N / 55.4 M), that the final tleap input reads
+  with 'source'; the build log lists the waters, counts and concentrations. 'Count the input's Mg²⁺' makes the
+  input's Mg²⁺ count towards the concentration. 55.4 M (water at 25 °C) as in the OpenMM step; the Extra salt
+  pairs tooltip said 55.5.
+- L names in the topology (L-RNA; Automatic: with own L-RNA files): L-RNA libraries that store D names in their
+  units made tleap label L residues G5 / C / C3, and NAMD MDFF, its fitted model and MDATK's analyses took them
+  for D. A standard-library helper now gives them MDATK's L names (LG5 / LC / LC3; L-DNA LDA) after tleap and
+  ParmEd, and in a two-pass build on the dry topology before ambpdb. Only %FLAG RESIDUE_LABEL changes (ParmEd's
+  'change' cannot set residue labels); the helper stops, leaving the topology as it was, when the PDB does not
+  match the topology.
+- The topology check also reports the ions of the box with their concentrations, residues whose label tells
+  another hand than their sugar geometry, and, for ions by concentration, whether the waters counted and the
+  ions added add up.
+- NAMD MDFF: for a topology with L names from the build the planner says 'L residues' is not needed, and it
+  suggests the build option when names and geometry disagree.
+- Builds by numbers without the new options write the same scripts, leap and ParmEd inputs as before (the
+  copied helpers prep.py and check.py changed).
+
 ## 0.1.3 (2026-11-28)
 
 Structure-builder geometry (the second addendum of the external bug report, MDATK-BUG-107 to 115: all nine
