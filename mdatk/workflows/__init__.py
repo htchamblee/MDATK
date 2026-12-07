@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Callable
 
 from . import amber, buildstep, dictstep, farfar2, gromacs, misc, namd, refine, rnamake, simrna, vmd  # noqa: F401
+from . import hygienestep  # noqa: F401  (pdb-hygiene: after the structure builder in its category)
 from . import hydrogenstep  # noqa: F401  (add-hydrogens: listed before the MD stages it prepares for)
 from . import openmmstep  # noqa: F401  (openmm-md)
 from . import userscript  # noqa: F401

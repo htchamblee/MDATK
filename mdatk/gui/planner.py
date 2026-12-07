@@ -1836,12 +1836,20 @@ class PlannerPanel(Gtk.Box):
             win.present()
             return
         win = WizardWindow(self.host, node=node, plan_provider=self.resolve,
-                           on_changed=lambda: self._wizard_changed())
+                           on_changed=lambda nid=node.id: self._wizard_changed(nid))
         win.set_transient_for(self.toplevel())
         win.connect("destroy", lambda *_: self.wizards.pop(node.id, None))
         self.wizards[node.id] = win
 
-    def _wizard_changed(self) -> None:
+    def _wizard_changed(self, node_id: Optional[str] = None) -> None:
+        """A step's wizard showed its settings: the plan is resolved anew.  The open wizards of the steps that feed
+        it show their checks again, since they read what their outputs feed (StepContext.consumers; up the plan
+        only, so the refreshes end)."""
+        if node_id is not None:
+            for edge in self.workflow.edges:
+                win = self.wizards.get(edge.source) if edge.target == node_id else None
+                if win is not None:
+                    win.schedule_refresh()
         self._update_status()
         self.canvas.update_size()
         self.canvas.queue_draw()

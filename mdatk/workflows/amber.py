@@ -25,7 +25,7 @@ from .base import (SEPARATE_CONDA, WAITING_EXIT, PortValue, StepContext, Tool, e
 from .budget import Resources, gpu_ids, gpu_step
 from .naming import sanitize_tag
 from .registry import register
-from .schema import GeneratedFile, Issue, Option, Port, Section
+from .schema import ANY, GeneratedFile, Issue, Option, Port, Section
 from .scripts import cp_retype as _cp_retype
 from .scripts import embed
 from .scripts import helix_dist as _helix_dist
@@ -89,6 +89,12 @@ WATERS: Dict[str, Tuple[str, str, str, str, str]] = {
 FOUR_SITE_WATERS = ("opc", "tip4pew", "tip4pd", "tip4p2005")
 
 SOLVATED = tuple(k for k in WATERS if k != "none")
+# tleap's PBRadii (leap's helptext: "mbondi" is its default) and the generalized Born model each set is made for
+PBRADII_CHOICES = [("default", "tleap's default (mbondi)"), ("mbondi3", "mbondi3 (GBn2, igb=8)"),
+                   ("mbondi2", "mbondi2 (OBC, igb=2 / 5)"), ("mbondi", "mbondi (HCT, igb=1)"),
+                   ("bondi", "bondi (GBn, igb=7)"), ("amber6", "amber6 (old)")]
+LEAP_DEFAULT_PBRADII = "mbondi"
+_PBRADII_LINE = re.compile(r"^\s*set\s+default\s+PBRadii\s+(\w+)", re.I | re.M)
 DEFAULT_STRIP = ":WAT,HOH,Na+,Cl-,K+,MG"
 SOLVENT_MASK = "!:WAT,HOH,Na+,Cl-,K+,MG"
 
@@ -496,6 +502,14 @@ class AmberBuildTool(Tool):
                    "rule with the optimised Mg²⁺, which is not a published combination and gives much too "
                    "strong Mg²⁺-Cl⁻ contacts.",
                    requires={"water": SOLVATED, "mg_model": ("micro", "nano")}),
+            Option("pbradii", "GB radii (PBRadii)", "choice", "default",
+                   "The intrinsic radii tleap writes into the topology (RADII, named in RADIUS_SET) for generalized "
+                   "Born implicit solvent; explicit-water runs do not use them. Each GB model was parametrised with "
+                   "one set (Amber manual): mbondi3 for GBn2 (igb=8, with parameters refined for nucleic acids), mbondi2 "
+                   "for OBC (igb=2 / 5), mbondi for HCT (igb=1), bondi for GBn (igb=7). Written as 'set default "
+                   "PBRadii …' before loadpdb. Default: no line, tleap's own default (mbondi; MDATK's leaprc files "
+                   "do not change it). For an implicit-solvent run choose the water model 'none'.",
+                   choices=PBRADII_CHOICES),
             Option("mg_types", "Extra Mg²⁺ pair types", "text", "",
                    "Atom types from extra residue libraries or parameter files that need Mg²⁺ pair terms, "
                    "each as TYPE:REFERENCE - the published parmBSC0χOL3 type (or CP OP / OR) it is "
@@ -597,6 +611,16 @@ class AmberBuildTool(Tool):
     @staticmethod
     def _solvated(s) -> bool:
         return s["water"] != "none"
+
+    @staticmethod
+    def pbradii(s) -> str:
+        """The generalized Born radii set the topology will carry (its RADIUS_SET): the option's, else tleap's
+        default; a 'set default PBRadii' in the step's own leap commands wins (it comes later)."""
+        own = _PBRADII_LINE.findall("\n".join(s.get(k, "") for k in ("leap_before_params", "leap_before_load",
+                                                                       "leap_after_load")))
+        if own:
+            return own[-1].lower()
+        return LEAP_DEFAULT_PBRADII if s.get("pbradii", "default") == "default" else s["pbradii"]
 
     @staticmethod
     def _lj_mods(s) -> bool:
@@ -1391,7 +1415,7 @@ class AmberBuildTool(Tool):
                 "box": self._solvated(s), "solute_residues": nres,
                 "forcefield": s["rna_ff"], "water": s["water"],
                 "four_site_water": s["water"] in FOUR_SITE_WATERS,
-                "box_shape": s["box"] if self._solvated(s) else ""}
+                "box_shape": s["box"] if self._solvated(s) else "", "pbradii": self.pbradii(s)}
         out = {"topology": PortValue([ctx.from_own(self._final_topology(s, ctx))], "parm7", dict(data)),
                "coordinates": PortValue([ctx.own("tleap", "rst7")], "rst7", dict(data, velocities=False))}
         if s["save_pdb"]:
@@ -1442,6 +1466,8 @@ class AmberBuildTool(Tool):
             # leaprc.DNA maps DG to DG5 / DG3
             lines += ["loadamberparams frcmod.ldna", "loadOff LDNA.lib", LDNA_TERMINAL_MAP]
         lines += [f"loadOff {f.strip()}" for f in extra_lines(s["extra_libs"])]
+        if s.get("pbradii", "default") != "default":
+            lines.append(f"set default PBRadii {s['pbradii']}")
         lines += extra_lines(s["leap_before_load"])
         lines.append(f'mol = loadpdb "{pdb_in}"')
         lines += extra_lines(s["leap_after_load"])
@@ -2081,8 +2107,10 @@ STAGE_OPTIONS = [
     Option("vrand", "Randomisation interval (vrand)", "int", 1000, "Andersen: steps between velocity "
            "randomisations.", minimum=1, maximum=10_000_000,
            requires={"kind": "md", "thermostat": "andersen"}),
-    Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of the new velocities (K).",
-           minimum=0.0, maximum=1000.0, step=10.0, digits=1, unit="K", requires=_MD_KIND),
+    Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of the new velocities (K). Unused, "
+           "and greyed out, when the stage continues the previous stage's velocities (Velocities: Continue), unless "
+           "the temperature is ramped: the ramp starts at tempi.", minimum=0.0, maximum=1000.0, step=10.0, digits=1,
+           unit="K", requires=dict(_MD_KIND, **{ANY: ({"restart": ("auto", "new")}, {"ramp": True})})),
     Option("temp0", "Temperature (temp0)", "float", 300.0, "Reference temperature (K).",
            minimum=0.0, maximum=1000.0, step=1.0, digits=1, unit="K", requires=_MD_KIND),
     Option("ramp", "Ramp the temperature", "bool", False,
@@ -2188,22 +2216,28 @@ _STAGE_TEMPLATES = [
         name="min2", title="Unrestrained min, helix pairs held", kind="min", maxcyc=2000, ncyc=500,
         distres=True, ntpr=100)),
     ("heat", "Heating (NVT, Langevin)", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K, helix pairs held", kind="md", nstlim=25000, dt=0.002,
         ensemble="nvt", tempi=0.0, temp0=300.0, tol=1.0e-6, distres=True)),
     ("heat-ramp", "Heating with a temperature ramp", dict(
+        restart="new",
         name="heat", title="Heat 0 -> 300 K (ramp), helix pairs held", kind="md", nstlim=25000,
         ensemble="nvt", tempi=0.0, temp0=300.0, ramp=True, ramp_steps=20000, tol=1.0e-6,
         distres=True)),
     ("eq", "NPT equilibration", dict(
+        restart="continue",
         name="eq", title="NPT eq, light restraint", kind="md", nstlim=50000, ensemble="npt",
         distres=True)),
     ("eq-free", "NPT equilibration (no positional restraints)", dict(
+        restart="continue",
         name="eq-free", title="Unrestrained NPT eq", kind="md", nstlim=50000, ensemble="npt",
         distres=True, listout=True)),
     ("prod", "Production (NPT, helix pairs held)", dict(
+        restart="continue",
         name="prod", title="Production, helix pairs held", kind="md", nstlim=150_000_000,
         ensemble="npt", distres=True, ntwx=5000, ntwr=50000, production=True)),
     ("prod-free", "Production (NPT, unrestrained)", dict(
+        restart="continue",
         name="prod", title="Production", kind="md", nstlim=150_000_000, ensemble="npt",
         ntwx=5000, ntwr=50000, production=True)),
     ("min-all", "Minimisation, no restraints", dict(

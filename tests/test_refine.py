@@ -281,7 +281,8 @@ def test_dna_names_l_dna_components_and_a_fix_that_works(tmp_path, tool):
            "library (connect dictionaries if yours lacks them)" in messages(st, "info")
     rename = ("rename them to the CCD components DA, DC, DG, DT (L-DNA: 0DA, 0DC, 0DG, 0DT; no 5'/3' variants) "
               "first: 'mdatk pdb clean' renames RNA only, and the structure builder writes these names with "
-              "Residue names 'CCD for Coot / Phenix' ('mdatk build ... --scheme ccd')")
+              "Residue names 'CCD for Coot / Phenix' ('mdatk build ... --scheme ccd'); a 'PDB hygiene' step before "
+              "this one renames RNA and DNA")
     for name, chirality, listed in (("ddna_amber.pdb", "D", "DG5 x1, DT3 x1, DA5 x1, DC3 x1"),
                                     ("ldna_amber.pdb", "L", "LDG x3, LDC x3, LDA x2, LDT x2")):
         st, path = issues(name, builder.build_helix("GGCAT", chirality=chirality, na="dna", scheme="amber"))
@@ -299,7 +300,7 @@ def test_dna_names_l_dna_components_and_a_fix_that_works(tmp_path, tool):
     st, _path = issues("hybrid.pdb", open(rna).read().replace("END\n", "") + dna)
     warn = messages(st, "warning")
     assert len(warn) == 2 and "LG5 x1" in warn[0] and warn[0].endswith("convert with 'mdatk pdb clean --scheme ccd' "
-                                                                       "first")
+                                                                       "or a 'PDB hygiene' step first")
     assert warn[1].startswith(f"{program} does not recognise the DNA residue names DG5 x1, DC3 x1 ")
 
 

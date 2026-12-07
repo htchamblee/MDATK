@@ -33,7 +33,7 @@ from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 from .. import PROJECT_ABBREV, __version__
 from ..config import PlanEdge, PlanNode, WorkflowParams
 from . import cluster
-from .base import PortValue, StepContext, Tool, waiting_file
+from .base import Consumer, PortValue, StepContext, Tool, waiting_file
 from .naming import (file_name, folder_tag_problem, new_stamp, sanitize_project, sanitize_tag, step_folder,
                      step_label)
 from .registry import TOOLS
@@ -277,8 +277,13 @@ class Plan:
         for nid in cyclic:
             self.steps[nid].issues.append(Issue("error", "this step is part of a loop of connections"))
 
+        feeds: Dict[str, List[Consumer]] = {}  # node id -> the steps its outputs feed
+        for e in edges:
+            dst = self.steps[e.target]
+            feeds.setdefault(e.source, []).append(Consumer(e.target, dst.label, dst.node.tool, e.input, e.output,
+                                                           dict(dst.settings)))
         for nid in self.order:
-            self._resolve_step(self.steps[nid], [e for e in edges if e.target == nid])
+            self._resolve_step(self.steps[nid], [e for e in edges if e.target == nid], feeds.get(nid, []))
         self._check_steps_and_names()
         self._check_held_folders()
 
@@ -325,7 +330,8 @@ class Plan:
         cyclic = [nid for nid, d in indeg.items() if d > 0]
         return order, cyclic
 
-    def _resolve_step(self, step: ResolvedStep, incoming: List[PlanEdge]) -> None:
+    def _resolve_step(self, step: ResolvedStep, incoming: List[PlanEdge],
+                      consumers: Sequence[Consumer] = ()) -> None:
         tool, node = step.tool, step.node
         if tool is None:
             return
@@ -378,7 +384,8 @@ class Plan:
                 step.issues.append(Issue("error", f"{port.label}: connect a step that produces it or "
                                                   "choose a file", (f"input:{port.name}",)))
         step.ctx = StepContext(self.project, node.step, self.stamp, tool.tag, inputs, self.root,
-                               self.workflow.step_folders, step_title(node, tag=False), node.id, self.groups)
+                               self.workflow.step_folders, step_title(node, tag=False), node.id, self.groups,
+                               consumers)
         # the context names every step's folder <step>_<tool>: a step's folder carries its folder tag, and a
         # step that writes no files has none
         step.ctx.folder = node_folder(self.workflow, node)

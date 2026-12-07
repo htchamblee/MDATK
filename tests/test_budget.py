@@ -203,7 +203,7 @@ def test_run_resources_of_every_step_type():
     assert res("user-script", env_setup="export CUDA_VISIBLE_DEVICES=0") == Resources(1, 1, ("0",))
     one_core = {"amber-build", "amber-restraints", "structure-builder", "restraint-dicts", "coot-rsr",
                 "rnamake", "vmd", "model-check", "decoy-interface", "rosetta-audit", "ensemble-compare",
-                "map-model-score", "body-hybrids", "add-hydrogens"}
+                "map-model-score", "body-hybrids", "add-hydrogens", "pdb-hygiene"}
     covered = one_core | {"amber-md", "gromacs", "namd-mdff", "openmm-md", "farfar2", "farfar2-models", "simrna",
                           "phenix-rsr", "register-census", "frame-check", "user-script"}
     assert covered == {n for n, t in TOOLS.items() if t.generates}, "a step type without a tested budget"

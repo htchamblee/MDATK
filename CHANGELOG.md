@@ -42,6 +42,15 @@ the notes below.
   OpenMM/8.3.1-CUDA-12.2.0`); the run helper is tested on CPU with OpenMM 8.3.1 and 8.6.1.
 - Cites OpenMM 8 (Eastman et al., J. Phys. Chem. B 2024).
 
+### MD stages: velocities and tempi
+
+- The default heat stage and the heating templates take new velocities (*Velocities: New*), the equilibration and
+  production stages and templates continue them (*Continue*), in the Amber MD and OpenMM steps; before, every
+  stage was on Auto (the same runs: the mdin files are unchanged).
+- The stage's *Initial temperature (tempi)* is greyed out in the wizard when the stage continues the velocities
+  (it is unused then), unless the temperature is ramped (the ramp starts at tempi). Options can now require one
+  of several conditions (`schema.ANY`).
+
 ### Cluster profiles: module lines per program
 
 - A profile has a module line for each program family (Amber / AmberTools, OpenMM, GROMACS, NAMD); a job loads only
@@ -105,6 +114,77 @@ the notes below.
 - Cluster profiles learn AMOEBA speeds as a separate engine, `openmm-amoeba`.
 - The structure builder's PDB data now says whether it has hydrogens and 5'-phosphates.
 - Cites Shi et al. 2013, Zhang et al. 2018, Ren & Ponder 2003 and, with AMOEBA14, Laury et al. 2015.
+
+### OpenMM · MD stages: implicit solvent
+
+- New *Solvent* option (System section): *Explicit water* (default, as before) or *Implicit solvent* (no box, no
+  barostat). Stages get *Ensemble: Auto* (NPT with explicit water, NVT with implicit solvent), which the
+  equilibration and production stages and templates use, so the default stages run with either solvent; a stage
+  set to NPT by hand is refused under implicit solvent.
+- Amber topology: OpenMM's AmberPrmtopFile generalized Born models GBn2 (igb=8, default), OBC2 (igb=5), OBC1
+  (igb=2), GBn (igb=7), HCT (igb=1) on the topology of a build with the water model 'none' (a solvated one is
+  refused); saltcon 0.1 M (the screening computed as sander computes it), intdiel 1, extdiel 78.5, an optional ACE
+  surface-area term (off, as gbsa=0), no cutoff or a non-periodic one. The planner compares the parm7's
+  RADIUS_SET (or the Amber build's GB radii) with the radii set of the model. Nucleotides are read under their
+  standard names for GBn2's nucleic-acid parameters, so L residues get the D residues' (OpenMM alone gives them the
+  protein ones). NBfix / Mg²⁺ pair / 12-6-4 terms stay a CustomNonbondedForce beside the GB force. The energy check
+  runs sander with the same igb, saltcon and dielectrics and compares EGB too (not for L residues with igb=8,
+  whose nucleic-acid parameters sander gives to D names only). Restraints use plain distances; no box in the
+  outputs; no dry, imaged trajectory.
+- AMOEBA: generalized Kirkwood (OpenMM's amoeba2018_gk.xml with amoeba2018.xml: AmoebaGeneralizedKirkwoodForce
+  with the cavity term and AmoebaWcaDispersionForce) on the structure as it is: no solvation, no box, no cutoff.
+  GK shares the multipoles' force group, the WCA dispersion is in the slow group of multiple time stepping; the
+  L-RNA mirror check covers both (a D strand and its mirror image agree to 1e-9 kJ/mol, forces to 9e-9 kJ/mol/nm).
+- The runs log their system; cluster profiles learn the speeds of generalized Born (openmm-gb) and generalized
+  Kirkwood (openmm-amoeba-gk) runs as engines of their own.
+- Cites what a setting uses: Hawkins et al. 1995 / 1996 (HCT), Onufriev et al. 2004 (OBC), Mongan et al. 2007
+  (GBn), Nguyen et al. 2013 and 2015 (GBn2), Schaefer et al. 1998 (ACE), Schnieders & Ponder 2007 and Corrigan et
+  al. 2021 (generalized Kirkwood).
+
+### OpenMM · MD stages: machine errors explained
+
+- An OpenMM error of the machine stops the helper with what it means and the fix instead of a traceback: a CUDA
+  toolkit newer than the NVIDIA driver (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`, e.g. a conda environment's
+  `cuda-version` above what `nvidia-smi` shows), a driver older than the build, no visible GPU, a full GPU, a CUDA
+  compiler that cannot run; other CUDA errors point to `python -m openmm.testInstallation`.
+
+### Amber · system build: GB radii
+
+- *GB radii (PBRadii)*: mbondi3, mbondi2, mbondi, bondi or amber6 as 'set default PBRadii' before loadpdb;
+  *Default* writes nothing (tleap's mbondi, as before). The topology's data carry the set for the OpenMM step.
+
+### OpenMM · MD stages: AMOEBA ions
+
+- *Salt*: any monovalent cation and anion of amoeba2018 (Li⁺, Na⁺, K⁺, Rb⁺, Cs⁺ with F⁻, Cl⁻, Br⁻, I⁻; NaCl by
+  default, NaCl / KCl projects load unchanged). *Divalent ion*: Mg²⁺ (default), Ca²⁺, Zn²⁺, Sr²⁺, Ba²⁺, each with
+  two anions of the salt; Sr²⁺ / Ba²⁺ need OpenMM 8.4 (the setup stops on an older one, naming its version). The
+  helper still places every ion itself, seeded. The default masks add the system's other ions, and the System
+  output passes them on.
+
+### OpenMM · MD stages: XTC trajectories
+
+- *Trajectory format*: DCD (default) or XTC (OpenMM 8.1 and later; the helper stops at once on an older OpenMM,
+  e.g. FASTER's 8.0.0). A run continued from its checkpoint cuts the XTC frames written after it, as for DCD, and
+  numbers its frames by step. The trajectory output has kind xtc; MDATK's analysis, VMD and cpptraj read it.
+
+### PDB hygiene (MDATK): new step type (Structure building)
+
+- Any PDB (crystal, cryo-EM or NMR entry; FARFAR2, SimRNA, Phenix, Coot models) written as the step it feeds needs
+  it. *Prepare for* Auto takes the profile of the connected step from its settings (Amber build, OpenMM AMOEBA,
+  OpenMM · add hydrogens, Phenix / Coot / restraint dictionaries, FARFAR2, SimRNA / RNAMake, MDATK's analyses).
+  Several consumers get what they all accept; conflicting ones are an error that names them. Every operation can be
+  set by hand, and a value a connected step cannot take is an error.
+- Operations: model, alternate locations, chains, waters / ions / ligands, modified nucleotides to their CCD parent
+  (39 codes; PSU relabelled onto uridine's ring; nothing invented), CH (refused for the OpenMM targets
+  unless *Convert* is chosen: no protonation change unasked), PDB v2 atom names, hydrogens (stripped,
+  kept, or placed by OpenMM through the OpenMM step's helper), missing heavy atoms placed for each residue's own
+  measured hand (the builder's templates, mirrored for L), TER at chain breaks, 5′-phosphates, MDATK's name
+  schemes, records, LINK, CRYST1. Hands are never changed; D/L chimeras keep their junctions. A report lists every
+  change residue by residue. The planner scans an input that exists and says what the script will do; the port data
+  describe the result as the structure builder's do.
+- Planner: a step knows the steps its outputs feed and their settings (`StepContext.consumers`). In RNAdo, the open
+  wizards of the steps feeding a step show their checks again when its settings change.
+- Phenix / Coot and the AMOEBA source: their messages about unusable PDBs name the PDB hygiene step.
 
 ## 0.1.3 (2026-11-28)
 

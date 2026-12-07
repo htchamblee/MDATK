@@ -46,18 +46,35 @@ class PortValue:
         return next((p for p in self.paths if p not in self.lists), "")
 
 
+@dataclass
+class Consumer:
+    """A step that reads one of this step's outputs (:meth:`StepContext.consumers`): its node id, label (``03 ·
+    Amber · system build``), type (tool name), the input port the connection enters and the output port of
+    this step it leaves, and the step's settings as the plan normalised them (every option present).  A step
+    whose output is meant for what comes after it (e.g. a PDB prepared for the program it feeds) reads them
+    when it is checked; the plan is resolved again after every change, so they are always current."""
+
+    node_id: str
+    label: str
+    tool: str
+    input: str
+    output: str
+    settings: Dict[str, Any] = field(default_factory=dict)
+
+
 class StepContext:
     """Names and inputs of one step, as seen from the step's own folder.
 
     Generated scripts ``cd`` into their folder first, so every path handed
     to a generator is relative to that folder (absolute for hand-picked
-    files).
+    files).  ``consumers``: the steps the step's outputs feed (:class:`Consumer`; none in the stand-alone
+    wizard).
     """
 
     def __init__(self, project: str, step: int, stamp: str, tag: str,
                  inputs: Optional[Dict[str, PortValue]] = None, root: str = "",
                  step_folders: bool = True, title: str = "", node_id: str = "",
-                 groups: Optional[Sequence[Any]] = None):
+                 groups: Optional[Sequence[Any]] = None, consumers: Optional[Sequence[Consumer]] = None):
         self.project = sanitize_project(project)
         self.step = int(step)
         self.stamp = stamp
@@ -68,6 +85,7 @@ class StepContext:
         self.title = title
         self.node_id = node_id
         self.groups = list(groups or [])
+        self.feeds: List[Consumer] = list(consumers or [])
         self.preview = False  # True while the wizard previews the files: no network or slow work
 
     def with_stamp(self, stamp: str) -> "StepContext":
@@ -143,6 +161,12 @@ class StepContext:
     def source_label(self, port: str) -> str:
         value = self.inputs.get(port)
         return value.source_label if value else ""
+
+    # ------------------------------------------------------------- outputs
+    def consumers(self, port: Optional[str] = None) -> List[Consumer]:
+        """The steps that read this step's output ``port`` (every output's when None), in the order of the
+        plan's connections: each with its input port and normalised settings (:class:`Consumer`)."""
+        return [c for c in self.feeds if port is None or c.output == port]
 
 
 class Tool:
