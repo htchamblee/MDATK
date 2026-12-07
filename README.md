@@ -1549,6 +1549,16 @@ for TIP4P/2005: neutralising ions come from the TIP4P-Ew (Joung–Cheatham) set,
 12-6-4 is not offered. microMg / nanoMg include the authors' TIP4P/2005 Cl⁻ (Grotz & Schwierz 2022,
 Table 2).
 
+**GB radii.** *GB radii (PBRadii)* (Solvent & ions) chooses the intrinsic radii tleap writes into the topology
+(`RADII`, named in `%FLAG RADIUS_SET`), which only generalized Born implicit solvent uses: *Default* writes
+nothing and keeps tleap's own default, mbondi (leap's help text; none of the leaprc files MDATK sources sets
+another), as before; mbondi3, mbondi2, mbondi, bondi or amber6 add `set default PBRadii <set>` before `loadpdb`
+(a `set default PBRadii` in the step's own leap commands comes later and wins). Each GB model was made for one
+set (Amber manual): mbondi3 for GBn2 (igb=8, whose parameters were refined for nucleic acids; for RNA mbondi2 gives
+the same radii, Nguyen et al. 2015), mbondi2 for OBC (igb=2 / 5), mbondi for HCT (igb=1), bondi for GBn (igb=7).
+The build's topology data carry the set, and the OpenMM step compares it with its GB model. A topology for implicit solvent
+is built with the water model *none* (no box, no water, no ions).
+
 > tleap merges atom types with identical Lennard-Jones parameters: HO (2′-OH hydrogen) shares its LJ
 > type with water HW (both have zero LJ terms) and O2 with base carbonyl O. ParmEd's
 > `changeLJPair @%HO @%O2` / `@%OS` therefore also changes water-H…O2/OS and HO…O interactions. The
@@ -1763,7 +1773,9 @@ amber-md … --set stages.4.separate=yes --set stages.5.dry=prod5 --set waiting_
 *OpenMM · MD stages* (`openmm-md`, category *OpenMM*) runs the same protocol as *Amber · MD stages* with OpenMM,
 on the topology and coordinates of the Amber build (or of an Amber / OpenMM MD step: its *Topology* and *Final
 restart*). Its *System* section says where the system comes from: *Amber topology (parm7 + rst7)*, the
-default, or the polarisable AMOEBA force field on a PDB (see [AMOEBA (polarisable)](#amoeba-polarisable)). With the
+default, or the polarisable AMOEBA force field on a PDB (see [AMOEBA (polarisable)](#amoeba-polarisable)), and its
+*Solvent*: *Explicit water* (default, as described here) or *Implicit solvent*, generalized Born for the Amber
+topology and generalized Kirkwood for AMOEBA (see [Implicit solvent](#implicit-solvent)). With the
 Amber topology OpenMM's `AmberPrmtopFile` reads the parm7 itself, so nothing is converted and everything the Amber
 build applies is kept (fixed-charge force fields):
 
@@ -1843,22 +1855,33 @@ writes:
 | File | What |
 |---|---|
 | `…_<run>_….out` | the run's log; lines starting `MDATK-OpenMM`: OpenMM version, atoms, virtual sites, HMR, platform, device, precision, constraints, cutoff, the energy of every force at the start and the end, a report every `ntpr` steps (energies, temperature, volume, density, ns/day), `dt_ps`, `speed: … ns/day = … s/ns`, and last `MDATK-OpenMM: run finished` |
-| `…_<run>_….dcd` | frames every `ntwx` steps (MD stages; 0: none) |
+| `…_<run>_….dcd` (or `.xtc`) | frames every `ntwx` steps (MD stages; 0: none), in the *Trajectory format* (Engine section): DCD (default) or XTC |
 | `…_<run>_….xml` | the final OpenMM state (positions, velocities, box: the next stage starts from it) |
 | `…_<run>_….rst7` | the final coordinates as an ASCII Amber restart, with velocities (MD) and box |
 | `…_<run>_….chk` | the checkpoint every `ntwr` steps, removed when the run has finished |
 | `…_final_….pdb` | every atom of the last stage's final frame |
 | `…_dry_….pdb` | *Dry PDB before production*: the main script's last coordinates without the *Strip mask* |
-| `…_dry-prod_….nc`, `…_dry_….parm7` | *Dry, imaged production trajectory*: cpptraj autoimage + strip of the production DCDs, made by the main script once production has finished (cpptraj must be found where it runs) |
+| `…_dry-prod_….nc`, `…_dry_….parm7` | *Dry, imaged production trajectory*: cpptraj autoimage + strip of the production DCDs (or XTCs: cpptraj reads both), made by the main script once production has finished (cpptraj must be found where it runs) |
 
 The outputs: *Topology* (passed on), *Final restart* (rst7; its data say it has velocities and the last stage's
 temp0, so an Amber or OpenMM MD step connected to it continues the run), *Final structure (PDB)*, *Trajectory
-(DCD)* (the stages passed on; MDATK's analysis, its cpptraj cleaning and the VMD step read DCD with the parm7),
-*Dry final PDB*, *Dry topology* and *Dry trajectory*.
+(DCD)* or *Trajectory (XTC)* (the stages passed on, file kind `dcd` or `xtc`; MDATK's analysis, its cpptraj
+cleaning and the VMD step read both with the parm7), *Dry final PDB*, *Dry topology* and *Dry trajectory*.
+
+**Trajectory format.** *DCD* (default): OpenMM's `DCDReporter`, single-precision coordinates. *XTC*: GROMACS'
+compressed format, coordinates to 0.001 nm, about a third of DCD's size (a 1798-atom frame: 21.7 kB as DCD,
+6.4 kB as XTC here), written with OpenMM's `XTCFile`, which OpenMM has from 8.1 on (Grace's 8.3.1 has it,
+FASTER's OpenMM/8.0.0 module not). On an older OpenMM the helper stops before the first setup, energy check or
+stage runs, naming the version found; the planner notes the requirement. The helper numbers XTC frames itself
+(frame *k* is step *k* × `ntwx`), also after a checkpoint: OpenMM 8.1's `XTCReporter` numbered the frames it
+appends from the step it starts at, which would give a continued run's frames the wrong steps and times.
 
 **Resuming.** With *Skip finished stages* (default) a stage run whose log ends with the closing line is skipped,
 and a run that was interrupted (a wall-time limit, a stopped job) continues from its last checkpoint: the frames
-after it are cut from the DCD and written again, so every frame is there once. The input coordinates of a stage
+after it are cut from the trajectory and written again, so every frame is there once. A DCD is cut by its header's
+frame size; an XTC, whose compressed frames differ in length, by walking its frames (magic number, atom count,
+the byte count of each compressed frame); a frame the interruption cut off is not counted. The checkpoint
+records the frames written up to it after syncing the trajectory to disk. The input coordinates of a stage
 may also be a NetCDF restart of pmemd: the helper reads classic NetCDF itself.
 
 **Energy check.** *Single-point energy check first* (on by default) logs OpenMM's energy terms of the starting
@@ -1866,11 +1889,16 @@ coordinates, without constraints and long-range corrections, as sander prints th
 1-4, the NBfix / Mg²⁺ pairs and 12-6-4) and ELECT (with 1-4). Where `sander` is found, the script runs a sander
 single point of the same topology and coordinates (`vdwmeth=0`) and compares term by term (BOND, ANGLE, DIHED
 0.05 kcal/mol or 1e-4; VDW 0.5 or 1e-3; ELECT 2.0 or 2e-3 relative, as the NAMD step's comparison); a mismatch
-stops the step before any stage runs. *Stop without sander* makes the comparison a must.
+stops the step before any stage runs. *Stop without sander* makes the comparison a must. In implicit solvent the
+check adds EGB, the generalized Born energy, against sander's of the same igb (see
+[Implicit solvent](#implicit-solvent)).
 
 **Cluster jobs.** The *Cluster job* section works as the Amber step's (see [Cluster job scripts](#cluster-job-scripts));
 the wall time of a CUDA / OpenCL job is estimated from the profile's earlier OpenMM runs (learnt from the logs above,
-apart from pmemd.cuda's), a CPU job asks for the queue's limit.
+apart from pmemd.cuda's), a CPU job asks for the queue's limit. The runs' logs name their system
+(`MDATK-OpenMM system: Amber topology, explicit solvent (PME)`), and each kind of system has its own engine, as
+their speeds differ by orders of magnitude for the same RNA: *openmm* (explicit water; logs of before 0.1.4 name
+no system and count as this), *openmm-gb* (generalized Born), *openmm-amoeba* and *openmm-amoeba-gk*.
 
 **What was tested here.** OpenMM 8.6.1 (pip, CPU and Reference platforms; no GPU, no sander, no tleap were
 available): a 2-bp RNA duplex in TIP3P water with Na⁺ (made with OpenMM's Amber force-field files and written by
@@ -1925,14 +1953,23 @@ in `…_setup_….out`:
   images, twice this). The water is placed as OpenMM's TIP3P box and takes the AMOEBA geometry in the first
   minimisation. The helper then places every ion itself, replacing waters chosen at random with *Ion placement
   seed* (1): the same seed and structure give the same places on every OpenMM version (OpenMM's own ion placement
-  is not seeded, and before 8.4 it let ions start about 3 Å apart). First the *Mg²⁺ ions* (default 0), each with
-  two Cl⁻, at least *Mg²⁺ / Cl⁻ from the solute* (6 Å) from every solute atom and *from other ions* (6 Å) from
-  every ion; then the counter-ions that neutralise the solute (its AMOEBA charge) and the NaCl (or KCl) pairs of
-  the ionic strength (0.1 M, Zhang et al. 2018), counted as OpenMM counts them (the waters less the counter-ions,
-  times the molarity over 55.4 M), at least *Na⁺ / K⁺ / Cl⁻ from other ions* (5 Å, as OpenMM since 8.4) from every
-  ion. The log gives the solute's charge, the counts and the nearest distances. The setup checks the box against the
-  cutoffs (OpenMM takes at most half the box's smallest width), and the planner does too when the PDB exists.
-  Without solvation the structure must be a solvated system with its box: the *System* PDB of another AMOEBA step.
+  is not seeded, and before 8.4 it let ions start about 3 Å apart). First the *Divalent ions* (default 0) of the
+  *Divalent ion* (Mg²⁺ by default; Ca²⁺, Zn²⁺, Sr²⁺, Ba²⁺), each with two anions of the salt, at least *Divalent
+  ions / their anions from the solute* (6 Å) from every solute atom and *from other ions* (6 Å) from every ion; then
+  the counter-ions that neutralise the solute (its AMOEBA charge) and the salt pairs of the ionic strength (0.1 M
+  NaCl, Zhang et al. 2018), counted as OpenMM counts them (the waters less the counter-ions, times the molarity
+  over 55.4 M), at least *Counter-ions / salt from other ions* (5 Å, as OpenMM since 8.4) from every ion. *Salt* is
+  any monovalent cation and anion of amoeba2018.xml: Li⁺, Na⁺, K⁺, Rb⁺ or Cs⁺ with F⁻, Cl⁻, Br⁻ or I⁻ (NaCl by
+  default; the option keeps its key and its values NaCl and KCl, so project files of before load unchanged). The
+  ions are amoeba2018's single-ion templates (residues LI, NA, K, RB, CS, MG, CA, ZN, SR, BA, F, CL, BR, I), which
+  OpenMM matches by element. Sr²⁺ and Ba²⁺ are in amoeba2018.xml from OpenMM 8.4 on (checked in the 8.1.1, 8.3.1,
+  8.4.0, 8.5.0, 8.6.0 and 8.6.1 packages): on Grace's 8.3.1 or FASTER's 8.0.0 the setup stops before solvating,
+  naming the ion and the OpenMM version (the planner cannot know the version and notes it). Be²⁺ is not offered.
+  Zn²⁺ is offered with a note: a single-ion model does not describe zinc's partly covalent binding to N7 or
+  phosphate. The log gives the solute's charge, the counts and the nearest distances. The setup checks the box
+  against the cutoffs (OpenMM takes at most half the box's smallest width), and the planner does too when the PDB
+  exists. Without solvation the structure must be a solvated system with its box: the *System* PDB of another
+  AMOEBA step.
 - the energy of every force of the starting coordinates (the AMOEBA counterpart of the energy check; there is no
   sander comparison). On a GPU platform, *Check the GPU against the CPU* (Engine section, on by default) computes
   the same energies and the forces again with OpenMM's Reference platform (the CPU, double precision; about a
@@ -1963,7 +2000,10 @@ dodecahedron.
 **Restraints.** Positional restraints take an Amber mask evaluated on the system PDB: residue names as written
 (L names included), atom names, elements (`@/P`), numbers; atom types (`@%`) are refused (the PDB has none). An
 empty mask restrains `!:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+` (water and ions by OpenMM's and Amber's names), and the
-default strip mask of the dry PDB stands for `:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+`. The helix distance restraints of
+default strip mask of the dry PDB stands for `:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+`; a system with other ions (the
+salt's, the divalent ion, the ions of a structure from another step: its port data, or the file) gets their names
+added to both (e.g. `!:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+,CS,CA,BR` for CsBr and Ca²⁺), and its *System* output passes
+them on to a step that continues it. The helix distance restraints of
 *Amber · helix restraints* name the atoms of the Amber topology by number, which an AMOEBA system does not share;
 the step finds them instead by the residue numbers and atom names of the comment the restraint step writes before
 each restraint (`# 1 N1 -- 8 N3`), the residues counted in the order of the structure (the Amber topology the
@@ -1973,15 +2013,16 @@ DISANG file without these comments is refused, by the planner when the file exis
 **Files and outputs.** `…_setup_….out`, `…_system_….pdb` and `…_setup_….xml` besides the runs' `.out`, `.dcd`,
 `.xml` (no `.rst7`: there is no parm7 to go with it) and `.chk` files, `…_final_….pdb` and `…_dry_….pdb`. The
 outputs are *System (PDB)* (the solvated system with the structure's names and its box: the topology of the
-trajectory for MDATK's analysis, its loader reads PDB + DCD, and the VMD step; the energy analysis finds no
+trajectory for MDATK's analysis, its loader reads PDB + DCD or XTC, and the VMD step; the energy analysis finds no
 partial charges in a PDB), *Final state (OpenMM XML)* (positions, velocities, box), *Final structure (PDB)*,
-*Trajectory (DCD)* and *Dry final PDB*; the dry, imaged trajectory (cpptraj with the parm7) is not offered.
+*Trajectory (DCD)* (or XTC) and *Dry final PDB*; the dry, imaged trajectory (cpptraj with the parm7) is not offered.
 Another AMOEBA step continues the run with *Solvate and add ions* off, the *System* as its *Structure* and the
 *Final state* as its *Starting state*; an Amber MD step cannot take the state.
 
 **Cluster jobs.** The runs' logs say `MDATK-OpenMM system: AMOEBA`, and their GPU speeds are learnt as a separate
 engine (*openmm-amoeba*, shown as *(OpenMM AMOEBA)*) and used only for AMOEBA jobs, whose atoms come from the
-system PDB once the setup has run.
+system PDB once the setup has run; in generalized Kirkwood implicit solvent the engine is *openmm-amoeba-gk*
+(*(OpenMM AMOEBA GK)*).
 
 **What was tested here.** OpenMM 8.6.1 (pip; CPU and Reference platforms only, so no GPU speeds): 2-nt L strands
 and a 2-bp L duplex built by MDATK with hydrogens, solvated with a 5 Å padding (845 atoms in the octahedron, 3175
@@ -1996,7 +2037,87 @@ with inner steps of 1, 0.5 and 0.25 fs, all stayed bounded with the temperature 
 on average over the second half, ±5-7 K, none above 304 K) and the same potential energy within its fluctuations
 (−5714 ± 21 kcal/mol at 1 fs, −5710 to −5730 ± 27-35 with MTS). These are short runs on one small system; the
 reference code gives no speed-up on the CPU (about 0.8 s of wall time per simulated fs either way), so the GPU speed-up of
-MTS, and longer stability, are still to be measured on a GPU.
+MTS, and longer stability, are still to be measured on a GPU. The ions (OpenMM 8.3.1 and 8.6.1): Li⁺, Na⁺, K⁺,
+Rb⁺, Cs⁺, F⁻, Cl⁻, Br⁻, I⁻, Mg²⁺, Ca²⁺, Zn²⁺, Sr²⁺ and Ba²⁺ (as LiF + Mg²⁺, NaCl + Ca²⁺, KBr + Zn²⁺, RbI + Sr²⁺,
+CsCl + Ba²⁺ at 0.3 M) were placed by the helper in a water box around a 5-nt strand and matched by amoeba2018's
+single-ion templates, each with its charge and the system neutral; with 8.3.1 the helper finds no Sr²⁺ / Ba²⁺
+template and the setup stops with the message above; a setup with KBr and one Ca²⁺ (8.3.1 and 8.6.1) or Sr²⁺
+(8.6.1) wrote a neutral system whose default strip mask removes every ion and water.
+
+#### Implicit solvent
+
+*Solvent: Implicit solvent* (System section) replaces the water by a continuum: no box, no barostat (an NPT
+stage is an error: run NVT), far fewer atoms, every pair of atoms interacting.
+
+**Generalized Born (Amber topology).** OpenMM's `AmberPrmtopFile` builds the model on the parm7 of an Amber build
+with the water model *none* (no water, no box: a solvated topology is an error); the run logs
+`MDATK-OpenMM system: Amber topology, generalized Born implicit solvent (GBn2 = Amber igb=8)`.
+
+| Option | Default | |
+|---|---|---|
+| *Generalized Born model* | GBn2 | GBn2 = igb=8 (GB-Neck2, Nguyen, Roe & Simmerling 2013; mbondi3 radii), OBC2 = igb=5 and OBC1 = igb=2 (Onufriev, Bashford & Case 2004; mbondi2), GBn = igb=7 (GB-Neck, Mongan et al. 2007; bondi), HCT = igb=1 (Hawkins, Cramer & Truhlar 1995/1996; mbondi). GBn2 is the model with parameters refined for nucleic acids (Nguyen et al. 2015) |
+| *Salt concentration (saltcon)* | 0.1 M | Debye-Hückel screening; κ computed as sander computes it from saltcon, 0.73 √(0.10806 · saltcon) Å⁻¹ (sander's `mdread2.F90`: 298.15 K, dielectric 78.5, scaled by 0.73), so OpenMM and Amber runs with the same saltcon agree (OpenMM's own formula differs by 0.1 %) |
+| *Solute dielectric (intdiel)* / *Solvent dielectric (extdiel)* | 1 / 78.5 | sander's defaults |
+| *Nonpolar surface-area term (ACE)* | off | OpenMM's ACE term (Schaefer, Bartels & Karplus 1998); off as sander's `gbsa=0` (Amber's `gbsa=1` is LCPO, which `AmberPrmtopFile` has from OpenMM 8.5 on only) |
+| *Non-bonded interactions* / *Cutoff* | no cutoff / 20 Å | every pair, as Amber's implicit-solvent runs; with a cutoff (`CutoffNonPeriodic`) the GB pairs are cut too and OpenMM shifts the Coulomb energy to zero at the cutoff |
+
+- **Radii.** The topology's own radii are used (the parm7's `RADII`). The planner reads the radii set from the
+  parm7's `RADIUS_SET` when the file exists, else from the Amber build (its *GB radii*, described with the Amber
+  build's Mg²⁺ models above), and warns when it is not the model's (GBn2 with mbondi2: a
+  note, the same radii for RNA); the run logs both sets and OpenMM's own note when the radii are not the model's.
+- **Nucleotide names.** OpenMM's GBn2 gives the nucleic-acid parameters (Nguyen et al. 2015) only to residues
+  named A, C, G, U, DA, DC, DG, DT; `AmberPrmtopFile` reads Amber's D end names (G5, C3) as those, not the L names
+  (LG5 …), which would get the protein parameters (the 2-bp test duplex: −435.7 instead of −220.0 kcal/mol). The
+  helper builds the system with every MDATK nucleotide name read under its standard one (and puts the names back),
+  so D and L residues get the same. sander's igb=8 has a list of D names only (`isnucat` in `egb.F90`: A, A5, A3,
+  AN … DA … G … U …), so for a topology with L residues and GBn2 the energy check does not compare EGB, and says
+  why (the planner notes it).
+- **Ions and Lennard-Jones pairs.** A dry topology's NBfix19 / 0BPh pairs, Mg²⁺ pair terms and 12-6-4 C terms stay
+  a `CustomNonbondedForce` (no cutoff, or the GB cutoff) beside the generalized Born force, which takes the charges
+  and radii: checked with an NBfix pair and a C coefficient on the dry duplex (the van der Waals energy changes by
+  the hand sum over the pairs, EGB not at all), and in MD with a cutoff.
+- **Energy check.** The sander input becomes `ntb=0, igb=<model>, cut=9999.0, rgbmax=9999.0, gbsa=0` with the
+  step's `saltcon`, `intdiel` and `extdiel`; OpenMM's terms add EGB (the GB force without the ACE term, no cutoff)
+  and are compared as the others (2.0 kcal/mol or 2e-3 relative).
+- **Restraints, outputs.** Positional and distance restraints use plain (non-periodic) distances; the energy
+  reports have no volume or density; the rst7, final and dry PDBs have no box; *Wrap into the box* does nothing
+  (a note); there is no dry, imaged production trajectory (nothing to strip or image).
+- **Cluster jobs.** Engine *openmm-gb*.
+
+**Generalized Kirkwood (AMOEBA).** OpenMM's `ForceField` reads `amoeba2018.xml` and `amoeba2018_gk.xml` into one
+force field: the second adds an `AmoebaGeneralizedKirkwoodForce` (Schnieders & Ponder 2007, with the updates of
+Corrigan et al. 2021 that the file names: solvent dielectric 78.3, the cavity term) and an
+`AmoebaWcaDispersionForce` for amoeba2018's atom types. OpenMM takes no cutoff (`NoCutoff`) and no box with it, so
+the setup does not solvate (*Solvate and add ions*, the box, the ions and the cutoffs do not apply) and drops a
+CRYST1 of the structure; waters of the structure stay as explicit AMOEBA waters (a note). Another step continues
+a generalized Kirkwood system as an AMOEBA one (its *System* data say so; a solvated system or a state with a box
+is refused).
+
+- **Force groups.** OpenMM computes the generalized Kirkwood energy in the multipoles' kernel (the induced dipoles
+  respond to the continuum): it shares their force group and is logged as `AmoebaMultipoleForce +
+  AmoebaGeneralizedKirkwoodForce`; with *Multiple time stepping* the continuum and the WCA dispersion are in the
+  slow (2 fs) group with the multipoles and van der Waals.
+- **L-RNA.** The mirror check covers the two forces: generalized Kirkwood gives each atom scalars only (charge,
+  radius, descreening scale, descreening radius, neck factor), its energy comes from the Born radii (distances) and
+  the multipoles and induced dipoles, whose mirror symmetry the multipole check guarantees; the WCA dispersion and
+  the cavity term take radii, well depths and distances. A D strand (5 nt) and its mirror image with L names have
+  energies that agree to 1.0e-9 kJ/mol and mirrored forces to 9e-9 kJ/mol/nm (OpenMM 8.3.1 and 8.6.1, mutual
+  polarisation converged to 1e-7 D), also for a distorted conformation.
+- **Checks.** The GPU check against the Reference platform applies as with water (without a box). Polarisation does
+  not converge to 1e-8 D within OpenMM's iterations with the continuum; 1e-5 (the default) and 1e-7 do.
+- **Cluster jobs.** Engine *openmm-amoeba-gk*.
+
+**What was tested here.** OpenMM 8.3.1 and 8.6.1 (pip; CPU and Reference platforms): the 2-bp duplex without water
+(`tests/data/openmm/rna_gb`: `rna_tip3p` stripped of water and ions by ParmEd 4.3, no box, mbondi3 radii) ran
+minimisations, a ramped heating, restrained NVT and a production in segments in GBn2 with 0.15 M salt through the
+generated scripts (about 45 steps per second on two CPU threads); GBn2, OBC2 and OBC1 on its parm7 give the
+generalized Born energy of OpenMM's own `implicit/*.xml` files for the same RNA (amber14 RNA.OL3) exactly, with
+salt and the ACE term; HCT and GBn, made for other radii, differ by 11.7 and 2.5 kcal/mol and the log says so; the
+same duplex under every name scheme (G, G5, LG5, RG) has the same GBn2 energy, and its mirror image under L names
+the same GB energy and mirrored forces (1e-8 kcal/mol) in GBn2, OBC2 and GBn. An L strand ran setup, minimisation,
+heating at 2 fs by multiple time stepping and a production in segments in generalized Kirkwood, keeping its names
+and hands; the analysis loader read its system PDB with the XTC frames. No GPU, no sander: the sander comparison
+was checked with sander outputs written for it.
 
 #### Adding hydrogens
 
