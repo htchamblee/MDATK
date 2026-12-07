@@ -7,7 +7,9 @@ phosphate atoms of every chain's first nucleotide and (optionally) waters and
 Rosetta's virtual residues, and writes TER records at chain changes and
 residue-number gaps.  A residue made of phosphate atoms alone (a chimera's
 PO2 bridge, a phosphate ion) is kept: tleap then names it instead of
-building the strands it joined as unconnected ones.
+building the strands it joined as unconnected ones.  Ions (residues of a
+single metal or halide atom: MG, NA, K, CL ...) are kept and listed, or
+dropped with ``strip_ions`` (the Amber build then adds only its own).
 """
 
 from __future__ import annotations
@@ -26,6 +28,12 @@ RESNAMES = {"RA": "A", "RC": "C", "RG": "G", "RU": "U", "ADE": "A", "CYT": "C", 
 # hydrogens): kept as it is (not renamed to C, which would drop the charge unnoticed) and reported, since
 # AmberTools' RNA libraries have no unit of that name
 PROTONATED_C = "CH"
+# the elements of single-atom ion residues (as mdatk.hygiene.ION_ELEMENTS) and how the log names the common ones
+ION_ELEMENTS = {"LI", "NA", "K", "RB", "CS", "MG", "CA", "SR", "BA", "MN", "FE", "CO", "NI", "CU", "ZN", "CD", "HG",
+                "PB", "AG", "AU", "PT", "TL", "AL", "CR", "V", "F", "CL", "BR", "I", "BE", "LA", "LU", "EU", "GD",
+                "TB", "YB", "SM", "IR", "OS", "RU", "RH", "PD", "Y", "SN"}
+ION_NAMES = {"MG": "Mg2+", "NA": "Na+", "K": "K+", "CL": "Cl-", "CA": "Ca2+", "ZN": "Zn2+", "MN": "Mn2+",
+             "LI": "Li+", "RB": "Rb+", "CS": "Cs+", "SR": "Sr2+", "BA": "Ba2+", "F": "F-", "BR": "Br-", "I": "I-"}
 
 
 def is_hydrogen(line):
@@ -34,6 +42,31 @@ def is_hydrogen(line):
         return element.upper() in ("H", "D")
     name = line[12:16].strip().lstrip("0123456789")
     return name.upper().startswith(("H", "D"))
+
+
+def ion_element(line):
+    """The element of an atom record for the ion test: the element columns, else the atom name without digits
+    and charge signs (Na+, CL-, MG2 ...)."""
+    element = line[76:78].strip() if len(line) >= 78 else ""
+    return (element or line[12:16].strip()).upper().strip("0123456789+-")
+
+
+def ion_residues(lines):
+    """{(chain, residue number + insertion code, residue name): element} of the residues of the first model that
+    are a single atom of a metal or halide (waters excepted): the ions."""
+    atoms = {}
+    for line in lines:
+        if line.startswith("ENDMDL"):
+            break
+        if line[:6] in ("ATOM  ", "HETATM") and line[17:20].strip().upper() not in WATERS:
+            atoms.setdefault((line[21:22], line[22:27], line[17:20].strip()), []).append(line)
+    return {key: ion_element(found[0]) for key, found in atoms.items()
+            if len(found) == 1 and ion_element(found[0]) in ION_ELEMENTS}
+
+
+def ion_summary(counts):
+    """'10 Mg2+, 52 Na+' from {element: count}, the most frequent first."""
+    return ", ".join(f"{n} {ION_NAMES.get(el, el)}" for el, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def nucleotide_keys(lines):
@@ -48,9 +81,11 @@ def nucleotide_keys(lines):
 
 
 def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rename=True,
-            drop_virtual=False):
+            drop_virtual=False, strip_ions=False):
     lines = list(lines)
     nucleotides = nucleotide_keys(lines)  # only these lose a 5'-phosphate
+    ions = ion_residues(lines)
+    kept_ions, dropped_ions = {}, {}  # element -> count
     out = []
     prev_key = None
     prev_chain = None
@@ -79,6 +114,12 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
         if drop_virtual and resname.upper() in VIRTUAL:  # dropped before the chain logic: no TER of its own
             stats["virtual"] += 1
             continue
+        ion = ions.get((line[21:22], line[22:27], resname))
+        if ion:
+            counts = dropped_ions if strip_ions else kept_ions
+            counts[ion] = counts.get(ion, 0) + 1
+            if strip_ions:  # dropped before the chain logic, as the virtual residues: no TER of its own
+                continue
         chain = line[21]
         try:
             num = int(line[22:26])
@@ -114,10 +155,15 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
     out.append("END")
     if protonated:
         stats["protonated"] = [f"{c.strip() or '_'}:{r.strip()}" for c, r in protonated]
+    if kept_ions:
+        stats["ions_kept"] = kept_ions
+    if dropped_ions:
+        stats["ions_removed"] = dropped_ions
     return out, stats
 
 
-def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rename=True, drop_virtual=False):
+def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rename=True, drop_virtual=False,
+         strip_ions=False):
     if len(argv) != 2 or argv[0] in ("-h", "--help"):
         print("usage: python3 THIS_SCRIPT INPUT.pdb OUTPUT.pdb", file=sys.stderr)
         return 2
@@ -127,7 +173,7 @@ def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rena
     except OSError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    lines, stats = prepare(raw, strip_h, strip_5p, gap_ter, strip_water, rename, drop_virtual)
+    lines, stats = prepare(raw, strip_h, strip_5p, gap_ter, strip_water, rename, drop_virtual, strip_ions)
     if not stats["atoms"]:
         # a model check that passes on up to N models writes the slots it cannot fill without atoms
         slot = next((ln[11:].strip() for ln in raw if ln.startswith("REMARK 951") and "empty slot" in ln), "")
@@ -142,6 +188,12 @@ def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rena
           f"{stats['waters']} water atoms"
           + (f", {stats['virtual']} atoms of Rosetta virtual residues" if stats.get("virtual") else ""),
           file=sys.stderr)
+    if stats.get("ions_removed"):
+        print(f"removed the ions of the input: {ion_summary(stats['ions_removed'])} (the build adds its own)",
+              file=sys.stderr)
+    if stats.get("ions_kept"):
+        print(f"kept the ions of the input: {ion_summary(stats['ions_kept'])} (tleap builds them; the ions the "
+              "build adds come on top)", file=sys.stderr)
     if stats.get("protonated"):
         where = stats["protonated"]
         print(f"WARNING: kept {len(where)} N3-protonated cytidine(s) {PROTONATED_C} (C+): "

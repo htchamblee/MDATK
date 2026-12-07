@@ -95,6 +95,11 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
   truncated octahedron with NaCl and optional Mg²⁺; mutual polarisation, 7 / 12 Å cutoffs, 1 fs (2 fs with
   multiple time stepping). L-RNA runs on the D templates, which the step checks are mirror-symmetric, and keeps
   its names in every output. See [AMOEBA (polarisable)](#amoeba-polarisable).
+- **Amber build: ions and L names.** Mg²⁺ and the extra salt can be given as a concentration (a first tleap run
+  counts the waters of the box); the planner counts the ions an input PDB already holds and warns when the build
+  adds its own on top (*Ions of the input*: keep or remove); with an L-RNA library that stores D names in its units,
+  the L residues get MDATK's L names in the topology (*L names in the topology*), so NAMD MDFF and the other steps
+  after the build know their hand. See [Ions](#amber-ions) and [L names in the topology](#l-labels).
 
 ### Also new in 0.1.3
 
@@ -1354,7 +1359,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 | **MDATK · frame check** | script calling `python3 -m mdatk frame check` (and `reframe`) | fit one body, measure the others: one frame or sampled placements; models moved into a re-fitted reference's frame when one rigid transform suffices |
 | **SimRNA** | `config.dat`, sequence, secondary-structure (pseudoknots on extra lines) and restraint files, parallel replica-exchange runs, clustering + all-atom rebuild (`clustering`, `SimRNA_trafl2pdbs … AA`) | links SimRNA's `data/` folder into every run folder |
 | **RNAMake** | script for `design_rna_scaffold` (current, `--options`) or the legacy `design_rna` (`-options`): motif-graph search, sequence optimisation, thermal-fluctuation scoring | needs `RNAMAKE`; current RNAMake has no separate builder / optimiser programs |
-| **Amber · system build** | tleap inputs (force field, water, box, ions, extra frcmod / libraries / leap commands), ParmEd inputs, helpers (PDB preparation, L-RNA naming and name check, CP library, TIP4P/2005 files) and the build script | see below |
+| **Amber · system build** | tleap inputs (force field, water, box, ions, extra frcmod / libraries / leap commands; a second input that saves the box without ions when ions are given as a concentration), ParmEd inputs, helpers (PDB preparation, L-RNA naming and name check, CP library, TIP4P/2005 files, ion counts from concentrations, L names in the topology, topology check) and the build script | see below |
 | **Amber · helix restraints** | DISANG file of the hydrogen bonds of every base pair (G–C ×3, A–U ×2, optional G·U), found by residue number and atom name in the final topology | written directly when the topology exists, otherwise by a small Python script (no ParmEd needed) the step runs |
 | **Amber · MD stages** | one mdin per stage and the run scripts | see below and [Amber MD stages](#amber-md-stages) |
 | **GROMACS · MD** | ParmEd (or acpype) conversion, RNA position restraints, mdp files, grompp / mdrun scripts | 2024+ (workstation) or 2023.3 (cluster module `GROMACS/2023.3-CUDA-11.8.0`) |
@@ -1379,7 +1384,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 below), the NBfix19 and 0BPh Lennard-Jones pair modifications applied with ParmEd (only offered with
 OL3 + CP, whose atom types their masks assume; NBfix19's values are those of Mlýnský et al., JCTC 2026, with
 their source recorded in [docs/NBFIX19.md](docs/NBFIX19.md)), SPC/E water in a 15 Å truncated octahedron, neutralising Na⁺,
-optional Mg²⁺ balanced with Cl⁻, and the stages min1 (solute restrained) → min2 → heat (Langevin from
+optional Mg²⁺ balanced with Cl⁻ (a number of ions or a concentration, see [Ions](#amber-ions)), and the stages min1 (solute restrained) → min2 → heat (Langevin from
 0 K) → NPT equilibration → NPT equilibration without positional restraints → production; the mdin files
 match the hand-written reference files line for line. Other choices: RNA force fields OL3, LJbb,
 ROC-RNA, YIL, DESRES, or *None* for a system without RNA (no RNA `leaprc` is sourced); waters TIP3P, OPC, OPC3, TIP4P-Ew, TIP3P-FB, TIP4P-D, TIP4P/2005; four Mg²⁺
@@ -1413,6 +1418,40 @@ and TIP4P/2005 helpers and before every tleap run (the dry one of a two-pass bui
 existing input PDB the planner measures the links when the plan is written. A structure from a model
 check's *Passed models* may be an empty slot (see [Model checks](#model-checks)): the script then stops
 at its first line, before any helper or tleap, with the slot's message.
+
+<a id="amber-ions"></a>**Ions.** *Ions of the input* (Solvent & ions; part of *Prepare the PDB for tleap*) decides what
+happens to the ions a PDB already holds: residues of a single metal or halide atom (MG, NA / Na+, K, CL / Cl- …, by
+element or atom name, as MDATK's PDB hygiene finds them), e.g. the Mg²⁺ and Na⁺ of a structure taken from an earlier
+simulation. *Keep* (default, as before; crystal-bound Mg²⁺ is sometimes kept on purpose): tleap builds them, the
+build's Mg²⁺ and salt come on top, and the neutralising cations count their charge (tleap neutralises the whole unit).
+*Remove*: the PDB preparation drops them before tleap and its log lists them (`removed the ions of the input: 52 Na+,
+10 Mg2+`); kept ones are listed too. When the input PDB exists, or an earlier step's data give the count (the PDB
+hygiene step's), the planner counts them and warns when the build adds Mg²⁺ or salt on top, with the Mg²⁺ in all and
+the concentration they give in the estimated box (below), e.g. *in.pdb already holds 52 Na⁺, 10 Mg²⁺; they are kept
+…, and the build adds 10 Mg²⁺ on top: about 20 Mg²⁺ in ≈24,000 waters, ≈46 mM*, and names the fix; kept ions and
+no ions added is an info.
+
+*Mg²⁺ given as* and *Extra salt given as* choose between a number (*Mg²⁺ ions*, *Extra salt pairs*, as before) and a
+concentration (*Mg²⁺ concentration*, default 10 mM; *Extra salt concentration*, default 150 mM, cation / Cl⁻ pairs
+besides the neutralising cations). tleap cannot compute, so a build with either as a concentration runs tleap twice:
+`…_tleap-box_….leap` is the final input up to and including the `solvateoct` / `solvatebox` line and saves the box
+without ions; a small standard-library helper (`…_ions_….py`) counts its waters N (residues WAT) and writes
+`…_ions_….leap` with the `addIonsRand` lines in the order of a build by numbers (neutralising cation, Mg²⁺, salt
+cation, Cl⁻: two per Mg²⁺ when balanced, one per salt pair), each count round(c × N / 55.4 M), halves up; the final
+`…_tleap_….leap` reads it with `source`. Its log (and the build's) lists the waters, the solute's charge, the ions the
+input brought, each count with its formula and the concentrations of the box. 55.4 M is the molarity of water at
+25 °C (997 g/L / 18.015 g/mol) and what OpenMM's Modeller and MDATK's OpenMM step use; the tooltip of *Extra salt
+pairs* said 55.5 M (water at 4 °C) before and now says 55.4 M too. The concentration counts the waters of the box
+before the ions replace some of them, and the build's own ions only: the input's Mg²⁺ (kept) come on top, unless
+*Count the input's Mg²⁺* is ticked, when the build adds only the difference. The second run solvates the same
+structure with the same command, box and buffer; tleap's solvation places copies of the solvent box around the
+solute and removes the overlapping waters, with no random element (only `addIonsRand` places ions at random), so it
+builds the same box (the topology check reports whether the waters left and the ions added account for the waters
+counted, as `addIonsRand` puts each ion in the place of a water). The planner shows the formula and, with an
+existing input PDB, an estimated count: ≈ waters from the solute's extent (+3 Å), the buffer and the box shape (a truncated octahedron whose inscribed sphere has the radius of
+half the largest extent plus the buffer; a box of the extents plus twice the buffer; a cube of the largest), less
+15.5 Å³ per heavy atom, 0.0334 waters per Å³ — a rough estimate (±20 %); the script counts tleap's. A build by numbers
+writes the same files as before.
 
 **L-RNA.** *Name L-nucleotides for leap* (on by default) runs MDATK's PDB tools, copied into the step
 folder, on the starting structure before tleap: residues whose sugar chirality (C1′, C3′, C4′) is L
@@ -1515,6 +1554,29 @@ merges them: no pair of a DNA atom changes by NBfix19, and 0BPh changes D- and L
 > an L-RNA one (it uses the atom types LD / LH / LE, or has nucleotide units named the L-RNA ways:
 > LA…, A0…, 0A…, with their 5′ / 3′ / N forms; D libraries of modified nucleotides such as
 > `all_modrna08.lib` do not count). A D build with, say, a ligand library is written as before.
+
+<a id="l-labels"></a>**L names in the topology.** tleap labels every residue (`%FLAG RESIDUE_LABEL`) with the name
+stored in the unit it built it from. MDATK's generated L-RNA and L-DNA libraries store L names (LA, LG5 …, LDA …),
+but some L-RNA libraries store the D names in their L units (G5, C, A … C3): the parameters are L (atom types LD / LH
+/ LE …), the labels say D, and every step after the build that reads the hand from the label (NAMD MDFF's chirality
+restraints and the fitted model it writes, MDATK's analyses) takes those residues for D. *L names in the topology*
+(L-RNA section; Automatic, Yes, No) runs a small standard-library helper (`…_labels_….py`) after tleap and ParmEd: it
+reads the PDB tleap read (where MDATK's naming named the L residues), matches its residues to the topology's in order
+(tleap keeps the PDB's order; waters and ions come after) and gives every residue the PDB names L and the topology
+labels otherwise MDATK's L name: L + base + the terminal suffix of the label (G5 → LG5, C → LC, C3 → LC3; also the
+A0 / G05 units of older libraries), LD + base for L-DNA. Only the 4-character fields of `RESIDUE_LABEL` change, in
+place (the topology keeps its name); the helper checks that no other line changes, and stops the script, leaving the
+topology as it was, when the residues do not match (fewer topology residues, or a nucleotide whose base differs).
+ParmEd cannot do it: its `change` action takes CHARGE, MASS, RADII, SCREEN, ATOM_NAME, AMBER_ATOM_TYPE / ATOM_TYPE,
+ATOM_TYPE_INDEX, ATOMIC_NUMBER and TREE_CHAIN_CLASSIFICATION only (ParmEd 4.3.1, `parmed/tools/actions.py`), and no
+action renames residues. In a two-pass build the dry topology is relabelled too, before ambpdb, so ambpdb writes L
+names and the second tleap reads them (without it, the L residues reach the second tleap under D names, and tleap
+builds them from the D units). *Automatic* is *Yes* with your own L-RNA files (the same L-RNA set-ups that get the name
+check above) and *No* otherwise: the generated libraries write L names already, and a D build has none. For implicit
+solvent, the relabelled residues are then treated as those of the generated libraries: sander's igb=8 gives its
+nucleic-acid GB parameters to D names only, and the OpenMM step reads MDATK's names under their standard ones (see
+[Implicit solvent](#implicit-solvent)). The topology check reports every nucleotide whose label tells another hand
+than its sugar geometry.
 
 The optional
 **two-pass build** (L-RNA naming → dry tleap → ParmEd → ambpdb, keeping the dry topology's residue
@@ -1637,6 +1699,12 @@ the published σ/ε in `[ nonbond_params ]` (checked by the opt-in integration t
   - with the generated L-RNA library, the number of topology residues carrying LD / LH / LE differs from
     the number of L residues in the PDB that the final tleap read: D units were loaded for L residues,
     and the L strand would be simulated as D.
+
+  It also reports, without stopping: the waters and every ion of the box with the concentration it gives (count ×
+  55.4 M / waters); every nucleotide whose residue label tells another hand than its sugar geometry (measured on
+  the build's coordinates as NAMD MDFF measures it), with the fix (*L names in the topology*); and, for ions by
+  concentration, the Mg²⁺ count the script computed (the check's *fewer Mg²⁺ than requested*) and whether the waters
+  left and the ions added account for the waters counted in the box.
 
   The report is written to `…_check_….log`. It reads the stored coefficients, so it also catches a
   misspelt mask or a later `addLJType` that reset a pair.
@@ -3437,8 +3505,11 @@ VMD and writes its own restraints:
     −35.0°, +40.0°, +38.3° and +33.3° for D residues, and the mirror image (opposite signs) for L
     residues.
   - Each residue's hand comes from its name (LA/LC/LG/LU and terminal forms, CCD 0A…) and must
-    agree with its coordinates. Some L-RNA libraries write D names (G5, C3 …) into their units; for
-    such a topology, list the L residues under *L residues* (topology numbers, e.g. `45-73`). Every
+    agree with its coordinates. Some L-RNA libraries write D names (G5, C3 …) into their units; the
+    Amber build's *L names in the topology* (Automatic with own L-RNA files, see [L names in the
+    topology](#l-labels)) gives such residues MDATK's L names, and the step then needs nothing more (the
+    planner says so). For a topology built otherwise, list the L residues under *L residues* (topology
+    numbers, e.g. `45-73`); the planner suggests both when the names and the geometry disagree. Every
     other nucleotide is then D, and the geometry must still agree with the declaration. A residue
     named D whose sugar is L, or the reverse, stops the run. So does any clearly defined sugar centre
     of the other hand, even in a residue whose overall geometry is ambiguous: its restraint would

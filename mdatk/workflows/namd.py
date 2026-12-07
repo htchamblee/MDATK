@@ -224,7 +224,9 @@ class NamdMDFFTool(Tool):
                    "Topology residue numbers of the L residues, e.g. 45-73 - for topologies whose residue names "
                    "do not tell the hand (an L-RNA library that writes D names). Every other nucleotide is then D, "
                    "and each residue's sugar geometry must agree, or the run stops. Empty: the hand comes from the "
-                   "residue names (LA, LG5 ...).", placeholder="45-73"),
+                   "residue names (LA, LG5 ...). Not needed for a topology of MDATK's Amber build with 'L names in "
+                   "the topology' (Automatic with own L-RNA files), which gives the L residues L names.",
+                   placeholder="45-73"),
             Option("sequence", "Sequence", "multiline", "",
                    "For a typed secondary structure: RNA sequence in topology order, chains separated by spaces.",
                    placeholder="GGGCAC GUGCCC"),
@@ -561,6 +563,11 @@ class NamdMDFFTool(Tool):
             _namd_mdff.parse_residues(s["l_residues"])
         except _namd_mdff.PrepError as exc:
             out.append(Issue("error", f"L residues: {exc}", ("l_residues",)))
+        if data.get("l_labels"):
+            out.append(Issue("info", "the Amber build gives the L residues MDATK's L names in the topology ('L names in "
+                                     "the topology'): the hand comes from the residue names, 'L residues' is not "
+                                     "needed" + ("; the residues listed there replace the names, and the geometry must "
+                                                 "still agree" if s["l_residues"].strip() else ""), ("l_residues",)))
         if data.get("c4"):
             out.append(Issue("error", "the topology carries 12-6-4 C4 terms (Li & Merz 12-6-4 Mg²⁺); NAMD cannot apply "
                                       "them. Build with the 12-6, microMg or nanoMg model for NAMD.", ("input:topology",)))
@@ -847,6 +854,12 @@ class NamdMDFFTool(Tool):
                     _lines, bad, _more = _namd_mdff.chirality_lines(top, xyz, 1.0, D_IMPROPERS,
                                                                     set(declared) if declared is not None else None)
                     problems += bad
+                    if declared is None and any("is named as D but its sugar has L geometry" in p for p in bad):
+                        notes.append(Issue("info", "the topology labels L residues with D names (an L-RNA library "
+                                                   "that stores D names in its units): build it with the Amber "
+                                                   "build's 'L names in the topology' (Automatic gives them with own "
+                                                   "L-RNA files), or list the L residues under 'L residues'",
+                                           ("l_residues", "input:topology")))
                 if cfg["ssdihedrals"]["enabled"]:
                     problems += _namd_mdff.ss_dihedral_lines(top, xyz, cfg["ssdihedrals"]["residues"], 1.0)[1]
             if cfg.get("extra_bonds") or cfg["positional"].get("residues"):

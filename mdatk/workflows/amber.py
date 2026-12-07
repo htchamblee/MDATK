@@ -29,8 +29,10 @@ from .schema import ANY, GeneratedFile, Issue, Option, Port, Section
 from .scripts import cp_retype as _cp_retype
 from .scripts import embed
 from .scripts import helix_dist as _helix_dist
+from .scripts import amber_ions as _amber_ions
 from .scripts import prep_pdb as _prep_pdb
 from .scripts import tip4p2005 as _tip4p2005
+from .scripts import lrna_labels as _lrna_labels
 from .scripts import lrna_lib as _lrna_lib
 from .scripts import lrna_names as _lrna_names
 from .scripts import topcheck as _topcheck
@@ -475,16 +477,51 @@ class AmberBuildTool(Tool):
             Option("cation", "Cation", "radio", "Na+", "Monovalent cation for neutralisation and salt.",
                    choices=[("Na+", "Na⁺"), ("K+", "K⁺")],
                    requires={"water": SOLVATED}),
+            Option("mg_mode", "Mg²⁺ given as", "radio", "number",
+                   "Number: the Mg²⁺ ions below. Concentration: the build script solvates the structure once "
+                   "without ions, counts the waters N tleap put into the box and adds round(c × N / 55.4 M) Mg²⁺ "
+                   "(55.4 M: water at 25 °C, as the OpenMM step counts salt) in a second tleap run that builds the "
+                   "same box (tleap's solvation has no random element; only the ion positions are random). The "
+                   "waters, counts and concentrations go into the build log.",
+                   choices=[("number", "Number of ions"), ("concentration", "Concentration")],
+                   requires={"water": SOLVATED}),
             Option("mg_count", "Mg²⁺ ions", "int", 0, "Number of Mg²⁺ ions (residue MG) added at random "
                    "positions.", minimum=0, maximum=10000,
-                   requires={"water": SOLVATED}),
+                   requires={"water": SOLVATED, "mg_mode": "number"}),
+            Option("mg_conc", "Mg²⁺ concentration", "float", 10.0,
+                   "Mg²⁺ (residue MG) per volume of water: round(c × waters / 55.4 M) ions, the waters counted in "
+                   "the box tleap builds. 10 mM is about 4 Mg²⁺ per 24,000 waters.", minimum=0.0, maximum=2000.0,
+                   step=1.0, digits=2, unit="mM", requires={"water": SOLVATED, "mg_mode": "concentration"}),
+            Option("mg_conc_input", "Count the input's Mg²⁺", "bool", False,
+                   "Off: the concentration counts the Mg²⁺ the build adds (the input's, kept under 'Ions of the "
+                   "input', come on top; the planner and the build log name them). On: the Mg²⁺ the input brings "
+                   "count towards it, and the build adds only the difference.",
+                   requires={"water": SOLVATED, "mg_mode": "concentration"}),
             Option("mg_balance", "Balance Mg²⁺ with Cl⁻", "bool", True,
                    "Add two Cl⁻ per Mg²⁺ so the box stays neutral.",
                    requires={"water": SOLVATED}),
-            Option("salt_pairs", "Extra salt pairs", "int", 0,
-                   "Additional cation/Cl⁻ pairs (≈ concentration [M] × number of waters / 55.5).",
-                   minimum=0, maximum=100000,
+            Option("salt_mode", "Extra salt given as", "radio", "number",
+                   "Number: the cation / Cl⁻ pairs below. Concentration: round(c × waters / 55.4 M) pairs, the "
+                   "waters counted as for Mg²⁺ (a second tleap run builds the same box). The neutralising cations "
+                   "are not part of it.",
+                   choices=[("number", "Number of pairs"), ("concentration", "Concentration")],
                    requires={"water": SOLVATED}),
+            Option("salt_pairs", "Extra salt pairs", "int", 0,
+                   "Additional cation/Cl⁻ pairs (≈ concentration [M] × number of waters / 55.4; or give the salt "
+                   "as a concentration).",
+                   minimum=0, maximum=100000,
+                   requires={"water": SOLVATED, "salt_mode": "number"}),
+            Option("salt_conc", "Extra salt concentration", "float", 150.0,
+                   "Cation / Cl⁻ pairs per volume of water: round(c × waters / 55.4 M) pairs, besides the "
+                   "neutralising cations.", minimum=0.0, maximum=5000.0, step=10.0, digits=1, unit="mM",
+                   requires={"water": SOLVATED, "salt_mode": "concentration"}),
+            Option("input_ions", "Ions of the input", "radio", "keep",
+                   "Ions already in the input PDB (residues of one metal or halide atom: MG, NA, K, CL ...; e.g. "
+                   "a structure taken from an earlier simulation). Keep (as before): tleap builds them, and the "
+                   "Mg²⁺ and salt of the build come on top (neutralisation counts their charge); crystal-bound "
+                   "Mg²⁺ is sometimes kept on purpose. Remove: the PDB preparation drops them before tleap and "
+                   "lists them in its log. The planner counts them when the input PDB exists.",
+                   choices=[("keep", "Keep"), ("remove", "Remove")], requires={"prep": True}),
             Option("mg_model", "Mg²⁺ Lennard-Jones model", "radio", "126",
                    "12-6: the Li & Merz parameters loaded with the water model. 12-6-4 (Li & Merz): "
                    "loads frcmod.ions234lm_1264_<water> and adds the C4 terms with ParmEd add12_6_4 "
@@ -580,6 +617,16 @@ class AmberBuildTool(Tool):
                    "and LE (O4') as OS, LH (O2' / terminal OH) as OH; write TYPE:REFERENCE for other "
                    "types or another twin, e.g. 'LD LH LE LX:OS'.",
                    requires={"lrna_fixes": True}),
+            Option("lrna_labels", "L names in the topology", "radio", "auto",
+                   "Some L-RNA libraries store D names in their units (G5, C ... C3), so tleap labels the L "
+                   "residues with D names: their parameters are L, but every later step that reads the hand from "
+                   "the label (NAMD MDFF, its fitted model, MDATK's analyses) takes them for D. Yes: after tleap and "
+                   "ParmEd a small helper gives every residue that the PDB read by tleap names L and the topology "
+                   "labels otherwise MDATK's L name (LG5, LC, LC3 ...; L-DNA LDA ...): only %FLAG RESIDUE_LABEL "
+                   "changes, never atoms, types or parameters (ParmEd's 'change' cannot set residue labels). In a "
+                   "two-pass build the dry topology too, before ambpdb. Automatic: Yes with your own L-RNA files "
+                   "(the generated libraries write L names already).",
+                   choices=[("auto", "Automatic"), ("yes", "Yes"), ("no", "No")]),
             Option("two_pass", "Two-pass build", "bool", False,
                    "L-RNA naming -> dry tleap -> ParmEd -> ambpdb -> solvated tleap -> ParmEd. The ambpdb "
                    "PDB keeps the dry topology's residue names (Amber terminal names are re-applied)."),
@@ -621,6 +668,29 @@ class AmberBuildTool(Tool):
         if own:
             return own[-1].lower()
         return LEAP_DEFAULT_PBRADII if s.get("pbradii", "default") == "default" else s["pbradii"]
+
+    @staticmethod
+    def _adds_mg(s) -> bool:
+        """Whether the build adds Mg2+ (a number, or a concentration above 0)."""
+        return bool(s["mg_conc"] > 0 if s.get("mg_mode") == "concentration" else s["mg_count"])
+
+    @staticmethod
+    def _adds_salt(s) -> bool:
+        """Whether the build adds extra cation / Cl- pairs."""
+        return bool(s["salt_conc"] > 0 if s.get("salt_mode") == "concentration" else s["salt_pairs"])
+
+    def _by_concentration(self, s) -> bool:
+        """Whether the ion counts come from the waters of the box (two tleap runs)."""
+        return self._solvated(s) and "concentration" in (s.get("mg_mode"), s.get("salt_mode"))
+
+    def relabels(self, s, ctx) -> bool:
+        """Whether the build gives the L residues MDATK's L names in the topology ('L names in the topology': Yes,
+        or Automatic with own L-RNA files)."""
+        choice = s.get("lrna_labels", "auto")
+        if choice != "auto":
+            return choice == "yes"
+        return bool(s["lrna"] and s["rna_ff"] != NO_RNA and not self.lrna_generated(s, ctx)
+                    and self._lrna_setup(s, ctx))
 
     @staticmethod
     def _lj_mods(s) -> bool:
@@ -666,9 +736,9 @@ class AmberBuildTool(Tool):
                                 "yil": ["yil"], "shaw": ["shaw"]}.get(s["rna_ff"], [])
         if self._solvated(s):
             out.append("water_" + s["water"])
-            if s["neutralize"] or s["salt_pairs"] or (s["mg_balance"] and s["mg_count"]):
+            if s["neutralize"] or self._adds_salt(s) or (s["mg_balance"] and self._adds_mg(s)):
                 out.append("ions_jc")
-            if s["mg_count"] and s["mg_model"] == "126":
+            if self._adds_mg(s) and s["mg_model"] == "126":
                 out.append("ions_lm126")
             elif s["mg_model"] == "1264":
                 out.append("ions_lm1264")
@@ -696,6 +766,10 @@ class AmberBuildTool(Tool):
             parts.append("+".join(mods))
         if self._solvated(s) and s["mg_model"] != "126":
             parts.append(mg_params.MODELS.get(s["mg_model"], "12-6-4 Mg"))
+        if self._solvated(s) and s.get("mg_mode") == "concentration":
+            parts.append(f"Mg²⁺ {s['mg_conc']:g} mM")
+        if self._solvated(s) and s.get("salt_mode") == "concentration":
+            parts.append(f"salt {s['salt_conc']:g} mM")
         if s["two_pass"]:
             parts.append("two-pass")
         if s["lrna"] and s["lrna_ranges"].strip():
@@ -760,17 +834,17 @@ class AmberBuildTool(Tool):
         out.append(Issue("info", "TIP4P/2005 (Abascal & Vega 2005): AmberTools has no files for it; the build "
                                  "script derives frcmod.tip4p2005 and tip4p2005box.off from the TIP4P-Ew files "
                                  "(residue WAT, extra point at 0.1546 Å)", ("water",)))
-        cations = s["neutralize"] or s["salt_pairs"]
+        cations = s["neutralize"] or self._adds_salt(s)
         if cations:
             out.append(Issue("warning", f"no {s['cation']} parameters exist for TIP4P/2005; leaprc.water.tip4pew "
                                         "loads the TIP4P-Ew (Joung-Cheatham) ones", ("cation", "water")))
-        has_cl = bool(s["mg_balance"] and s["mg_count"] or s["salt_pairs"])
+        has_cl = bool(s["mg_balance"] and self._adds_mg(s) or self._adds_salt(s))
         if s["mg_model"] in mg_params.MODELS:
             if has_cl:
                 out.append(Issue("info", "Cl⁻ gets the authors' TIP4P/2005 parameters (Grotz & Schwierz 2022, "
                                          "Table 2) together with the Mg²⁺ set", ("water",)))
         else:
-            if s["mg_count"]:
+            if self._adds_mg(s):
                 out.append(Issue("warning", "with TIP4P/2005 the 12-6 Mg²⁺ comes from the TIP4P-Ew Li & Merz "
                                             "set; microMg / nanoMg were optimised for TIP4P/2005",
                                  ("mg_model", "water")))
@@ -1211,7 +1285,7 @@ class AmberBuildTool(Tool):
             if s["mg_model"] == "1264" and not WATERS[s["water"]][4]:
                 out.append(Issue("error", f"AmberTools has no 12-6-4 ion parameters for "
                                           f"{WATERS[s['water']][0]}", ("mg_model", "water")))
-            if s["mg_model"] == "1264" and s["mg_count"] == 0:
+            if s["mg_model"] == "1264" and not self._adds_mg(s):
                 out.append(Issue("warning", "12-6-4 is selected but no Mg²⁺ is added; it only matters "
                                             "when the input already contains MG ions",
                                  ("mg_model", "mg_count")))
@@ -1220,7 +1294,7 @@ class AmberBuildTool(Tool):
             if s["buffer"] < 10.0:
                 out.append(Issue("warning", "a buffer below 10 Å can let periodic images of the RNA "
                                             "interact", ("buffer",)))
-            if not s["neutralize"] and s["mg_count"] and not s["mg_balance"]:
+            if not s["neutralize"] and self._adds_mg(s) and not s["mg_balance"]:
                 out.append(Issue("warning", "the box is not neutralised and Mg²⁺ is not balanced: "
                                             "PME will use a net-charge background", ("neutralize",)))
         if s["two_pass"]:
@@ -1228,8 +1302,10 @@ class AmberBuildTool(Tool):
                                      "same topology; the two-pass build is kept for set-ups that need the "
                                      "dry intermediate files", ("two_pass",)))
         out += self._check_lrna(s, ctx)
+        out += self._check_labels(s, ctx)
         out += self._check_dna(s, ctx)
         out += self._check_protonated(s, ctx)
+        out += self._check_ions(s, ctx)
         if s["link_check"] != "off" and s["link_fail"] < s["link_max"]:
             out.append(Issue("error", "the O3′–P break length must not be below the longest unstrained link",
                              ("link_fail", "link_max")))
@@ -1329,7 +1405,7 @@ class AmberBuildTool(Tool):
             out.append(Issue("error", f"no published {name} parameters for {wlabel} (available: "
                                       f"{', '.join(have)})", ("mg_model", "water")))
             return out
-        if s["mg_count"] == 0:
+        if not self._adds_mg(s):
             out.append(Issue("warning", f"{name} is selected but no Mg²⁺ is added; it only matters when "
                                         "the input already contains MG ions", ("mg_model", "mg_count")))
         if s["rna_ff"] not in ("ol3", "ol3cp", NO_RNA):
@@ -1351,7 +1427,7 @@ class AmberBuildTool(Tool):
                                            "those extra lines can be removed" if dup else ""),
                              ("parmed_extra",)))
         p = mg_params.get_set(model, water)
-        has_cl = bool(s["mg_balance"] and s["mg_count"] or s["salt_pairs"])
+        has_cl = bool(s["mg_balance"] and self._adds_mg(s) or self._adds_salt(s))
         if s["mg_cl_pair"] and has_cl:
             out.append(Issue("info", f"{name} for {wlabel} was optimised with the {p.chloride} Cl⁻ model; "
                                      "the Mg²⁺-Cl⁻ pair term is applied, other Cl⁻ interactions use Amber's "
@@ -1403,6 +1479,166 @@ class AmberBuildTool(Tool):
                                  "conversion keeps them as [ nonbond_params ]", ("mg_model",)))
         return out
 
+    def input_ions(self, s, ctx) -> Tuple[Optional[Dict[str, int]], int]:
+        """({element: count} of the ions in the input PDB (None: not known), their number); from the existing
+        input PDB as the PDB preparation finds them (single-atom residues of a metal or halide), else the count an
+        earlier step's data give (the PDB hygiene step's)."""
+        path = ctx.existing("structure")
+        if path:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    found = _prep_pdb.ion_residues(fh.read().splitlines())
+            except OSError:
+                return None, 0
+            counts: Dict[str, int] = {}
+            for element in found.values():
+                counts[element] = counts.get(element, 0) + 1
+            return counts, len(found)
+        n_ions = ctx.data("structure").get("ions")
+        return (None, int(n_ions)) if isinstance(n_ions, int) and n_ions > 0 else (None, 0)
+
+    def box_estimate(self, s, ctx) -> Optional[Tuple[int, float]]:
+        """(waters, largest extent of the solute in Å) that tleap's box should roughly hold, from an existing input
+        PDB as the preparation leaves it, the box shape and the buffer: a truncated octahedron whose inscribed
+        sphere has the radius of half the largest extent (with 1.5 Å vdW) plus the buffer, a rectangular box of the
+        extents plus twice the buffer, a cube of the largest; less 15.5 Å³ per solute heavy atom; 0.0334 waters per
+        Å³.  A rough estimate (±20 %): the script counts the real waters."""
+        path = ctx.existing("structure")
+        if not path or not self._solvated(s):
+            return None
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            return None
+        if s["prep"]:
+            lines = _prep_pdb.prepare(lines, True, s["strip_5p"], s["gap_ter"], s["strip_water"], True,
+                                      s["drop_virtual"], s.get("input_ions") == "remove")[0]
+        xyz = []
+        for ln in lines:
+            if ln.startswith(("ATOM  ", "HETATM")) and not _prep_pdb.is_hydrogen(ln):
+                try:
+                    xyz.append((float(ln[30:38]), float(ln[38:46]), float(ln[46:54])))
+                except ValueError:
+                    continue
+        if not xyz:
+            return None
+        ext = [max(p[k] for p in xyz) - min(p[k] for p in xyz) + 3.0 for k in range(3)]
+        b = s["buffer"]
+        if s["box"] == "oct":
+            r = max(ext) / 2.0 + b
+            volume = (4.0 * r / 3.0 ** 0.5) ** 3 / 2.0
+        elif s["box"] == "rect":
+            volume = (ext[0] + 2 * b) * (ext[1] + 2 * b) * (ext[2] + 2 * b)
+        else:
+            volume = (max(ext) + 2 * b) ** 3
+        waters = max(0.0, (volume - 15.5 * len(xyz)) * 0.0334)
+        return int(round(waters, -2 if waters >= 1000 else -1)), max(ext) - 3.0
+
+    def _check_ions(self, s, ctx) -> List[Issue]:
+        """The ions already in the input (kept or removed), and the counts of a build by concentration."""
+        out: List[Issue] = []
+        solvated = self._solvated(s)
+        est = self.box_estimate(s, ctx)
+        waters = est[0] if est else 0
+        mg_build = 0
+        if solvated and self._by_concentration(s):
+            how = (f"; for the ≈{waters:,} waters estimated for this box (the input's largest extent {est[1]:.0f} Å, "
+                   f"{s['buffer']:g} Å buffer; a rough estimate, the script counts tleap's)" if est else "")
+            parts = []
+            if s["mg_mode"] == "concentration":
+                mg_build = _amber_ions.from_concentration(s["mg_conc"], waters) if est else 0
+                parts.append(f"round({s['mg_conc']:g} mM × N / 55.4 M) Mg²⁺"
+                             + (" with two Cl⁻ each" if s["mg_balance"] else "")
+                             + (f" (≈{mg_build})" if est else ""))
+            if s["salt_mode"] == "concentration":
+                pairs = _amber_ions.from_concentration(s["salt_conc"], waters) if est else 0
+                parts.append(f"round({s['salt_conc']:g} mM × N / 55.4 M) {s['cation'][:-1]}⁺ / Cl⁻ pairs"
+                             + (f" (≈{pairs})" if est else ""))
+            out.append(Issue("info", "ions by concentration: the script solvates the structure once without ions "
+                                     "and counts the N waters tleap put into the box, then a second tleap run builds "
+                                     f"the same box and adds {' and '.join(parts)}{how}; the build log lists the "
+                                     "waters, the counts and the concentrations",
+                             tuple(k for k, on in (("mg_conc", s["mg_mode"] == "concentration"),
+                                                   ("salt_conc", s["salt_mode"] == "concentration")) if on)))
+        elif solvated:
+            mg_build = s["mg_count"]
+        counts, total = self.input_ions(s, ctx)
+        if not total:
+            return out
+        path = ctx.existing("structure")
+        name = os.path.basename(path) if path else "the structure from the earlier step"
+        held = (_prep_pdb.ion_summary(counts).replace("2+", "²⁺").replace("+", "⁺").replace("-", "⁻")
+                if counts else f"{total} ion(s)")
+        if s["prep"] and s.get("input_ions") == "remove":
+            out.append(Issue("info", f"{name} holds {held}: the PDB preparation removes them before tleap "
+                                     "('Ions of the input': Remove) and lists them in its log", ("input_ions",)))
+            return out
+        kept = ("they are kept ('Ions of the input': Keep)" if s["prep"] else
+                "they stay: the PDB is used as is ('Prepare the PDB for tleap' is off)")
+        adds_mg = solvated and self._adds_mg(s)
+        adds_salt = solvated and self._adds_salt(s)
+        if not (adds_mg or adds_salt):
+            what = (f"the neutralising {s['cation'][:-1]}⁺ count their charge" if solvated and s["neutralize"] else
+                    "the build adds no ions")
+            out.append(Issue("info", f"{name} holds {held}: {kept}, and {what}", ("input_ions",)))
+            return out
+        in_mg = (counts or {}).get("MG", 0)
+        by_conc = s["mg_mode"] == "concentration"
+        added = []
+        if adds_mg:
+            added.append(f"Mg²⁺ for {s['mg_conc']:g} mM" + (f" (≈{mg_build})" if est else "") if by_conc else
+                         f"{s['mg_count']} Mg²⁺")
+        if adds_salt:
+            added.append(f"{s['cation'][:-1]}⁺ / Cl⁻ pairs")
+        total_mg = max(mg_build, in_mg) if by_conc and s["mg_conc_input"] else in_mg + mg_build
+        conc = ""
+        if waters and in_mg and adds_mg:
+            conc = (f": about {total_mg} Mg²⁺ in ≈{waters:,} waters, ≈{total_mg * 55.4 / waters * 1000:.0f} mM "
+                    f"(the input's alone ≈{in_mg * 55.4 / waters * 1000:.0f} mM; concentration = count × 55.4 M / "
+                    "waters)")
+        elif waters and counts:
+            conc = (" (the input's ions in ≈{:,} waters: ".format(waters)
+                    + ", ".join(f"{n} {el} ≈{n * 55.4 / waters * 1000:.0f} mM" for el, n in sorted(counts.items()))
+                    + ")")
+        if s["mg_mode"] == "concentration" and adds_mg:
+            keep_fix = ("'Count the input's Mg²⁺' is on: the build adds only the difference" if s["mg_conc_input"]
+                        else "tick 'Count the input's Mg²⁺' to have them count towards the concentration")
+        elif in_mg and adds_mg:
+            keep_fix = (f"lower 'Mg²⁺ ions' to {s['mg_count'] - in_mg} to have {s['mg_count']} in all"
+                        if s["mg_count"] > in_mg else
+                        f"set 'Mg²⁺ ions' to 0 (the input brings {in_mg} already)")
+        else:
+            keep_fix = "lower the build's ions accordingly"
+        fix = ("set 'Ions of the input' to Remove to have only the build's ions, or, to keep the input's (e.g. "
+               f"crystal-bound Mg²⁺), {keep_fix}") if s["prep"] else             "tick 'Prepare the PDB for tleap' and set 'Ions of the input' to Remove to have only the build's ions"
+        level = "info" if (s["mg_mode"] == "concentration" and s["mg_conc_input"] and not adds_salt) else "warning"
+        out.append(Issue(level, f"{name} already holds {held}; {kept}, and the build adds {' and '.join(added)} on "
+                                f"top{conc}. {fix[0].upper() + fix[1:]}",
+                         ("input_ions", "mg_count", "mg_conc", "prep")))
+        return out
+
+    def _check_labels(self, s, ctx) -> List[Issue]:
+        """'L names in the topology'."""
+        choice = s.get("lrna_labels", "auto")
+        if self.relabels(s, ctx):
+            if self.lrna_generated(s, ctx):
+                return [Issue("info", "the generated L-RNA library writes L names itself: the helper after tleap "
+                                      "only confirms them", ("lrna_labels",))]
+            return [Issue("info", "after tleap" + (" and ParmEd" if self._wet_parmed(s) else "") + ", the L residues "
+                                  "the topology labels with D names (an L-RNA library that stores D names in its "
+                                  "units, e.g. G5 / C / C3) get MDATK's L names (LG5 / LC / LC3; L-DNA LDA ...): only "
+                                  "the residue labels change, so later steps (NAMD MDFF, MDATK's analyses) read their "
+                                  "hand from the topology"
+                                  + ("; in the two-pass build the dry topology too, before ambpdb, so that the second "
+                                     "tleap reads L names" if s["two_pass"] else ""), ("lrna_labels",))]
+        if choice == "no" and s["lrna"] and not self.lrna_generated(s, ctx) and self._lrna_setup(s, ctx):
+            return [Issue("info", "the topology keeps the residue labels of your L-RNA library; if its units store D "
+                                  "names, later steps take the L residues for D (NAMD MDFF: list them under 'L "
+                                  "residues'); the topology check reports labels whose hand disagrees with the sugar "
+                                  "geometry", ("lrna_labels",))]
+        return []
+
     def output_values(self, s, ctx):
         s = self._effective(s)
         nres = None
@@ -1416,6 +1652,8 @@ class AmberBuildTool(Tool):
                 "forcefield": s["rna_ff"], "water": s["water"],
                 "four_site_water": s["water"] in FOUR_SITE_WATERS,
                 "box_shape": s["box"] if self._solvated(s) else "", "pbradii": self.pbradii(s)}
+        if self.relabels(s, ctx):
+            data["l_labels"] = True  # the L residues carry MDATK's L names in the topology
         out = {"topology": PortValue([ctx.from_own(self._final_topology(s, ctx))], "parm7", dict(data)),
                "coordinates": PortValue([ctx.own("tleap", "rst7")], "rst7", dict(data, velocities=False))}
         if s["save_pdb"]:
@@ -1429,7 +1667,9 @@ class AmberBuildTool(Tool):
         return out
 
     # files ------------------------------------------------------------
-    def _leap(self, s, ctx, title, pdb_in, stem, wet, save_pdb) -> str:
+    def _leap(self, s, ctx, title, pdb_in, stem, wet, save_pdb, box_only=False) -> str:
+        """A tleap input.  ``box_only``: the solvated box without ions, saved to count its waters (a build by
+        concentration); the final input then reads the ion lines the script writes from that count."""
         lines = [f"# {title}", f"# written by {PROJECT_ABBREV} {__version__}"]
         if s["rna_ff"] != NO_RNA:
             lines.append(f"source {FORCE_FIELDS[s['rna_ff']][1]}")
@@ -1481,17 +1721,23 @@ class AmberBuildTool(Tool):
             else:
                 lines.append(f"solvatebox mol {box} {buf} iso")
             lines.append("")
-            ions = []
-            if s["neutralize"]:
-                ions.append(f"addIonsRand mol {s['cation']} 0")
-            if s["mg_count"]:
-                ions.append(f"addIonsRand mol MG {s['mg_count']}")
-            n_cl = (2 * s["mg_count"] if s["mg_balance"] else 0) + s["salt_pairs"]
-            if s["salt_pairs"]:
-                ions.append(f"addIonsRand mol {s['cation']} {s['salt_pairs']}")
-            if n_cl:
-                ions.append(f"addIonsRand mol Cl- {n_cl}")
-            lines += ions
+            if box_only:
+                return "\n".join(lines + [f"saveamberparm mol {stem}.parm7 {stem}.rst7", "quit"]) + "\n"
+            if self._by_concentration(s):
+                lines += ["# the ions, counted by the build script from the waters of the same box (saved without",
+                          f"# ions by {ctx.name('tleap-box', 'leap')})", f"source {self._ions_leap(ctx)}"]
+            else:
+                ions = []
+                if s["neutralize"]:
+                    ions.append(f"addIonsRand mol {s['cation']} 0")
+                if s["mg_count"]:
+                    ions.append(f"addIonsRand mol MG {s['mg_count']}")
+                n_cl = (2 * s["mg_count"] if s["mg_balance"] else 0) + s["salt_pairs"]
+                if s["salt_pairs"]:
+                    ions.append(f"addIonsRand mol {s['cation']} {s['salt_pairs']}")
+                if n_cl:
+                    ions.append(f"addIonsRand mol Cl- {n_cl}")
+                lines += ions
             lines.append("")
         lines.append("check mol")
         lines.append(f"saveamberparm mol {stem}.parm7 {stem}.rst7")
@@ -1503,6 +1749,10 @@ class AmberBuildTool(Tool):
     @staticmethod
     def _mg_frcmod(ctx) -> str:
         return ctx.name("mg", "frcmod")
+
+    @staticmethod
+    def _ions_leap(ctx) -> str:
+        return ctx.name("ions", "leap")
 
     def _parmed(self, s, title, out_parm, wet, ctx=None) -> str:
         lines = ["#", f"# {title}", f"# ParmEd input written by {PROJECT_ABBREV} {__version__}"]
@@ -1686,14 +1936,16 @@ class AmberBuildTool(Tool):
         del sh[helpers_at:]
         if s["prep"]:
             prep_py, prep_pdb = n("prep", "py"), n("prep", "pdb")
+            strip_ions = ", strip_ions=True" if s.get("input_ions") == "remove" else ""
             files.append(GeneratedFile(prep_py, embed(
                 _prep_pdb, {}, "main(sys.argv[1:], strip_h=True, strip_5p=%r, gap_ter=%r, "
-                "strip_water=%r, drop_virtual=%r)" % (s["strip_5p"], s["gap_ter"], s["strip_water"],
-                                                      s["drop_virtual"]),
+                "strip_water=%r, drop_virtual=%r%s)" % (s["strip_5p"], s["gap_ter"], s["strip_water"],
+                                                        s["drop_virtual"], strip_ions),
                 f"Prepare an RNA PDB for tleap - written by {PROJECT_ABBREV} {__version__}.\n\n"
                 "Usage: python3 THIS_SCRIPT INPUT.pdb OUTPUT.pdb"), "helper",
                 "cleans the starting PDB for tleap"))
-            sh += ["# Prepare the starting structure for tleap (hydrogens, 5'-phosphates, TER records)",
+            sh += ["# Prepare the starting structure for tleap (hydrogens, 5'-phosphates, TER records"
+                   + (", the input's ions)" if strip_ions else ")"),
                    f"python3 {prep_py} {shell_quote(pdb_in)} {prep_pdb}", ""]
             pdb_in = prep_pdb
         if s["lrna"]:
@@ -1719,6 +1971,23 @@ class AmberBuildTool(Tool):
             sh += self._link_check(s, ctx, files, pdb_in) + helpers
         else:
             sh[helpers_at:helpers_at] = helpers  # the order of builds without the check, unchanged
+        relabel = self.relabels(s, ctx)
+        if relabel:
+            labels_py = n("labels", "py")
+            files.append(GeneratedFile(labels_py, embed(
+                _lrna_labels, {}, "main(sys.argv[1:])",
+                f"L names for the L residues of an Amber topology - written by {PROJECT_ABBREV} {__version__}.\n\n"
+                "Usage: python3 THIS_SCRIPT TOPOLOGY.parm7 PDB_READ_BY_TLEAP.pdb"), "helper",
+                "gives the L residues MDATK's L names in the topology (RESIDUE_LABEL only)"))
+
+        def relabel_lines(top: str, pdb: str, log: str) -> List[str]:
+            return ["# L residues the topology labels with D names (an L-RNA library that stores D names in its",
+                    "# units) get MDATK's L names (LG5, LC ... LC3; L-DNA LDA ...) from the PDB tleap read: only",
+                    "# %FLAG RESIDUE_LABEL changes, never atoms, types or parameters",
+                    f"python3 {labels_py} {top} {shell_quote(pdb)} | tee {log} || {{ echo \"ERROR: the L residues "
+                    f"of {os.path.basename(pdb)} do not match the topology (see above); {top} is unchanged\" >&2; "
+                    "exit 1; }", ""]
+
         lj = self._lj_mods(s)
         mods = " + ".join(m for m, on in (("NBfix19", s["nbfix19"]), ("0BPh", s["bph0"]),
                                           ("extra commands", bool(extra_lines(s["parmed_extra"]))))
@@ -1741,6 +2010,8 @@ class AmberBuildTool(Tool):
                        f"parmed -O {dry}.parm7 -i {pm}.in 2>&1 | tee {pm}.log",
                        require_file(f"{pm}.parm7", "ParmEd"), ""]
                 dry_top = f"{pm}.parm7"
+            if relabel:  # before ambpdb: it writes the labels, and the second tleap reads them
+                sh += relabel_lines(dry_top, pdb_in, n("labels-dry", "log"))
             amb = n("ambpdb", "pdb")
             sh += ["# PDB of the dry system (ambpdb writes standard D-RNA residue names)",
                    f"ambpdb -p {dry_top} -c {dry}.rst7 > {amb}", require_file(amb, "ambpdb"), ""]
@@ -1757,6 +2028,29 @@ class AmberBuildTool(Tool):
             files.append(GeneratedFile(self._mg_frcmod(ctx), mg_params.frcmod_text(
                 s["mg_model"], s["water"], WATERS[s["water"]][0], chloride=s["water"] == "tip4p2005"), "input",
                 f"{name} Mg2+ Lennard-Jones parameters (replace Li & Merz 12-6)"))
+        if self._by_concentration(s):
+            box, ions_py, ions_leap = n("tleap-box"), n("ions", "py"), self._ions_leap(ctx)
+            files.append(GeneratedFile(n("tleap-box", "leap"), self._leap(
+                s, ctx, f"Solvate without ions, to count the waters ({ff}) for project {ctx.project}, step "
+                f"{ctx.step:02d}", pdb_in, box, wet=True, save_pdb=False, box_only=True), "input",
+                "tleap input: the solvated box without ions"))
+            files.append(GeneratedFile(ions_py, embed(
+                _amber_ions, {"SETTINGS": {
+                    "neutralize": bool(s["neutralize"]), "cation": s["cation"], "mg_mode": s["mg_mode"],
+                    "mg_count": s["mg_count"], "mg_conc": s["mg_conc"], "mg_input": bool(s["mg_conc_input"]),
+                    "mg_balance": bool(s["mg_balance"]), "salt_mode": s["salt_mode"], "salt_pairs": s["salt_pairs"],
+                    "salt_conc": s["salt_conc"], "mg_residue": "MG"}},
+                "main(sys.argv[1:])",
+                f"Ion counts from concentrations and the waters of the box - written by {PROJECT_ABBREV} "
+                f"{__version__}.\n\nUsage: python3 THIS_SCRIPT SOLVATED_BOX.parm7 IONS.leap"), "helper",
+                "counts the waters of the solvated box and writes the addIonsRand lines"))
+            sh += ["# Ions by concentration: solvate without ions to count the waters (the final tleap run repeats",
+                   "# the same solvation: tleap places waters without a random element), then write the ion lines",
+                   "# the final tleap input reads: count = round(c x waters / 55.4 M)",
+                   f"rm -f {box}.parm7 {box}.rst7 {ions_leap}",
+                   f"tleap -f {box}.leap | tee {box}.log", require_file(f"{box}.parm7", "tleap (the box without ions)"),
+                   f"python3 {ions_py} {box}.parm7 {ions_leap} | tee {n('ions', 'log')}",
+                   require_file(ions_leap, "the ion count helper"), ""]
         wet = n("tleap")
         what = "Solvate and add ions" if self._solvated(s) else "Build the topology"
         files.append(GeneratedFile(n("tleap", "leap"), self._leap(
@@ -1777,17 +2071,21 @@ class AmberBuildTool(Tool):
                    f"parmed -O {wet}.parm7 -i {pm}.in 2>&1 | tee {pm}.log",
                    require_file(f"{pm}.parm7", "ParmEd"), ""]
             final = f"{pm}.parm7"
+        if relabel:
+            sh += relabel_lines(final, pdb_in, n("labels", "log"))
         if s["check_topology"] and (self._solvated(s) or s["lrna"]):  # dry L-RNA builds: the residue check
             chk = n("check", "py")
             pairs = self._mg_pairs(s)
             p = mg_params.get_set(s["mg_model"], s["water"]) if pairs else None
-            neutral = bool(self._solvated(s) and s["neutralize"] and (s["mg_balance"] or not s["mg_count"]))
+            neutral = bool(self._solvated(s) and s["neutralize"] and (s["mg_balance"] or not self._adds_mg(s)))
+            conc = self._by_concentration(s)
             files.append(GeneratedFile(chk, embed(
-                _topcheck, {"MG_RESIDUE": "MG", "NEUTRAL": neutral, "MG_COUNT": s["mg_count"],
+                _topcheck, {"MG_RESIDUE": "MG", "NEUTRAL": neutral, "MG_COUNT": 0 if conc else s["mg_count"],
                             "ION_LJ": (round(p.rmin_half, 6), round(p.eps_kcal, 6)) if p else None,
                             "PAIRS": pairs, "MODEL": mg_params.MODELS.get(s["mg_model"], ""),
                             "PAIR_REFS": self._pair_refs(s) if pairs else {},
-                            **({"L_TYPES": self._lrna_twins(s)} if gen else {})},
+                            **({"L_TYPES": self._lrna_twins(s)} if gen else {}),
+                            "COORDINATES": f"{wet}.rst7", "IONS_LEAP": self._ions_leap(ctx) if conc else ""},
                 "main(sys.argv[1:])",
                 f"Checks of the built topology - written by {PROJECT_ABBREV} {__version__}.\n\n"
                 "Usage: python3 THIS_SCRIPT TOPOLOGY.parm7"), "helper",
