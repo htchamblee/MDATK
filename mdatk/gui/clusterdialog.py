@@ -1,7 +1,7 @@
-"""RNAdo's Cluster profiles window: the per-user cluster profiles (mdatk.clusters) that the Amber MD and GROMACS
-steps' cluster job scripts use - header, GPU, queues, cushion, how to submit, and the speeds of earlier runs (learnt
-from pmemd.cuda .out files).  Kept on this computer in <config>/mdatk/clusters.toml, for every project; saved when
-the window closes, and with Save."""
+"""RNAdo's Cluster profiles window: the per-user cluster profiles (mdatk.clusters) that the MD steps' cluster job
+scripts use - header, module lines per program, GPU, queues, cushion, how to submit, and the speeds of earlier runs
+(learnt from pmemd.cuda, OpenMM and NAMD logs).  Kept on this computer in <config>/mdatk/clusters.toml, for every
+project; saved when the window closes, and with Save."""
 
 from __future__ import annotations
 
@@ -34,7 +34,8 @@ QUEUES_TIP = ("The cluster's queues: a job goes into the shortest whose limit ho
               "the cushion); one longer than every limit is submitted as several jobs in a row (finished stages and "
               "segments are skipped). Directives: the lines that choose the queue, e.g. #SBATCH --partition=gpu "
               "(several separated by ';').")
-SPEEDS_TIP = ("Earlier runs: GPU, atoms, time step and seconds/ns from pmemd.cuda .out files. A job's speed is "
+SPEEDS_TIP = ("Earlier runs: GPU, atoms, time step and seconds/ns from pmemd.cuda .out files, the OpenMM step's "
+              ".out logs and NAMD logs (each engine apart). A job's speed is "
               "the median of the nearest runs in size on the profile's GPU, scaled by atoms and time step. Write "
               "cluster jobs (menu) learns the runs of the open plan's cluster jobs; Learn from runs reads any "
               "folder.")
@@ -210,7 +211,8 @@ class ClusterProfilesWindow(Gtk.Window):
         sbox.pack_start(_scroller(sview, 70), True, True, 0)
         sb = Gtk.Box(spacing=4)
         sb.pack_start(W.button("Learn from runs…", self.learn_from_folder,
-                               "Read the speeds of the finished pmemd.cuda runs and OpenMM GPU runs (.out files) in a "
+                               "Read the speeds of the finished pmemd.cuda, OpenMM and NAMD GPU runs (.out / .log) "
+                               "in a "
                                "folder"),
                       False, False, 0)
         sb.pack_start(W.button("Remove", self.remove_speeds, "Forget the selected runs"), False, False, 0)

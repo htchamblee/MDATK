@@ -27,6 +27,7 @@ from . import rna
 from .amber import WATERS, secondary_structure
 from .base import PortValue, Tool, env_section, fortran_float, require_file, script_header, shell_quote
 from .budget import env_gpus, gpu_ids, gpu_step
+from .cluster import CLUSTER_SECTION
 from .registry import register
 from .schema import GeneratedFile, Issue, Option, Port, Section
 from .scripts import embed
@@ -285,7 +286,16 @@ class NamdMDFFTool(Tool):
         ], tooltip="How the NAMD runs are started."),
         env_section("module load NAMD/3.0.1-muliticore-CUDA   and   module load GCC/13.2.0 OpenMPI/4.1.6 "
                     "Amber/24-NCCL-2.20.5-CUDA-12.4.1   (sander, cpptraj)"),
+        # the step has one script: its job runs it whole (no 'The job runs' choice)
+        Section(CLUSTER_SECTION.key, CLUSTER_SECTION.title,
+                [o for o in CLUSTER_SECTION.options if o.key != "job_scope"],
+                tooltip="A job script for a batch scheduler that runs the step (its one script) on a cluster."),
     ]
+
+    # cluster job scripts (mdatk.workflows.cluster): the job runs the step's one script; the topology gives the
+    # system's atoms
+    cluster_main_only = True
+    cluster_atoms_port = "topology"
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -466,6 +476,29 @@ class NamdMDFFTool(Tool):
     def resources(self, s):
         # cpptraj: the script converts NetCDF restarts (pmemd's default) with it
         return ["namd", "mdff", "cpptraj"] + (["ambertools"] if s["energy_check"] else [])
+
+    def cluster_modules(self, s):
+        """NAMD, and AmberTools for sander (the energy comparison) and cpptraj (NetCDF coordinates)."""
+        return ["namd", "amber"]
+
+    def cluster_work(self, s, separate_only: bool, ctx=None):
+        """What the step's cluster job runs, for its wall time: the MD runs as (ns, time step in ps), the number of
+        minimisations and the engine whose earlier speeds apply."""
+        dt = (self.timestep(s, ctx) if ctx is not None else
+              (float(s["timestep"]) if s.get("timestep", "auto") != "auto" else 2.0)) / 1000.0
+        md, minimisations = [], 0
+        for st in s.get("stages", []):
+            if st.get("kind") == "min":
+                minimisations += 1
+                continue
+            runs = len(self.stage_scales(st))
+            md.append((self.run_steps(st.get("steps", 0), runs) * runs * dt / 1000.0, dt))
+        return md, minimisations, "namd"
+
+    def cluster_outputs(self, s, ctx) -> List[str]:
+        """The logs (in the step folder) of its MD runs: in a cluster job these ran on the cluster, and their speeds
+        are learnt for its profile."""
+        return [r["log"] for r in self.runs(s, ctx) if r["stage"]["kind"] == "md"]
 
     def run_resources(self, s):
         # +p cores and one GPU (+devices names it; it counts the GPUs the Environment leaves visible)

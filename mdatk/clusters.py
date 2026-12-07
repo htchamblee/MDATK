@@ -4,12 +4,12 @@ this computer uses them.
 
 A profile holds the job header (the scheduler's directives and what every job runs first), the module lines of each
 program family (MODULES: a job loads only those of the programs its step runs), the GPU the jobs ask for, the
-cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs:
-GPU, atoms, time step and seconds/ns read from finished pmemd ``.out`` files and from the ``.out`` logs of the
-OpenMM step's GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda and OpenMM at
-different speeds).  A job's wall time (:func:`estimate`) is the ns of the stages it runs times the seconds/ns of
-the nearest earlier runs of its engine on that GPU, scaled to the system's atoms and time step, plus a few minutes,
-plus the cushion; the job goes into the shortest queue whose limit holds it.
+cluster's queues (the lines that choose one and its wall-time limit), a cushion and the speeds of earlier runs: GPU,
+atoms, time step and seconds/ns read from finished pmemd ``.out`` files, from the ``.out`` logs of the OpenMM step's
+GPU runs and from NAMD's logs of GPU runs (:func:`learn`; each speed records its engine, as a GPU runs pmemd.cuda,
+OpenMM and NAMD at different speeds). A job's wall time (:func:`estimate`) is the ns of the stages it runs times the
+seconds/ns of the nearest earlier runs of its engine on that GPU, scaled to the system's atoms and time step, plus a
+few minutes, plus the cushion; the job goes into the shortest queue whose limit holds it.
 """
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ class Queue:
 
 # the MD engines whose speeds are learnt: pmemd.cuda, OpenMM on a GPU with a fixed-charge (Amber) system, and OpenMM
 # with AMOEBA (polarisable: an order of magnitude slower on the same GPU)
-ENGINES = ("pmemd", "openmm", "openmm-amoeba")
-ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA"}
+ENGINES = ("pmemd", "openmm", "openmm-amoeba", "namd")
+ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA", "namd": "NAMD"}
 
 
 @dataclass
@@ -235,6 +235,39 @@ def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
     return bench if bench.s_per_ns > 0 and bench.atoms > 0 and bench.dt > 0 else None
 
 
+# the log of a NAMD run (NAMD 2.14 / 3.0 write these lines; the step's runs are NAMD MDFF on the Amber topology)
+_NAMD = re.compile(r"^Info: NAMD \d", re.M)
+_NAMD_GPU = re.compile(r"binding to CUDA device \d+ on [^:]*:\s*'([^']+)'")
+_NAMD_ATOMS = re.compile(r"^Info:\s+(\d+)\s+ATOMS\s*$", re.M)
+_NAMD_DT = re.compile(r"^Info:\s+TIMESTEP\s+([0-9.]+(?:[eE][-+]?\d+)?)", re.M)
+_NAMD_RUN = re.compile(r"^TCL: Running for (\d+) steps", re.M)
+_NAMD_BENCH = re.compile(r"^Info: Benchmark time:.*?([0-9.]+(?:[eE][-+]?\d+)?)\s+days/ns", re.M)
+_NAMD_WALL = re.compile(r"^WallClock:\s*([0-9.]+)", re.M)
+
+
+def parse_namd_log(text: str, path: str) -> Optional[Benchmark]:
+    """The speed of a finished NAMD MD run on a GPU (its log): the last 'Benchmark time' (days/ns, NAMD's own
+    measure after load balancing), else the wall clock over the ns run; None for anything else (a minimisation, a
+    CPU-only run, a run that has not finished).  Engine 'namd'."""
+    gpu, atoms, dt, runs, wall = (_NAMD_GPU.search(text), _NAMD_ATOMS.search(text), _NAMD_DT.search(text),
+                                  _NAMD_RUN.findall(text), _NAMD_WALL.findall(text))
+    if not (gpu and atoms and dt and runs and wall):
+        return None
+    try:
+        dt_ps = float(dt.group(1)) / 1000.0
+        bench = _NAMD_BENCH.findall(text)
+        if bench:
+            s_per_ns = float(bench[-1]) * 86400.0
+        else:
+            ns = sum(int(n) for n in runs) * dt_ps / 1000.0
+            s_per_ns = float(wall[-1]) / ns if ns > 0 else 0.0
+        result = Benchmark(gpu.group(1).strip(), int(atoms.group(1)), dt_ps, s_per_ns,
+                           _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path), "namd")
+    except (ValueError, OSError):
+        return None
+    return result if result.s_per_ns > 0 and result.atoms > 0 and result.dt > 0 else None
+
+
 def parse_out(path: str) -> Optional[Benchmark]:
     """The speed of a finished pmemd.cuda MD run (its .out file), or of an MD run of the OpenMM step on a GPU (its
     .out log, :func:`parse_openmm_log`); None for anything else (a minimisation, a CPU run, a run that has not
@@ -246,6 +279,8 @@ def parse_out(path: str) -> Optional[Benchmark]:
         return None
     if text.startswith(_OPENMM):
         return parse_openmm_log(text, path)
+    if _NAMD.search(text[:20000]):
+        return parse_namd_log(text, path)
     gpu, natom, timing = _GPU.search(text), _NATOM.search(text), _ALL.findall(text)
     if not (gpu and natom and timing):
         return None
@@ -267,14 +302,15 @@ def out_files(paths: Iterable[str]) -> List[str]:
         elif os.path.isdir(p):
             for root, dirs, files in os.walk(p):
                 dirs[:] = [d for d in dirs if d != "superseded"]
-                found += [os.path.join(root, f) for f in sorted(files) if f.endswith(".out")]
+                # .out: pmemd and the OpenMM step; .log: NAMD (the others are read and left out)
+                found += [os.path.join(root, f) for f in sorted(files) if f.endswith((".out", ".log"))]
     return found
 
 
 def learn(profile: ClusterProfile, paths: Iterable[str]) -> List[Benchmark]:
-    """Adds the speeds of the finished pmemd.cuda runs and OpenMM GPU runs in ``paths`` (.out files, or folders
-    searched for them) to the profile (a file read before is replaced); returns the new ones - not those it already
-    had, unchanged.  Not saved: :func:`save_profiles`."""
+    """Adds the speeds of the finished pmemd.cuda runs, OpenMM GPU runs and NAMD GPU runs in ``paths`` (.out / .log
+    files, or folders searched for them) to the profile (a file read before is replaced); returns the new ones -
+    not those it already had, unchanged. Not saved: :func:`save_profiles`."""
     added = []
     for path in out_files(paths):
         bench = parse_out(path)

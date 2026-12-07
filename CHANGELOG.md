@@ -53,6 +53,10 @@ the notes below.
   `GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0`, `GROMACS/2024.4-CUDA-12.4.1`, `NAMD/3.0.1-muliticore-CUDA`;
   the header keeps `module purge` only.
 - The Cluster profiles window shows the job header, the modules and the queues on tabs.
+- NAMD MDFF steps write cluster jobs: the job runs the step's one script (finished runs skipped) with the profile's
+  NAMD and Amber module lines, and asks for a wall time from earlier NAMD runs on the profile's GPU, learnt from
+  NAMD's logs (Benchmark time, else the wall clock) as a new engine, `namd`. A NAMD job longer than the longest queue
+  gets a warning: a run cut off by the wall time starts over. *Learn from runs…* reads `.log` files too.
 
 ### OpenMM · add hydrogens (new step type, category OpenMM)
 
