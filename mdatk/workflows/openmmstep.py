@@ -1107,8 +1107,9 @@ class OpenMMMDTool(Tool):
         bare = [_helper.residue_label(r) for r in residues if not r["hydrogens"] and len(r["atoms"]) > 1]
         if bare:
             out.append(Issue("error", f"{name}: {len(bare)} residue(s) without hydrogens ({_helper._listing(bare)}): "
-                                      "AMOEBA needs every hydrogen (add them with an 'OpenMM · add hydrogens' "
-                                      "step, or MDATK's structure builder's 'Hydrogens')", key))
+                                      "AMOEBA needs every hydrogen (add them with a 'PDB hygiene' or "
+                                      "'OpenMM · add hydrogens' step, or MDATK's structure builder's 'Hydrogens')",
+                                      key))
         starts = [r for k, r in enumerate(residues) if r["nucleotide"]
                   and (k == 0 or residues[k - 1]["chain"] != r["chain"] or atoms[residues[k - 1]["atoms"][-1]]["ter"])]
         phos = [_helper.residue_label(r) for r in starts if {"P", "OP3"} & {atoms[i]["name"] for i in r["atoms"]}]
