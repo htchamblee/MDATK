@@ -102,7 +102,8 @@ _AMOEBA_WHY = {
     "ligands": "amoeba2018.xml has templates for nucleotides, amino acids, water and single ions only "
                "(openmmstep: AMOEBA_RESIDUES)",
     "modified": "no amoeba2018 template matches them (openmm_md.template_problems)",
-    "protonated_c": "amoeba2018 has no template for C+ (openmm_md.structure_problems refuses CH)",
+    "protonated_c": "amoeba2018 has no template for C+ (openmm_md.structure_problems refuses CH): kept, a CH is "
+                    "refused, and listed; 'neutral C' converts it (a change of protonation state, by choice only)",
     "missing": "OpenMM matches every residue to a template by its atoms: a missing atom matches none",
     "hydrogens": "AMOEBA needs every hydrogen (openmmstep._structure_file: residues without hydrogens are an "
                  "error); the hydrogens are placed by OpenMM",
@@ -136,14 +137,14 @@ PROFILES: Dict[str, Profile] = {
     "amoeba": Profile(
         "amoeba", "OpenMM · MD stages (AMOEBA)",
         _ops(altloc=("occupancy", "first"), waters=("remove", "keep"), ligands=("remove",), modified=("convert",),
-             protonated_c=("convert",), missing=("rebuild",), hydrogens=("rebuild", "add"),
+             protonated_c=("keep", "convert"), missing=("rebuild",), hydrogens=("rebuild", "add"),
              scheme=("rosetta", "amber", "ccd", "pdb"), strip_5p=("yes",), breaks=("yes",),
              links=("polymer",)),
         _AMOEBA_WHY, {"complete": True, "refuse_links": True, "refuse_ch": True, "ions_allowed": AMOEBA_IONS}),
     "openmm": Profile(
         "openmm", "OpenMM · add hydrogens",
         _ops(altloc=("occupancy", "first"), waters=("remove", "keep"), ligands=("remove",), modified=("convert",),
-             protonated_c=("convert",), missing=("rebuild",), hydrogens=("keep", "strip"),
+             protonated_c=("keep", "convert"), missing=("rebuild",), hydrogens=("keep", "strip"),
              scheme=("rosetta", "amber", "ccd", "pdb"), strip_5p=("yes",), breaks=("yes",)),
         dict(_AMOEBA_WHY, hydrogens="OpenMM adds the missing hydrogens; it keeps those of the file",
              ligands="OpenMM places hydrogens with amber14's templates (nucleotides, amino acids, water, ions)",
@@ -356,7 +357,8 @@ SECTIONS = [
         _choice("protonated_c", "Protonated cytidines (CH)", "The CCD's N3-protonated cytidine CH (C+, which "
                 "MDATK's builder writes for G·C+ Hoogsteen pairs with hydrogens). Convert: plain C, its N3 "
                 "hydrogen HN3 removed (a change of protonation state, reported). The Amber and AMOEBA force "
-                "fields have no C+.", OPS["protonated_c"]),
+                "fields have no C+: for the OpenMM targets a CH is kept and refused (listed) unless Convert is "
+                "chosen here; nothing converts it unasked.", OPS["protonated_c"]),
     ], tooltip="What of the file is kept."),
     Section("atoms", "Atoms and names", [
         _choice("missing", "Missing heavy atoms", "Rebuild: the missing heavy atoms of nucleotides that can be "

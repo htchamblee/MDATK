@@ -296,3 +296,20 @@ def test_generated_files(tmp_path):
     assert "def hydrogens_command(cfg, source, target):" in files[2].content
     assert TOOL.step_resources(step.settings, step.ctx) == ["openmm"]
     assert any("must import openmm" in m for m in messages(step.issues, "info"))
+
+
+def test_protonated_cytidines_are_refused_for_amoeba_unless_converted_by_choice(tmp_path):
+    """A CH (C+) before an AMOEBA step: Auto keeps it, so the planner's dry run refuses it, naming the residue (no
+    change of protonation state unasked); Convert chosen by hand makes it a neutral C."""
+    text = "\n".join((ln[:17] + " CH" + ln[20:]) if ln.startswith("ATOM") and ln[22:26].strip() == "3" else ln
+                     for ln in hi.helix("GGCAUC").splitlines())
+    amoeba = ("openmm-md", "structure", {"source": "amoeba", "stages": [{"name": "m", "kind": "min"}]})
+    for target in (amoeba, ("add-hydrogens", "structure", {})):
+        wf, h, _ = plan_for(tmp_path, [target], text=text)
+        plan = Plan(wf)
+        assert ops(plan, h)["protonated_c"] == "keep", target[0]
+        assert any("CH" in m for m in messages(plan.steps[h.id].issues, "error")), target[0]
+        wf, h, _ = plan_for(tmp_path, [target], text=text, settings={"protonated_c": "convert"})
+        plan = Plan(wf)
+        assert ops(plan, h)["protonated_c"] == "convert"
+        assert not [m for m in messages(plan.steps[h.id].issues, "error") if "CH" in m], target[0]

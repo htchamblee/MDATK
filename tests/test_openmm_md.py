@@ -77,7 +77,7 @@ def test_default_stages_mirror_the_amber_md_step():
     ours = TOOL.defaults()["stages"]
     assert [st["name"] for st in ours] == [st["name"] for st in amber] == ["min1", "min2", "heat", "eq", "eq-free",
                                                                           "prod"]
-    shared = ("kind", "nstlim", "ensemble", "tempi", "temp0", "gamma_ln", "posres", "posres_wt", "distres",
+    shared = ("kind", "nstlim", "tempi", "temp0", "gamma_ln", "posres", "posres_wt", "distres",
               "ntwx", "ntwr", "ntpr", "production", "pres0", "shake", "tol", "maxcyc", "segments", "ramp")
     for a, o in zip(amber, ours):
         for key in shared:
@@ -87,11 +87,14 @@ def test_default_stages_mirror_the_amber_md_step():
     d = TOOL.defaults()
     for a, o in zip(amber, ours):
         assert o["dt"] is None and TOOL.stage_dt(d, o) == a["dt"] == 0.002
+        # the NPT stages are on Auto: NPT with explicit water, as the Amber MD step's
+        assert TOOL.stage_ensemble(d, o) == a["ensemble"], o["name"]
     for template, _label, _values in TOOLS["amber-md"].section("stages").templates:
         if template in ("min1", "min2", "heat", "heat-ramp", "eq", "eq-free", "prod", "prod-free", "min-all"):
             a, o = TOOLS["amber-md"].section("stages").template(template), TOOL.section("stages").template(template)
             assert all(a[k] == o[k] for k in shared), template
             assert o["dt"] is None and TOOL.stage_dt(d, o) == a["dt"], template
+            assert TOOL.stage_ensemble(d, o) == a["ensemble"], template
     d = TOOL.defaults()
     assert (d["platform"], d["precision"], d["separate_production"], d["resume"], d["energy_check"]) == \
         ("CUDA", "mixed", True, True, True)
@@ -702,3 +705,60 @@ def test_tempi_counts_only_for_new_velocities_or_a_ramp():
         for tid, _label, values in tool.section("stages").templates:
             if values.get("kind") == "md":
                 assert values["restart"] == ("new" if tid.startswith("heat") else "continue"), (tool.name, tid)
+
+
+def test_the_npt_stages_follow_the_solvent():
+    """Equilibration and production stages are on Ensemble: Auto: NPT with explicit water, NVT with implicit solvent
+    (no box): the default stages plan without the 'constant pressure needs a periodic box' error either way. A stage
+    set to NPT by hand under implicit solvent is still refused."""
+    stages = TOOL.defaults()["stages"]
+    assert {st["name"]: st["ensemble"] for st in stages if st["kind"] == "md"} == {
+        "heat": "nvt", "eq": "auto", "eq-free": "auto", "prod": "auto"}
+    explicit, implicit = TOOL.normalise({}), TOOL.normalise({"solvent": "implicit"})
+    assert [TOOL.stage_ensemble(explicit, st) for st in stages if st["kind"] == "md"] == ["nvt", "npt", "npt", "npt"]
+    assert [TOOL.stage_ensemble(implicit, st) for st in stages if st["kind"] == "md"] == ["nvt"] * 4
+    pres = next(o for o in TOOL.section("stages").options if o.key == "pres0")
+    assert pres.is_enabled({"kind": "md", "ensemble": "auto"}) and not pres.is_enabled({"kind": "md", "ensemble": "nvt"})
+    for extra in ({"source": "amber"}, {"source": "amoeba"}):
+        node = PlanNode(id="o", tool="openmm-md", step=1, settings=TOOL.normalise(dict(extra, solvent="implicit")),
+                        files={"structure": "/d/s.pdb"} if extra["source"] == "amoeba" else
+                        {"topology": "/d/x.parm7", "coordinates": "/d/x.rst7"})
+        plan = Plan(WorkflowParams(project_name="p", stamp=STAMP, nodes=[node]), "/tmp/mdatk-ens")
+        errors = [i.message for i in plan.steps["o"].issues if i.level == "error"]
+        assert not [m for m in errors if "constant pressure" in m], (extra, errors)
+        st = TOOL.normalise(dict(extra, solvent="implicit", stages=[dict(stages[3], ensemble="npt")]))
+        node = PlanNode(id="o", tool="openmm-md", step=1, settings=st, files=node.files)
+        plan = Plan(WorkflowParams(project_name="p", stamp=STAMP, nodes=[node]), "/tmp/mdatk-ens")
+        assert any("constant pressure needs a periodic box" in i.message for i in plan.steps["o"].issues
+                   if i.level == "error"), extra
+
+
+def test_cuda_errors_of_the_machine_are_explained(monkeypatch, capsys):
+    """An OpenMM error that comes from the machine (here the one a conda CUDA newer than the driver gives) stops the
+    helper with what it means and the fix, not a traceback; other errors keep theirs."""
+    from mdatk.workflows.scripts import openmm_md as H
+    OpenMMException = type("OpenMMException", (Exception,), {})
+
+    def fails(message):
+        def setup(cfg):
+            raise OpenMMException(message)
+        monkeypatch.setattr(H, "setup_command", setup)
+
+    fails("Error loading CUDA module: CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)")
+    assert H.main(["setup"], {"source": "amoeba"}) == 1
+    err = capsys.readouterr().err
+    assert "ERROR: OpenMM: Error loading CUDA module: CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)" in err
+    assert "newer than the NVIDIA driver supports" in err and "cuda-version=X.Y" in err and "OpenCL" in err
+    assert "Traceback" not in err
+    for message, words in (("Error initializing CUDA: CUDA_ERROR_NO_DEVICE (100)", "no usable GPU is visible"),
+                           ("Error creating array: CUDA_ERROR_OUT_OF_MEMORY (2)", "ran out of memory"),
+                           ("CUDA_ERROR_INSUFFICIENT_DRIVER (35)", "driver is older"),
+                           ("Something else in CUDA", "openmm.testInstallation")):
+        fails(message)
+        assert H.main(["setup"], {"source": "amoeba"}) == 1 and words in capsys.readouterr().err, message
+    fails("a template problem")  # an OpenMM error that is not the machine's: its traceback stays
+    with pytest.raises(OpenMMException):
+        H.main(["setup"], {"source": "amoeba"})
+    monkeypatch.setattr(H, "setup_command", lambda cfg: (_ for _ in ()).throw(ZeroDivisionError("x")))
+    with pytest.raises(ZeroDivisionError):
+        H.main(["setup"], {"source": "amoeba"})

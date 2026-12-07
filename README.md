@@ -1830,6 +1830,12 @@ module, on a workstation `conda activate …`); a script that runs anything with
 checks that this Python imports `openmm` (a main script that only waits for its separately run stages needs no
 OpenMM where it runs). RNAdo's GPU budget counts one core and the GPUs the step uses.
 
+When OpenMM fails for a reason of the machine, the helper says what it means and how to fix it instead of
+printing a traceback: a CUDA toolkit (a conda environment's NVRTC) newer than the NVIDIA driver
+(`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`: pin the environment's `cuda-version` to what `nvidia-smi` shows, update
+the driver, or use OpenCL), a driver older than the build (`CUDA_ERROR_INSUFFICIENT_DRIVER`), no visible GPU, a
+full GPU, or a CUDA compiler that cannot run; other CUDA errors point to `python -m openmm.testInstallation`.
+
 On TAMU HPRC's Grace, OpenMM is a CUDA module that needs its toolchain loaded first:
 
 ```
@@ -2046,8 +2052,10 @@ template and the setup stops with the message above; a setup with KBr and one Ca
 
 #### Implicit solvent
 
-*Solvent: Implicit solvent* (System section) replaces the water by a continuum: no box, no barostat (an NPT
-stage is an error: run NVT), far fewer atoms, every pair of atoms interacting.
+*Solvent: Implicit solvent* (System section) replaces the water by a continuum: no box, no barostat, far fewer
+atoms, every pair of atoms interacting. The equilibration and production stages are on *Ensemble: Auto*, which is
+NPT with explicit water and NVT with implicit solvent, so the default stages run with either; a stage set to NPT by
+hand is an error under implicit solvent (run NVT).
 
 **Generalized Born (Amber topology).** OpenMM's `AmberPrmtopFile` builds the model on the parm7 of an Amber build
 with the water model *none* (no water, no box: a solvated topology is an error); the run logs
@@ -2618,7 +2626,7 @@ PDB. Every operation can be set by hand; a value a connected step cannot take is
 | ions | keep | those amoeba2018 has (Li Na K Rb Cs Be Mg Ca Sr Ba Zn F Cl Br I) | those OpenMM's amber14 takes (not Fe: two templates) | keep | remove | remove | keep | keep |
 | ligands | remove (*Keep residues* for your own units) | remove | remove | keep | remove | remove | keep | remove |
 | modified nucleotides | convert | convert | convert | keep (CCD components) | convert | convert | keep | keep |
-| protonated C (CH) | keep (the build checks for a CH unit) | convert to C | convert to C | keep | convert | convert | keep | keep |
+| protonated C (CH) | keep (the build checks for a CH unit) | keep: refused, listed (*Convert* by choice) | keep: refused, listed (*Convert* by choice) | keep | convert | convert | keep | keep |
 | missing heavy atoms | rebuild | rebuild, the rest refused | rebuild, the rest refused | report | report | rebuild | report | report |
 | hydrogens | strip | rebuild (OpenMM) | keep | keep | strip | strip | keep | keep |
 | residue names | amber (terminal names as the build's *5′/3′ terminal names*) | rosetta (any MDATK scheme but standard) | rosetta | ccd | rosetta | standard (D only) | keep | keep |

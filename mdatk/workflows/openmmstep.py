@@ -124,8 +124,10 @@ STAGE_OPTIONS = [
     Option("restart", "Velocities", "radio", "auto",
            "auto: new velocities (at tempi) after a minimisation or at the start, otherwise continue the previous "
            "stage's.", choices=[("auto", "Auto"), ("new", "New"), ("continue", "Continue")], requires=_MD),
-    Option("ensemble", "Ensemble", "radio", "nvt", "Constant volume or constant pressure (Monte Carlo barostat).",
-           choices=[("nvt", "NVT"), ("npt", "NPT")], requires=_MD),
+    Option("ensemble", "Ensemble", "radio", "nvt", "Constant volume or constant pressure (Monte Carlo barostat). "
+           "Auto: NPT with explicit water, NVT with implicit solvent (which has no box): the equilibration and "
+           "production stages are on Auto, so they run with either solvent.",
+           choices=[("nvt", "NVT"), ("npt", "NPT"), ("auto", "Auto")], requires=_MD),
     Option("gamma_ln", "Friction (gamma_ln)", "float", 1.0, "Friction coefficient of the Langevin middle "
            "integrator in ps⁻¹ (Amber's gamma_ln).", minimum=0.0, maximum=100.0, step=0.5, digits=2, requires=_MD),
     Option("tempi", "Initial temperature (tempi)", "float", 0.0, "Temperature of new velocities (K); 0: the atoms "
@@ -141,12 +143,12 @@ STAGE_OPTIONS = [
     Option("ramp_steps", "Ramp length (steps)", "int", 20000, "Steps over which the temperature rises; the rest of "
            "the stage runs at temp0.", minimum=1, maximum=10_000_000_000, requires={"kind": "md", "ramp": True}),
     Option("pres0", "Pressure (pres0)", "float", 1.0, "Reference pressure (bar).", minimum=0.0, maximum=10000.0,
-           step=0.1, digits=2, unit="bar", requires={"kind": "md", "ensemble": "npt"}),
+           step=0.1, digits=2, unit="bar", requires={"kind": "md", "ensemble": ("npt", "auto")}),
     Option("mcbarint", "Volume moves every (mcbarint)", "int", 25, "Steps between Monte Carlo volume moves "
-           "(OpenMM's default 25; Amber's mcbarint defaults to 100).", minimum=1, maximum=100000, requires={"kind": "md", "ensemble": "npt"}),
+           "(OpenMM's default 25; Amber's mcbarint defaults to 100).", minimum=1, maximum=100000, requires={"kind": "md", "ensemble": ("npt", "auto")}),
     Option("ntp", "Pressure scaling (ntp)", "radio", "1", "Isotropic (MonteCarloBarostat) or anisotropic "
            "(MonteCarloAnisotropicBarostat).", choices=[("1", "Isotropic"), ("2", "Anisotropic")],
-           requires={"kind": "md", "ensemble": "npt"}),
+           requires={"kind": "md", "ensemble": ("npt", "auto")}),
     Option("shake", "Constrain bonds to hydrogen", "bool", True, "HBonds constraints and rigid water (needed for dt > "
            "0.001 ps), as Amber's ntc=2, ntf=2. Minimisations always run without constraints (ntc=1).",
            requires=_MD),
@@ -214,24 +216,24 @@ _STAGE_TEMPLATES = [
         ensemble="nvt", tempi=0.0, temp0=300.0, ramp=True, ramp_steps=20000, tol=1.0e-6, distres=True)),
     ("eq", "NPT equilibration", dict(
         restart="continue",
-        name="eq", title="NPT eq, light restraint", kind="md", nstlim=50000, ensemble="npt", distres=True)),
+        name="eq", title="NPT eq, light restraint", kind="md", nstlim=50000, ensemble="auto", distres=True)),
     ("eq-posres", "NPT equilibration with positional restraints", dict(
         restart="continue",
-        name="eq-posres", title="NPT eq, solute restrained", kind="md", nstlim=50000, ensemble="npt", posres=True,
+        name="eq-posres", title="NPT eq, solute restrained", kind="md", nstlim=50000, ensemble="auto", posres=True,
         posres_wt=1.0, distres=True)),
     ("eq-free", "NPT equilibration (no positional restraints)", dict(
         restart="continue",
-        name="eq-free", title="Unrestrained NPT eq", kind="md", nstlim=50000, ensemble="npt", distres=True)),
+        name="eq-free", title="Unrestrained NPT eq", kind="md", nstlim=50000, ensemble="auto", distres=True)),
     ("nvt-eq", "NVT equilibration", dict(
         restart="continue",
         name="nvt-eq", title="NVT eq", kind="md", nstlim=50000, ensemble="nvt", distres=True)),
     ("prod", "Production (NPT, helix pairs held)", dict(
         restart="continue",
-        name="prod", title="Production, helix pairs held", kind="md", nstlim=150_000_000, ensemble="npt",
+        name="prod", title="Production, helix pairs held", kind="md", nstlim=150_000_000, ensemble="auto",
         distres=True, ntwx=5000, ntwr=50000, production=True)),
     ("prod-free", "Production (NPT, unrestrained)", dict(
         restart="continue",
-        name="prod", title="Production", kind="md", nstlim=150_000_000, ensemble="npt", ntwx=5000, ntwr=50000,
+        name="prod", title="Production", kind="md", nstlim=150_000_000, ensemble="auto", ntwx=5000, ntwr=50000,
         production=True)),
     ("min-all", "Minimisation, no restraints", dict(name="min", title="Minimisation", kind="min", maxcyc=2000,
                                                     ntpr=100)),
@@ -586,6 +588,13 @@ class OpenMMMDTool(Tool):
     def traj_ext(self, s) -> str:
         return "xtc" if s.get("traj_format") == "xtc" else "dcd"
 
+    @classmethod
+    def stage_ensemble(cls, s, st) -> str:
+        """An MD stage's ensemble: its own, or (Auto) NPT with explicit water and NVT with implicit solvent."""
+        if st.get("ensemble") == "auto":
+            return "nvt" if s.get("solvent") == "implicit" else "npt"
+        return st.get("ensemble") or "nvt"
+
     @staticmethod
     def stage_dt(s, st) -> float:
         """An MD stage's time step in ps: its own, or (empty) the system's: 0.002 for the Amber topology, 0.001 for
@@ -832,10 +841,10 @@ class OpenMMMDTool(Tool):
                                      "known yet (the Amber build's 'GB radii' sets it; the runs log OpenMM's note when "
                                      "the radii are not the model's own)", ("gb_model",)))
         npt = [f"stages.{k}.ensemble" for k, st in enumerate(s["stages"])
-               if st["kind"] == "md" and st["ensemble"] == "npt"]
+               if st["kind"] == "md" and self.stage_ensemble(s, st) == "npt"]
         if npt:
             names = [self.stage_tag(st, k) for k, st in enumerate(s["stages"])
-                     if st["kind"] == "md" and st["ensemble"] == "npt"]
+                     if st["kind"] == "md" and self.stage_ensemble(s, st) == "npt"]
             out.append(Issue("error", f"{_stage_list(names)}: constant pressure needs a periodic box; implicit "
                                       "solvent has none (no barostat): run at constant volume (NVT)",
                              tuple(npt) + ("solvent",)))
@@ -941,12 +950,12 @@ class OpenMMMDTool(Tool):
             if st["gamma_ln"] <= 0:
                 out.append(Issue("error", f"{label}: the Langevin integrator needs a friction above 0",
                                  (key + "gamma_ln",)))
-            if st["ensemble"] == "npt" and mode == "new" and st["tempi"] < 50:
+            if self.stage_ensemble(s, st) == "npt" and mode == "new" and st["tempi"] < 50:
                 out.append(Issue("warning", f"{label}: heating from {st['tempi']:g} K at constant pressure can "
                                             "collapse the box; heat in NVT first", (key + "ensemble",)))
             shaped = (s["solvate"] and s["box_shape"] != "cube") if amoeba else (top.get("box_shape") == "oct"
                                                                                   or top.get("octahedral"))
-            if st["ensemble"] == "npt" and st["ntp"] == "2" and shaped:
+            if self.stage_ensemble(s, st) == "npt" and st["ntp"] == "2" and shaped:
                 shape = "rhombic dodecahedron" if amoeba and s["box_shape"] == "dodecahedron" else "truncated octahedron"
                 out.append(Issue("warning", f"{label}: anisotropic pressure scaling deforms a {shape} "
                                             "(it scales the box vectors' x, y and z separately); use isotropic",
@@ -1268,7 +1277,7 @@ class OpenMMMDTool(Tool):
             out.append(Issue("warning", f"AMOEBA on the {s['platform']} platform is for tests only: OpenMM computes the "
                                         "AMOEBA forces there with its reference code (one thread)", ("platform",)))
         if s["mts"]:
-            out.append(Issue("info", f"multiple time stepping: stages with dt = 0.002 ps evaluate the multipole and "
+            out.append(Issue("info", "multiple time stepping: stages with dt = 0.002 ps evaluate the multipole and "
                                      "van der Waals forces" + (" (with generalized Kirkwood and its WCA dispersion)"
                                                                if gk else "")
                                      + f" every 2 fs and the valence terms every {s['mts_inner']} "
@@ -1308,7 +1317,7 @@ class OpenMMMDTool(Tool):
         if ctx.has("state") and ctx.data("state").get("box"):
             out.append(Issue("error", "the starting state is of a system with a periodic box (explicit water): it "
                                       "cannot start a generalized Kirkwood system", ("input:state", "solvent")))
-        npt = [k for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["ensemble"] == "npt"]
+        npt = [k for k, st in enumerate(s["stages"]) if st["kind"] == "md" and self.stage_ensemble(s, st) == "npt"]
         if npt:
             out.append(Issue("error", f"{_stage_list([tags[k] for k in npt])}: constant pressure needs a periodic box; "
                                       "generalized Kirkwood implicit solvent has none (no barostat): run at constant "
@@ -1517,7 +1526,7 @@ class OpenMMMDTool(Tool):
                 "steps": st["nstlim"] if md else 0, "dt": self.stage_dt(s, st) if md else 0.0,
                 "constraints": shake, "velocities": velocities, "tempi": st["tempi"],
                 "temp0": st["temp0"], "ramp": ramp, "ramp_steps": st["ramp_steps"] if ramp else 0,
-                "gamma_ln": st["gamma_ln"], "ensemble": st["ensemble"] if md else "", "pres0": st["pres0"],
+                "gamma_ln": st["gamma_ln"], "ensemble": self.stage_ensemble(s, st) if md else "", "pres0": st["pres0"],
                 "mcbarint": st["mcbarint"], "ntp": st["ntp"], "tol": st["tol"] if shake else None,
                 "seed": st["ig"], "posres": bool(st["posres"]), "posres_mask": self.posres_mask(st, ctx, s),
                 "posres_wt": st["posres_wt"], "distres": bool(st["distres"]), "ntpr": st["ntpr"],

@@ -118,7 +118,9 @@ the notes below.
 ### OpenMM · MD stages: implicit solvent
 
 - New *Solvent* option (System section): *Explicit water* (default, as before) or *Implicit solvent* (no box, no
-  barostat: NPT stages are refused).
+  barostat). Stages get *Ensemble: Auto* (NPT with explicit water, NVT with implicit solvent), which the
+  equilibration and production stages and templates use, so the default stages run with either solvent; a stage
+  set to NPT by hand is refused under implicit solvent.
 - Amber topology: OpenMM's AmberPrmtopFile generalized Born models GBn2 (igb=8, default), OBC2 (igb=5), OBC1
   (igb=2), GBn (igb=7), HCT (igb=1) on the topology of a build with the water model 'none' (a solvated one is
   refused); saltcon 0.1 M (the screening computed as sander computes it), intdiel 1, extdiel 78.5, an optional ACE
@@ -138,6 +140,13 @@ the notes below.
 - Cites what a setting uses: Hawkins et al. 1995 / 1996 (HCT), Onufriev et al. 2004 (OBC), Mongan et al. 2007
   (GBn), Nguyen et al. 2013 and 2015 (GBn2), Schaefer et al. 1998 (ACE), Schnieders & Ponder 2007 and Corrigan et
   al. 2021 (generalized Kirkwood).
+
+### OpenMM · MD stages: machine errors explained
+
+- An OpenMM error of the machine stops the helper with what it means and the fix instead of a traceback: a CUDA
+  toolkit newer than the NVIDIA driver (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`, e.g. a conda environment's
+  `cuda-version` above what `nvidia-smi` shows), a driver older than the build, no visible GPU, a full GPU, a CUDA
+  compiler that cannot run; other CUDA errors point to `python -m openmm.testInstallation`.
 
 ### Amber · system build: GB radii
 
@@ -166,7 +175,8 @@ the notes below.
   Several consumers get what they all accept; conflicting ones are an error that names them. Every operation can be
   set by hand, and a value a connected step cannot take is an error.
 - Operations: model, alternate locations, chains, waters / ions / ligands, modified nucleotides to their CCD parent
-  (39 codes; PSU relabelled onto uridine's ring; nothing invented), CH, PDB v2 atom names, hydrogens (stripped,
+  (39 codes; PSU relabelled onto uridine's ring; nothing invented), CH (refused for the OpenMM targets
+  unless *Convert* is chosen: no protonation change unasked), PDB v2 atom names, hydrogens (stripped,
   kept, or placed by OpenMM through the OpenMM step's helper), missing heavy atoms placed for each residue's own
   measured hand (the builder's templates, mirrored for L), TER at chain breaks, 5′-phosphates, MDATK's name
   schemes, records, LINK, CRYST1. Hands are never changed; D/L chimeras keep their junctions. A report lists every

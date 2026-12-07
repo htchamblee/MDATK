@@ -2828,6 +2828,43 @@ USAGE = ("usage: python3 THIS_SCRIPT run TAG | energy | compare SANDER.mdout | s
          "drypdb COORDS OUT.pdb | hydrogens IN.pdb OUT.pdb | mask MASK")
 
 
+# OpenMM's CUDA errors that come from the machine, not the run: (what the message holds, what it means and the fix)
+_CUDA_HINTS = (
+    (("UNSUPPORTED_PTX_VERSION", "unsupported toolchain", "CUDA_ERROR_INVALID_PTX"),
+     "the CUDA compiler OpenMM uses (the CUDA toolkit or NVRTC of its environment) is newer than the NVIDIA driver "
+     "supports. 'nvidia-smi' shows, top right, the newest CUDA version the driver takes: pin the environment to it "
+     "(conda: conda install -c conda-forge openmm \"cuda-version=X.Y\" with X.Y at most that version), or update the "
+     "driver, or load the cluster's OpenMM module built for its CUDA; the OpenCL platform avoids the compiler (slower)"),
+    (("CUDA_ERROR_INSUFFICIENT_DRIVER", "driver version is insufficient"),
+     "the NVIDIA driver is older than the CUDA version this OpenMM was built for: install an OpenMM built for an older "
+     "CUDA (conda: \"cuda-version=X.Y\" with X.Y at most what 'nvidia-smi' shows), or update the driver"),
+    (("CUDA_ERROR_NO_DEVICE", "No compatible CUDA device", "no CUDA-capable device", "CUDA_ERROR_INVALID_DEVICE"),
+     "no usable GPU is visible: run on a GPU node (a cluster job must ask for one, e.g. #SBATCH --gres=gpu:1), and "
+     "check CUDA_VISIBLE_DEVICES and the step's GPU and OpenMM device index ('nvidia-smi' lists the GPUs)"),
+    (("CUDA_ERROR_OUT_OF_MEMORY", "out of memory"),
+     "the GPU ran out of memory: another program may be using it ('nvidia-smi'), or the system is too large for this "
+     "GPU (AMOEBA needs far more memory than a fixed-charge system of the same size)"),
+    (("Error launching CUDA compiler", "nvcc"),
+     "OpenMM could not run its CUDA compiler: unset OPENMM_CUDA_COMPILER, or point it to an nvcc that matches the "
+     "driver"),
+)
+
+
+def openmm_error_hint(exc):
+    """What an OpenMM error from the machine (CUDA toolkit, driver, GPU) means and how to fix it; None for any other
+    error (it keeps its traceback)."""
+    if type(exc).__name__ != "OpenMMException":
+        return None
+    text = str(exc)
+    for needles, hint in _CUDA_HINTS:
+        if any(n.lower() in text.lower() for n in needles):
+            return hint + ". 'python -m openmm.testInstallation' checks every platform of this OpenMM"
+    if "CUDA" in text:
+        return ("an error of OpenMM's CUDA platform: 'python -m openmm.testInstallation' checks every platform of this "
+                "OpenMM and names the one that fails")
+    return None
+
+
 def main(argv, cfg):
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -2853,6 +2890,12 @@ def main(argv, cfg):
             return 0
     except (RunError, OSError, ValueError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - OpenMM raises OpenMMException, a plain Exception subclass
+        hint = openmm_error_hint(exc)
+        if hint is None:
+            raise
+        print(f"ERROR: OpenMM: {exc}\nWhat it means: {hint}.", file=sys.stderr)
         return 1
     print(USAGE, file=sys.stderr)
     return 2
