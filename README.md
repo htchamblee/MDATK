@@ -64,6 +64,7 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
   - [Command line](#command-line)
   - [What was tested](#what-was-tested)
 - [PDB clean-up](#pdb-clean-up)
+  - [PDB hygiene for the next step](#pdb-hygiene-for-the-next-step)
   - [Base-pair annotation](#base-pair-annotation)
   - [Model checks](#model-checks)
 - [Structure builder](#structure-builder)
@@ -1361,6 +1362,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 | **OpenMM · MD stages** | a run helper (needs only Python with OpenMM), the sander mdin of the energy check, the main and production scripts | OpenMM reads the Amber build's parm7 itself: nothing is converted; or the AMOEBA force field on a PDB, solvated by the helper; see [OpenMM MD stages](#openmm-md-stages) |
 | **VMD** | Tcl script + start script | one representation per residue group in the MDATK colours (chain groups keep to their chain), bases as licorice, Mg²⁺ spheres, frame alignment, smoothing, snapshot or movie (Tachyon + ffmpeg) |
 | **Structure builder (MDATK)** | a script calling `python3 -m mdatk build` (the step's *Python*; from the Linux AppImage, the AppImage itself): ideal A-form RNA or B-form DNA helix (D or L), a D/L chimera of such helices, base mutations with compensatory partners, or a rigid-body fit into a map | the PDB tells the steps it feeds its hand (D, L, or mixed for a chimera of both) and whether it has L-RNA; see [Structure builder](#structure-builder) and [D/L chimeras](#dl-chimeras) |
+| **PDB hygiene (MDATK)** | a script running MDATK's PDB tools and hygiene module (copied into the step folder, standard library only) and, when the target needs every hydrogen, the OpenMM step's helper: the prepared PDB `…_hygiene_….pdb` and a report `…_report_….txt` of every change | *Prepare for* Auto: the profile of the step it feeds (Amber build, OpenMM AMOEBA / add hydrogens, Phenix / Coot, FARFAR2, SimRNA / RNAMake, MDATK's analyses); see [PDB hygiene for the next step](#pdb-hygiene-for-the-next-step) |
 | **Restraint dictionaries · acedrg / eLBOW** | per residue code a SMILES file, the acedrg or phenix.elbow call and MDATK's renaming to the model's atom names | L-RNA 5'/3' variants (0A5, 0G3 …) for Coot and Phenix; see [Restraint dictionaries](#restraint-dictionaries-for-l-rna-coot--phenix) |
 | **Phenix · real-space refinement** | `phenix.real_space_refine` script (1.21 / 2.x), optional base-pair `.eff` from a dot-bracket or the model's REMARK 950 annotation | see [Real-space refinement](#real-space-refinement-phenix--coot) |
 | **Coot · real-space refinement (batch)** | headless Coot 0.9 / 1.x script refining each chain in overlapping windows | see [Real-space refinement](#real-space-refinement-phenix--coot) |
@@ -2473,6 +2475,117 @@ mdatk pdb to-lrna in.pdb A:45-73 -o out.pdb [--no-terminal-names]   # the to_lrn
 
 Add `-p project.mdatk.toml` to record the clean-up in the project's step log. The same module is
 copied into Amber build steps, so generated scripts need only `python3`.
+
+### PDB hygiene for the next step
+
+The planner step *PDB hygiene (MDATK)* (category Structure building) takes any PDB - a crystal, cryo-EM or
+NMR entry, a model of FARFAR2, SimRNA, Phenix, Coot or another program - and writes it as the step
+connected to its output needs it. *Prepare for* **Auto** reads which steps the output feeds and their
+settings (the planner hands every step the steps its outputs feed, with their normalised settings, and
+resolves the plan again after every change, so the choice follows the connections and the consumer's
+settings; an open wizard of the step follows a setting changed in the consumer's wizard); a profile can also
+be chosen by hand. Each profile sets the operations below to what the program's step requires; the planner
+lists what it sets and quotes the reason for each requirement (from the code of that step). Several
+consumers get the values they all accept; consumers whose needs conflict (the Amber build and Phenix, say)
+are an error that names them: use one hygiene step per target. Nothing connected: an info, and a clean
+PDB. Every operation can be set by hand; a value a connected step cannot take is an error.
+
+| Operation | Amber build | OpenMM AMOEBA | OpenMM · add hydrogens | Phenix / Coot / dictionaries | FARFAR2 (`-s`) | SimRNA / RNAMake | MDATK analyses | clean (nothing connected) |
+|---|---|---|---|---|---|---|---|---|
+| alternate locations | highest occupancy | highest occupancy | highest occupancy | keep | highest occupancy | highest occupancy | highest occupancy | highest occupancy |
+| waters | remove | remove | remove | keep | remove | remove | remove | remove |
+| ions | keep | those amoeba2018 has (Li Na K Rb Cs Be Mg Ca Sr Ba Zn F Cl Br I) | those OpenMM's amber14 takes (not Fe: two templates) | keep | remove | remove | keep | keep |
+| ligands | remove (*Keep residues* for your own units) | remove | remove | keep | remove | remove | keep | remove |
+| modified nucleotides | convert | convert | convert | keep (CCD components) | convert | convert | keep | keep |
+| protonated C (CH) | keep (the build checks for a CH unit) | convert to C | convert to C | keep | convert | convert | keep | keep |
+| missing heavy atoms | rebuild | rebuild, the rest refused | rebuild, the rest refused | report | report | rebuild | report | report |
+| hydrogens | strip | rebuild (OpenMM) | keep | keep | strip | strip | keep | keep |
+| residue names | amber (terminal names as the build's *5′/3′ terminal names*) | rosetta (any MDATK scheme but standard) | rosetta | ccd | rosetta | standard (D only) | keep | keep |
+| 5′-phosphates | removed (kept when the build keeps them) | removed | removed | kept | kept | kept | kept | kept |
+| TER at chain breaks | yes | yes | yes | no | no | no | no | no |
+| records | keep | keep | keep | pdb | rosetta (polymer ATOM) | all ATOM | keep | keep |
+| LINK records | keep | those to waters / ions dropped, others refused | keep | keep | keep | those to waters / ions dropped | keep | keep |
+
+Why, from the code of each step: the Amber build's PDB preparation keeps every ATOM line (both conformers
+would reach tleap), strips hydrogens and 5′-phosphates (tleap's 5′ units have none) and renames L residues
+with `mdatk.pdbtools`' amber scheme; tleap bonds consecutive residues of a TER segment by name whatever the
+distance and has no unit for ligands or modified nucleotides. The AMOEBA source refuses structures without
+every hydrogen, with 5′-phosphates, CH, LINK records or residues without an amoeba2018 template, and reads
+nucleotides under MDATK's scheme names only; OpenMM's `addHydrogens` (amber14's templates) refuses a
+5′-phosphate (tested with OpenMM 8.6.1) and CH. Phenix and Coot know the CCD's names (L-RNA 0A … with the
+0A5 / 0A3 variants of the restraint dictionaries; DNA DA …, L-DNA 0DA …) and the modified nucleotides,
+which are CCD components. Rosetta ignores HETATM residues; SimRNA and RNAMake read standard D-RNA. NAMD's
+map-frame model is matched to the topology by heavy-atom names: it takes the PDB as prepared for the Amber
+build that made the topology. A PDB read as the topology of a trajectory (MDATK analysis, VMD) is a
+warning: the hygiene changes the atoms.
+
+The operations, in the order the script applies them (`mdatk.hygiene`):
+
+- **Model** *N* of a multi-model file (NMR ensembles); **alternate locations**: per residue the conformer
+  with the highest summed occupancy (or label A, or all), and of a residue modelled twice under two names
+  the more occupied one; the **chains** to keep.
+- **Waters, ions, ligands** removed or kept; ions a target has no parameters for are removed and named;
+  Rosetta's virtual residues always go. A phosphate of the chain (a D/L chimera's PO2 bridge, a lone
+  5′-phosphate) is no ligand; a free nucleotide (GTP …) bonded to nothing is.
+- **Modified nucleotides** of a chain to their parent component in the wwPDB Chemical Component
+  Dictionary: PSU, 5MC, 5MU, 1MA, MAD, 2MA, 6MZ, MA6, A2M, 6IA, MIA, T6A, 12A, A23, 1MG, 2MG, M2G, 7MG,
+  G7M, OMG, YYG, OMC, 4OC, 5IC, CBV, OMU, 2MU, UR3, 3MU, 5BU, H2U, 4SU, S4U; DNA 5CM, 5HC, CBR, 6MA,
+  8OG, 6OG; MSE of proteins. The table was checked against the CCD's atom and bond tables: every atom kept
+  has the parent's name and element, and every parent bond between kept atoms is a bond of the component.
+  The atoms the parent does not have are deleted and nothing is invented: pseudouridine's ring is
+  relabelled onto uridine's (its C5, bonded to C1′, is uridine's N1; every atom stays where it is),
+  4-thiouridine's S4 becomes O4 on the C4–S4 bond at 1.23 Å, MSE's SE is relabelled SD (its bonds 0.15 Å
+  long: minimise), dihydrouridine keeps its puckered ring. An L residue gets the L parent (0U …). The
+  hydrogens of a converted residue are removed. C-glycosides other than PSU (3TD, FHU), arabinose sugars
+  (1RN) and unknown codes are refused and named.
+- **Atom names**: PDB v2 and program spellings become the PDB v3 names (O1P → OP1, C1* → C1′,
+  1H5′ / H5′1 → H5′, 2H5′ → H5″, H5T → HO5′, thymine C5M → C7 …); the two C5′ hydrogens (C2′ of DNA) are
+  named by their side for the residue's measured hand, as the structure builder and the hydrogen step
+  name them.
+- **Hydrogens** stripped, kept, or (AMOEBA) removed and placed anew by OpenMM after the clean-up: the
+  script then runs the OpenMM step's helper (`hydrogens IN OUT`, the command of *OpenMM · add hydrogens*),
+  so its Python must import OpenMM (the planner says so); a last pass puts back the header records OpenMM
+  does not write (CRYST1 …) and stops if a residue's heavy atoms or sugar hand changed.
+- **Missing heavy atoms** of nucleotides, placed only where they can be placed for the residue's own
+  hand: base atoms by fitting the structure builder's base template (mirrored for L) on the base atoms
+  present (three or more, RMSD at most 0.3 Å); O2′ and O3′ on their carbon, OP1 / OP2 on a phosphorus
+  bonded to O5′ and the previous O3′, each on the side the measured hand gives (the signs of the builder's
+  templates, the opposite for L). A residue whose hand cannot be measured, and every other atom (the sugar
+  ring, C5′, O5′, P, amino acids), is refused: listed, and for the targets that need complete residues
+  (AMOEBA, OpenMM) a refusal. The hand is measured again afterwards and a placement that would change it
+  is undone. An RNA residue that lost its O2′ in a chain of RNA stays RNA (it is never renamed as DNA).
+- **TER at chain breaks** (O3′–P longer than 3 Å), **5′-phosphates** (a phosphate a LINK record bonds
+  elsewhere stays), **residue names** (MDATK's schemes, hands from the sugar geometry, DNA renamed too),
+  **numbers** (kept by default: later steps name residues by them; or per chain from 1), **records**,
+  **LINK records** (they follow their residues; those to waters and ions can be dropped; a D/L chimera's
+  3′–3′ / 5′–5′ junctions are preserved, never repaired), **CRYST1** kept or removed. CONECT records go.
+
+Hands are never changed: nothing is mirrored, a residue is never renamed against its measured hand, and
+the L residues of a program of D-RNA only (SimRNA, RNAMake) are refused. What a target cannot take and the
+step cannot repair (a refusal) stops the script with the report written and no PDB, or (*When something
+cannot be repaired*: write it anyway) is listed in the report. An empty slot of a model check is passed on
+as it is.
+
+When the input exists, the planner scans it (models, alternate locations, waters, ions, ligands,
+modified nucleotides, nucleotides with missing heavy atoms, hydrogens, old names, LINK records, hands,
+CRYST1), runs the same preparation on it and lists what the script will remove, convert, rename, add and
+keep, with each refusal as an error. The prepared PDB's port data say what the builder's do (hand D, L or
+mixed from the geometry, L-RNA, L-DNA, hydrogens, 5′-phosphates, CH), so the checks of the steps after it
+work before the file exists. mmCIF input is not read (MDATK has no mmCIF coordinate reader); PDBFixer is not
+used.
+
+Tested (`tests/test_hygiene*.py`) with messy inputs made from the structure builder's D and L RNA and DNA:
+two models, alternate locations (and a residue modelled twice), waters, Mg²⁺ with a LINK record, Mn²⁺,
+glycerol and sulphate, OMG / PSU / 5MC / 1MA / 4SU and an unknown modification, deleted base, sugar and
+phosphate atoms, partly removed hydrogens, PDB v2 names, 5′-phosphates, chain breaks and the builder's
+3′–3′, 5′–5′ and 3′–5′ chimeras: the rebuilt atoms are within 0.1 Å of the builder's own (D and L; the
+other hand's O2′ would be more than 1.5 Å off), PSU's relabelled ring lies on uridine's, the hands stay,
+the chimeras keep their LINK records and PO2 bridges, and the embedded helper gives the module's result.
+The planner checks of the Amber build and the AMOEBA source find nothing to object to in the outputs, Phenix's
+asks only for the restraint dictionary of the L-RNA 3' variant (0C3); for AMOEBA (OpenMM 8.3.1 and 8.6.1) the
+prepared L model with its hydrogens matches amoeba2018's templates in OpenMM's template matching, and the model
+check reads it as L. tleap, Phenix, Coot, Rosetta, SimRNA and RNAMake themselves
+were not run.
 
 ### Base-pair annotation
 
@@ -3659,6 +3772,8 @@ mdatk/
   density.py         density maps: simulated maps, rigid-body fitting, projected shadows
   pipeline.py        clean -> analyse (cached) -> outputs; shared by GUI and CLI
   pdbtools.py        PDB hygiene (ChimeraX repair, L-RNA detection and names, chains, numbering)
+  hygiene.py         a PDB prepared for the program that reads it next (models, altlocs, solvent,
+                     modified nucleotides, missing atoms for the residue's hand, names, hydrogens)
   annotate.py        REMARK 950 base-pair / stacking / dot-bracket annotation
   builder.py         structure builder: ideal A-form RNA (also non-canonical pairings, triplexes) and
                      B-form DNA helices (D / L), mutations, map fits
@@ -3669,7 +3784,7 @@ mdatk/
   workflows/         script generators: schema.py (option schemas, shared with the wizard),
                      base.py, registry.py, naming.py, rna.py; farfar2.py, simrna.py, rnamake.py,
                      amber.py (+ mg_params.py), gromacs.py, openmmstep.py (OpenMM MD), vmd.py,
-                     namd.py (MDFF), buildstep.py, dictstep.py, refine.py (Phenix, Coot),
+                     namd.py (MDFF), buildstep.py, hygienestep.py, dictstep.py, refine.py (Phenix, Coot),
                      userscript.py (custom scripts), misc.py
                      (notes, existing files, MDATK analysis); plan.py resolves the plan graph and
                      names files; runner.py runs generated scripts on request, within the CPU and
