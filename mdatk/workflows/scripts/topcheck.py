@@ -22,6 +22,14 @@ something is wrong:
   reproduces Mg2+-water by the combination rule; a solute type without a pair term (e.g. a
   new oxygen type from an L-RNA library) binds Mg2+ several times too strongly.
 
+Reported, not failures: the ions of the box (single-atom residues, by label) with the concentrations
+they give against the waters (count x 55.4 M / waters; 55.4 M is the water molarity OpenMM's Modeller
+uses, about water at 20 C, as the build uses when it counts ions by concentration); with the build's coordinates (COORDINATES), every
+nucleotide whose residue label tells another hand than its sugar geometry (an L-RNA library that
+writes D names into its units: later steps read the hand from the label); with the ion lines of a
+build by concentration (IONS_LEAP), the Mg2+ count they asked for and whether the waters left and the
+ions added account for the waters counted in the box.
+
 The pair check reads the stored A/B coefficients, so it also catches a missing or misspelt
 changeLJPair line, a mask that matched nothing and a later addLJType that reset a pair.
 Standard library only (it runs where only AmberTools' python3 is available).
@@ -43,6 +51,16 @@ NUCLEOTIDE = re.compile(r"[RLD0]?[ACGU][53N]?|CH")  # residue names of RNA nucle
 MIN_NUCLEOTIDE_ATOMS = 10
 WANTED = {"POINTERS", "AMBER_ATOM_TYPE", "ATOM_TYPE_INDEX", "NONBONDED_PARM_INDEX",
           "LENNARD_JONES_ACOEF", "LENNARD_JONES_BCOEF", "CHARGE", "RESIDUE_LABEL", "RESIDUE_POINTER"}
+OPTIONAL = {"ATOM_NAME", "BOX_DIMENSIONS"}  # read when present (the hand check needs the atom names)
+WATER_MOLARITY = 55.4  # mol/L, OpenMM Modeller's figure (about water at 20 C), as the build counts ions by concentration
+ION_LABELS = {"MG": "Mg2+", "Na+": "Na+", "K+": "K+", "Cl-": "Cl-"}
+# nucleotide labels and the hand they tell (MDATK's rule, as the NAMD MDFF helper reads them): L, 0 (the CCD's
+# L names) and LD (L-DNA) are L, every other one D
+LABEL_HAND = re.compile(r"^(LD|[RL0D]?)([ACGTU])([53N]?)$")
+# sugar chirality: (centre, (a, b, c), sign of the chiral volume in an L sugar); N is the base atom on C1'
+L_CHIRAL_SIGNS = (("C4'", ("O4'", "C3'", "C5'"), 1.0), ("C3'", ("O3'", "C4'", "C2'"), -1.0),
+                  ("C1'", ("O4'", "N", "C2'"), 1.0))
+MIN_CHIRAL_VOLUME = 0.5  # A^3: smaller volumes tell no hand
 
 
 def read_parm7(path: str) -> Dict[str, List[str]]:
@@ -52,7 +70,7 @@ def read_parm7(path: str) -> Dict[str, List[str]]:
         for line in fh:
             if line.startswith("%FLAG"):
                 flag = line.split()[1]
-                if flag in WANTED:
+                if flag in WANTED or flag in OPTIONAL:
                     out[flag] = []
                 else:
                     flag = None
@@ -100,6 +118,8 @@ class Topology:
         self.bcoef = _floats(p["LENNARD_JONES_BCOEF"])
         self.charge = [q / CHARGE_SCALE for q in _floats(p["CHARGE"])]
         labels = _names(p["RESIDUE_LABEL"])
+        self.atom_names = _names(p["ATOM_NAME"]) if "ATOM_NAME" in p else []
+        self.box = _floats(p["BOX_DIMENSIONS"]) if p.get("BOX_DIMENSIONS") else []
         ptr = _ints(p["RESIDUE_POINTER"]) + [len(self.atype) + 1]
         self.resname = [""] * len(self.atype)
         self.solvent = [False] * len(self.atype)
@@ -130,16 +150,149 @@ def l_residues_in_pdb(path: str) -> int:
     return count
 
 
+def read_rst7(path: str, natom: int) -> List[Tuple[float, float, float]]:
+    """The coordinates of an ASCII restart (title, atom count, 6F12.7)."""
+    values: List[float] = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        fh.readline()
+        n = int(fh.readline().split()[0])
+        if n != natom:
+            raise ValueError(f"{path} has {n} atoms, the topology {natom}")
+        for line in fh:
+            line = line.rstrip("\n")
+            values += [float(line[k:k + 12]) for k in range(0, len(line), 12) if line[k:k + 12].strip()]
+            if len(values) >= 3 * natom:
+                break
+    if len(values) < 3 * natom:
+        raise ValueError(f"{path}: fewer coordinates than atoms")
+    return [(values[3 * i], values[3 * i + 1], values[3 * i + 2]) for i in range(natom)]
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _volume(centre, a, b, c) -> float:
+    u, v, w = _sub(a, centre), _sub(b, centre), _sub(c, centre)
+    return (u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+            + u[2] * (v[0] * w[1] - v[1] * w[0]))
+
+
+def sugar_hand(coords: Dict[str, Tuple[float, float, float]]) -> Optional[str]:
+    """'D' / 'L' from the chiral volumes at C4', C3' and C1' (None: centres missing, flat or contradicting), as
+    the NAMD MDFF helper measures them."""
+    c1 = coords.get("C1'")
+    glyco = next((n for n in ("N9", "N1", "C5") if c1 is not None and n in coords
+                  and sum(d * d for d in _sub(coords[n], c1)) < 1.7 * 1.7), None)
+    votes = {"D": 0, "L": 0, "flat": 0}
+    for centre, partners, l_sign in L_CHIRAL_SIGNS:
+        names = [glyco if p == "N" else p for p in partners]
+        if centre not in coords or any(n is None or n not in coords for n in names):
+            continue
+        v = _volume(coords[centre], *(coords[n] for n in names))
+        if abs(v) < MIN_CHIRAL_VOLUME:
+            votes["flat"] += 1
+        else:
+            votes["L" if v * l_sign > 0 else "D"] += 1
+    if votes["flat"] or (votes["L"] and votes["D"]) or not (votes["L"] or votes["D"]):
+        return None
+    return "L" if votes["L"] else "D"
+
+
+def label_hand(label: str) -> Optional[str]:
+    """'D' / 'L' from a nucleotide residue label (None: not a nucleotide name MDATK reads)."""
+    if label.upper() == "CH":
+        return "D"
+    m = LABEL_HAND.match(label.upper())
+    return None if not m else ("L" if m.group(1) in ("L", "0", "LD") else "D")
+
+
+def hand_report(top: "Topology", xyz) -> List[str]:
+    """Nucleotides whose label tells another hand than their sugar geometry; prints a summary."""
+    out: List[str] = []
+    first, checked = 0, 0
+    for r, (lab, size) in enumerate(top.residues):
+        atoms = range(first, first + size)
+        first += size
+        named = label_hand(lab)
+        if named is None or not size or top.solvent[atoms[0]]:
+            continue
+        geo = sugar_hand({top.atom_names[i]: xyz[i] for i in atoms})
+        if geo is None:
+            continue
+        checked += 1
+        if geo != named:
+            out.append(f"residue {r + 1} ({lab}) is labelled {named} but its sugar has {geo} geometry")
+    print(f"  {checked} nucleotide(s) with a clear sugar hand: "
+          + (f"{len(out)} labelled with the other hand" if out else "every label tells the hand of the geometry"))
+    return out
+
+
+def ion_report(top: "Topology") -> Dict[str, int]:
+    """{label: count} of the single-atom residues (ions); prints them with the concentrations they give."""
+    counts: Dict[str, int] = {}
+    waters = 0
+    for lab, size in top.residues:
+        if lab in WATER:
+            waters += 1
+        elif size == 1:
+            counts[lab] = counts.get(lab, 0) + 1
+    if waters:
+        print(f"  {waters} waters" + (f"; ions, with the concentration they give (count x {WATER_MOLARITY:g} M / "
+                                      "waters):" if counts else "; no ions"))
+    elif counts:
+        print("  ions (no waters):")
+    for lab, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        conc = f", {n * WATER_MOLARITY / waters * 1000.0:.1f} mM" if waters else ""
+        print(f"    {ION_LABELS.get(lab, lab)}: {n} ({lab}{conc})")
+    return counts
+
+
+def ion_lines(path: str) -> Dict[str, object]:
+    """What the ion lines of a build by concentration say: {'mg': the Mg2+ ions they add, 'waters': the waters
+    of the box they were counted in (None: not recorded), 'ions': the ions that box held}."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    m = re.search(r"^addIonsRand\s+\S+\s+MG\s+(\d+)", text, re.MULTILINE)
+    out: Dict[str, object] = {"mg": int(m.group(1)) if m else 0, "waters": None, "ions": 0}
+    m = re.search(r"^# box: (\d+) waters, (\d+) ions", text, re.MULTILINE)
+    if m:
+        out["waters"], out["ions"] = int(m.group(1)), int(m.group(2))
+    return out
+
+
 def check(path: str, mg_res: str = "MG", neutral: bool = True, mg_count: int = 0,
           ion_lj: Optional[Tuple[float, float]] = None, pairs: bool = False, model: str = "",
           pair_refs: Optional[Dict[str, List[float]]] = None, l_types: Sequence[str] = (),
-          expected_l: Optional[int] = None) -> List[str]:
+          expected_l: Optional[int] = None, coordinates: str = "", ions_leap: str = "") -> List[str]:
     """Problems found in the topology ([] = all good); prints a report."""
     top = Topology(path)
     problems: List[str] = []
     net = sum(top.charge)
     print(f"topology check of {path}")
     print(f"  net charge {net:+.4f} e")
+    ions = ion_report(top)
+    if ions_leap:  # a build by concentration: the Mg2+ count is the one the script computed
+        counted = ion_lines(ions_leap)
+        mg_count = int(counted["mg"] or 0)
+        if counted["waters"] is not None:
+            waters = sum(1 for lab, _size in top.residues if lab in WATER)
+            added = sum(ions.values()) - int(counted["ions"])
+            print(f"  the ions were counted for {counted['waters']} waters; the build added {added} ions and "
+                  f"{waters} waters remain" + ("" if waters + added == counted["waters"] else
+                                               " (they do not add up: see the tleap logs)"))
+    if coordinates and top.atom_names:
+        try:
+            xyz = read_rst7(coordinates, len(top.atype))
+        except (OSError, ValueError, IndexError) as exc:
+            print(f"  note: the residue hands are not checked: {exc}")
+        else:
+            wrong = hand_report(top, xyz)
+            for msg in wrong:
+                print(f"  WARNING: {msg}")
+            if wrong:
+                print("  (later steps read the hand from the label: 'L names in the topology' gives L residues "
+                      "MDATK's L names; NAMD MDFF can be told the L residues instead)")
     if neutral and abs(net) > 0.02:
         problems.append(f"the system is not neutral (net charge {net:+.4f} e): PME would add a uniform "
                         "background charge; check the ion counts and the charge of the ion units")
@@ -246,7 +399,8 @@ def main(argv: List[str]) -> int:
         return 2
     try:
         expected = l_residues_in_pdb(argv[1]) if len(argv) == 2 and L_TYPES else None
-        problems = check(argv[0], MG_RESIDUE, NEUTRAL, MG_COUNT, ION_LJ, PAIRS, MODEL, PAIR_REFS, L_TYPES, expected)
+        problems = check(argv[0], MG_RESIDUE, NEUTRAL, MG_COUNT, ION_LJ, PAIRS, MODEL, PAIR_REFS, L_TYPES, expected,
+                         COORDINATES, IONS_LEAP)
     except (OSError, ValueError, IndexError) as exc:
         print(f"topology check: {exc}", file=sys.stderr)
         return 1
@@ -257,3 +411,5 @@ def main(argv: List[str]) -> int:
 MG_RESIDUE, NEUTRAL, MG_COUNT, ION_LJ, PAIRS, MODEL = "MG", True, 0, None, False, ""
 PAIR_REFS: Dict[str, List[float]] = {}
 L_TYPES: List[str] = []
+COORDINATES = ""  # the build's coordinates of the topology (the hand check); none: not checked
+IONS_LEAP = ""  # the ion lines of a build by concentration
