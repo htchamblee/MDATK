@@ -7,6 +7,10 @@
   Amber atom types (the force field's atom classes; OW / HW / Na+), tleap's residue and atom names (WAT,
   Na+) and the H1-H2 "bond" of every water (HW-HW 553 kcal/mol/A^2, 1.5136 A) that makes Amber waters rigid.
   OpenMM's energy of the parm7 equals that of the original OpenMM system (checked when it was made).
+- ``rna_gb``: the same duplex without water and ions, for implicit solvent (128 atoms, no box), made from
+  ``rna_tip3p`` with ParmEd 4.3: ``strip(':WAT,Na+')``, ``box = None``, ``changeRadii mbondi3`` (its RADII and
+  RADIUS_SET 'ArgH and AspGluO modified Bondi2 radii (mbondi3)', as tleap writes them after ``set default
+  PBRadii mbondi3``).
 - :func:`tip4pew_box`: TIP4P-Ew water written by MDATK's parm7 writer the way tleap writes it (residue WAT,
   atoms O H1 H2 EPW, extra point of mass 0 bonded to O at 0.125 A, the HW-HW bond, exclusions within each
   water): what OpenMM must turn into virtual sites.

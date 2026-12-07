@@ -14,23 +14,32 @@ and written back under their own; the 'setup' command solvates the structure and
 reads.  AMOEBA14 water replaces amoeba2018's AMOEBA03 parameters with those of Tinker's water14.prm
 (``set_water``).  Runs are flexible (no constraints) at 1 fs, or at 2 fs with OpenMM's MTSLangevinIntegrator.
 
+Either system can be in implicit solvent (SETTINGS['solvent'] 'implicit'): the Amber topology with one of the
+generalized Born models of OpenMM's AmberPrmtopFile (HCT, OBC1, OBC2, GBn, GBn2: Amber's igb 1, 2, 5, 7, 8) on a
+topology without water and box, AMOEBA with the generalized Kirkwood model of amoeba2018_gk.xml (no solvation).
+Trajectories are DCD or XTC (OpenMM 8.1 and later); a run continued from its checkpoint cuts the frames written
+after it from either and writes them again.
+
 Commands (the step's scripts call them; SETTINGS below holds every run):
 
 ``setup``
     (AMOEBA) the system: the structure checked (templates, hydrogens, CH, D/L chimeras, the L residues' mirror
-    symmetry), solvated (water, NaCl / KCl, Mg2+ in place of waters), the box checked against the cutoffs, the
-    energy of every force logged; writes the system PDB and the starting state.
+    symmetry), solvated (water, then in place of waters: divalent ions (Mg2+, Ca2+, Zn2+, Sr2+, Ba2+) with two
+    anions each, the counter-ions and the salt of a monovalent cation and anion), the box checked against the
+    cutoffs (or, with generalized Kirkwood, no box), the energy of every force logged; writes the system PDB and
+    the starting state.
 ``run TAG``
     runs (or, after an interruption, continues from its checkpoint) the stage run TAG: a minimisation
     (L-BFGS) or MD with a Langevin middle integrator, optionally at constant pressure (Monte Carlo
     barostat), with positional restraints (an Amber mask, a ``CustomExternalForce``) and the helix
     distance restraints of a DISANG file (Amber's flat-bottom potential, a ``CustomBondForce``).  It
     writes the run's log (``.out``, parseable ``MDATK-OpenMM`` lines: platform, device, atoms, time step,
-    speed), DCD frames, a checkpoint, the final OpenMM state (``.xml``) and the final coordinates as an
+    speed), DCD or XTC frames, a checkpoint, the final OpenMM state (``.xml``) and the final coordinates as an
     Amber restart (``.rst7``, with velocities and box; not for AMOEBA).
 ``energy`` (Amber topology)
     single-point energies of the input coordinates by force group, and the terms sander prints (BOND,
-    ANGLE, DIHED, VDW incl. 1-4, ELECT incl. 1-4), without constraints and long-range corrections.
+    ANGLE, DIHED, VDW incl. 1-4, ELECT incl. 1-4; EGB in implicit solvent), without constraints and
+    long-range corrections.
 ``compare SANDER.mdout``
     compares those terms with sander's for the same topology and coordinates (exit status 1 when they
     differ by more than the tolerances).
@@ -61,7 +70,16 @@ NUMBERS = {v: k for k, v in SYMBOLS.items()}
 NUMBERS.update({"Be": 4, "Sr": 38, "Ba": 56})
 # sander's energy terms against OpenMM's: (absolute kcal/mol, relative) allowed differences
 TOLERANCES = {"BOND": (0.05, 1e-4), "ANGLE": (0.05, 1e-4), "DIHED": (0.05, 1e-4), "VDW": (0.5, 1e-3),
-              "ELECT": (2.0, 2e-3)}
+              "ELECT": (2.0, 2e-3), "EGB": (2.0, 2e-3)}
+# the generalized Born models of OpenMM's AmberPrmtopFile: (Amber's igb, the radii set (tleap's PBRadii) the Amber
+# manual recommends with it)
+GB_MODELS = {"HCT": (1, "mbondi"), "OBC1": (2, "mbondi2"), "OBC2": (5, "mbondi2"), "GBn": (7, "bondi"),
+             "GBn2": (8, "mbondi3")}
+GB_FORCES = ("GBSAOBCForce", "CustomGBForce")  # the forces OpenMM's AmberPrmtopFile adds for a GB model
+# Debye-Hueckel screening as sander computes it from saltcon (M): kappa = 0.73 sqrt(0.10806 saltcon) 1/A (T 298.15 K,
+# dielectric 78.5, scaled by 0.73 for the ion exclusion; sander's mdread2.F90)
+SANDER_KAPPA = (0.10806, 0.73)
+_RADIUS_SET = re.compile(r"\(\s*([A-Za-z0-9]+)\s*\)\s*$")
 # Amber's NMR distance restraint (Amber manual, nmropt / DISANG): flat between r2 and r3, harmonic from r1 to r2
 # and from r3 to r4 (rk2, rk3; no factor 1/2), linear beyond r1 and r4 with the slope at r1 / r4
 FLAT_BOTTOM = ("select(step(r-r1), select(step(r-r2), select(step(r-r3), select(step(r-r4), "
@@ -104,6 +122,19 @@ def read_parm7(path, wanted):
                     value = chunk.strip().replace("D", "E").replace("d", "e")
                     sections[current].append(int(value) if kind == "i" else float(value))
     return sections
+
+
+def radius_set(text):
+    """The PBRadii key (bondi, mbondi, mbondi2, mbondi3, amber6, parse, pbamber) of a parm7's RADIUS_SET line as
+    tleap writes it ('ArgH and AspGluO modified Bondi2 radii (mbondi3)'), else ''."""
+    m = _RADIUS_SET.search((text or "").strip())
+    return m.group(1).lower() if m else ""
+
+
+def sander_kappa(salt):
+    """The Debye-Hueckel screening parameter (1/nm) sander uses for a salt concentration ``salt`` (M)."""
+    factor, exclusion = SANDER_KAPPA
+    return 10.0 * exclusion * math.sqrt(factor * max(0.0, float(salt or 0.0)))
 
 
 class MaskTopology:
@@ -621,6 +652,102 @@ def truncate_dcd(path, frames):
     return frames
 
 
+XTC_MAGIC = 1995  # every frame of a GROMACS XTC file starts with it (big-endian XDR)
+
+
+def xtc_frame_offsets(path):
+    """The byte offsets of the complete frames of an XTC file, and the end of the last one.  A frame: magic, atom
+    count, step, time, box (9 floats), the atom count again, then the coordinates: 3 n floats for up to 9 atoms,
+    otherwise the precision, the 3 + 3 integer bounds, the small index, a byte count and that many bytes (padded
+    to 4).  A frame cut off by an interruption is not counted."""
+    offsets = []
+    if not os.path.isfile(path):
+        return offsets, 0
+    size = os.path.getsize(path)
+    pos = 0
+    with open(path, "rb") as fh:
+        while pos + 56 <= size:
+            fh.seek(pos)
+            head = fh.read(56)
+            magic, natom = struct.unpack(">ii", head[:8])
+            if magic != XTC_MAGIC or natom <= 0 or struct.unpack(">i", head[52:56])[0] != natom:
+                break
+            if natom <= 9:
+                end = pos + 56 + 12 * natom
+            else:
+                rest = fh.read(36)
+                if len(rest) < 36:
+                    break
+                nbytes = struct.unpack(">i", rest[32:36])[0]
+                end = pos + 92 + (nbytes + 3) // 4 * 4
+            if end > size:
+                break
+            offsets.append(pos)
+            pos = end
+    return offsets, pos
+
+
+def xtc_frames(path):
+    """The number of complete frames of an XTC file (0 for a missing file)."""
+    return len(xtc_frame_offsets(path)[0])
+
+
+def truncate_xtc(path, frames):
+    """Keeps the first ``frames`` complete frames of an XTC file (those of the checkpoint a run continues from;
+    the frames after it, and a frame cut off by the interruption, are written again)."""
+    offsets, end = xtc_frame_offsets(path)
+    frames = min(frames, len(offsets))
+    with open(path, "r+b") as fh:
+        fh.truncate(offsets[frames] if frames < len(offsets) else end)
+    return frames
+
+
+def traj_frames(path):
+    """The frames of a run's trajectory, DCD or XTC (0 for a missing file)."""
+    return xtc_frames(path) if path.lower().endswith(".xtc") else dcd_frames(path)
+
+
+def truncate_trajectory(path, frames):
+    return truncate_xtc(path, frames) if path.lower().endswith(".xtc") else truncate_dcd(path, frames)
+
+
+class XTCFrames:
+    """An XTC reporter with OpenMM's XTCFile (OpenMM 8.1 and later), numbering frame k (1, 2 ...) as step k x
+    interval in a new file and in one continued after a checkpoint (OpenMM 8.1's XTCReporter numbers the frames it
+    appends from the step it starts at, so a continued run's frames would carry the wrong steps and times)."""
+
+    def __init__(self, path, interval, append=False, wrap=False):
+        _mm, app, _unit = _openmm()
+        if not hasattr(app, "XTCFile"):
+            raise RunError(xtc_missing())
+        self._path, self._interval, self._append, self._wrap, self._xtc = path, interval, append, wrap, None
+        if not append:
+            open(path, "wb").close()
+
+    def describeNextReport(self, simulation):
+        steps = self._interval - simulation.currentStep % self._interval
+        return (steps, True, False, False, False, self._wrap)
+
+    def report(self, simulation, state):
+        _mm, app, _unit = _openmm()
+        if self._xtc is None:
+            self._xtc = app.XTCFile(self._path, simulation.topology, simulation.integrator.getStepSize(),
+                                    self._interval, self._interval, self._append and os.path.getsize(self._path) > 0)
+        self._xtc.writeModel(state.getPositions(asNumpy=True), periodicBoxVectors=state.getPeriodicBoxVectors())
+
+    def flush(self):
+        """The frames on disk (OpenMM's XTCFile closes the file after every frame; this syncs it)."""
+        if os.path.isfile(self._path):
+            with open(self._path, "rb+") as fh:
+                os.fsync(fh.fileno())
+
+
+def xtc_missing():
+    mm, _app, _unit = _openmm()
+    return (f"XTC trajectories need OpenMM 8.1 or later (its XTCFile); this OpenMM is {mm.__version__} (FASTER's "
+            "OpenMM/8.0.0 module has none): load a newer OpenMM, or choose DCD as the step's 'Trajectory format'")
+
+
 # ------------------------------------------------------------------------------------------ PDB files (AMOEBA)
 # Nucleotide names of MDATK's schemes (mdatk.pdbtools.parse_residue_name): RNA A, A5, A3, AN, RA ..., L-RNA LA,
 # LA5, 0A, 0A5 ...; DNA DA, DA5, T ..., L-DNA 0DA (the CCD's), LDA (MDATK's builder).  OpenMM's PDBFile makes the
@@ -826,16 +953,85 @@ def log_line(fh, text=""):
         fh.flush()
 
 
-def build_system(cfg, prmtop, constraints, rigid, energy_only=False):
+def implicit(cfg):
+    """The generalized Born settings of an Amber system in implicit solvent, else None."""
+    return cfg.get("gb") if cfg.get("source") != "amoeba" and cfg.get("solvent") == "implicit" else None
+
+
+def standard_residue_names(topology):
+    """Gives the nucleotides of ``topology`` OpenMM's standard names (LG3, RA, AN ... -> G, A; LDA, 0DA -> DA);
+    returns [(residue, its name)] to put them back.  OpenMM's GBn2 gives the nucleic-acid parameters (Nguyen et
+    al. 2015) to the residues named A, C, G, U, DA, DC, DG, DT only; AmberPrmtopFile reads Amber's D end names
+    (G5, C3, DA5) as those itself, but not the L names, which would get the protein parameters (as in sander's
+    igb=8, whose list of nucleic-acid names has the D names and their end variants only)."""
+    saved = []
+    for res in topology.residues():
+        nt = nucleotide_name(res.name)
+        if nt and nt[0] != res.name:
+            saved.append((res, res.name))
+            res.name = nt[0]
+    return saved
+
+
+def amber_label(cfg):
+    """What the run logs as its system (the cluster profiles learn the speeds of each kind apart)."""
+    gb = implicit(cfg)
+    if gb:
+        return f"Amber topology, generalized Born implicit solvent ({gb['model']} = Amber igb={GB_MODELS[gb['model']][0]})"
+    return "Amber topology, explicit solvent (PME)"
+
+
+def gb_description(cfg, prmtop):
+    """The implicit-solvent line of a run's log: the model, the radii set of the topology, salt, dielectrics."""
+    gb = implicit(cfg)
+    igb, radii = GB_MODELS[gb["model"]]
+    have = radius_set(" ".join(read_parm7(cfg["topology"], {"RADIUS_SET"}).get("RADIUS_SET", [])))
+    nts = [r for r in prmtop.topology.residues() if nucleotide_name(r.name)]
+    return (f"{gb['model']} (igb={igb}), the topology's radii {have or 'of an unnamed set'} (the model's: {radii}), "
+            f"salt {gb['salt']:g} M (kappa {sander_kappa(gb['salt']):.5f}/nm, as sander computes it), dielectric "
+            f"{gb['solute_dielectric']:g} inside, {gb['solvent_dielectric']:g} outside, "
+            + ("the ACE surface-area term" if gb.get("sa") else "no surface-area term")
+            + (f"; {len(nts)} nucleotides under their standard names for OpenMM's GBn2 parameters"
+               if gb["model"] == "GBn2" and nts else ""))
+
+
+def build_system(cfg, prmtop, constraints, rigid, energy_only=False, log=None):
+    """The OpenMM system of the Amber topology: PME with the step's cutoff, or (implicit solvent) the step's
+    generalized Born model on a topology without a box; ``energy_only``: as sander's single point compares it (a
+    tight Ewald tolerance; no cutoff and no surface-area term in implicit solvent)."""
     mm, app, unit = _openmm()
     periodic = prmtop.topology.getPeriodicBoxVectors() is not None
+    gb = implicit(cfg)
     kw = {"nonbondedMethod": app.PME if periodic else app.NoCutoff,
           "constraints": app.HBonds if constraints else None, "rigidWater": rigid,
           "removeCMMotion": not energy_only}
-    if periodic:
+    if gb:
+        if periodic:
+            raise RunError(f"{cfg['topology']} has a periodic box (a solvated system): implicit solvent needs the "
+                           "topology without water and box (an Amber build with the water model 'none')")
+        kw.update(implicitSolvent=getattr(app, gb["model"]), soluteDielectric=gb["solute_dielectric"],
+                  solventDielectric=gb["solvent_dielectric"], implicitSolventKappa=sander_kappa(gb["salt"]),
+                  gbsaModel="ACE" if gb.get("sa") and not energy_only else None)
+        if gb.get("nonbonded") == "CutoffNonPeriodic" and not energy_only:
+            kw.update(nonbondedMethod=app.CutoffNonPeriodic, nonbondedCutoff=gb["cutoff"] / 10.0 * unit.nanometer)
+    elif periodic:
         kw["nonbondedCutoff"] = cfg["cutoff"] / 10.0 * unit.nanometer
         kw["ewaldErrorTolerance"] = 1e-5 if energy_only else cfg["ewald_tol"]
-    system = prmtop.createSystem(**kw)
+    saved = standard_residue_names(prmtop.topology) if gb else []
+    try:
+        import warnings
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            system = prmtop.createSystem(**kw)
+    finally:
+        for res, name in saved:
+            res.name = name
+    for w in caught:
+        if issubclass(w.category, (DeprecationWarning, PendingDeprecationWarning)):
+            continue
+        log_line(log, f"{TAG} note: OpenMM: {w.message}" + (
+            " (the topology's radii are not those OpenMM takes as this model's own: see the radii set)"
+            if "GB parameters" in str(w.message) else ""))
     loose = [i for i in range(system.getNumParticles())
              if system.getParticleMass(i).value_in_unit(unit.dalton) == 0 and not system.isVirtualSite(i)]
     if loose:
@@ -849,13 +1045,21 @@ def build_system(cfg, prmtop, constraints, rigid, energy_only=False):
 
 
 def force_groups(system):
-    """Puts every force into a group of its own (up to 31); returns [(group, name)]."""
+    """Puts every force into a group of its own (up to 31); returns [(group, name)].  An
+    AmoebaGeneralizedKirkwoodForce goes into the group of the AmoebaMultipoleForce: OpenMM computes the generalized
+    Kirkwood energy with the multipoles' (the polarisation responds to the continuum), and reports it there."""
+    forces = [system.getForce(k) for k in range(system.getNumForces())]
+    kinds = [type(f).__name__ for f in forces]
+    gk = "AmoebaGeneralizedKirkwoodForce" in kinds and "AmoebaMultipoleForce" in kinds
+    multipole = min(kinds.index("AmoebaMultipoleForce"), 31) if gk else None
     out = []
-    for k in range(system.getNumForces()):
-        f = system.getForce(k)
-        g = min(k, 31)
+    for k, f in enumerate(forces):
+        g = multipole if gk and kinds[k] == "AmoebaGeneralizedKirkwoodForce" else min(k, 31)
+        name = f.getName() or kinds[k]
+        if gk and kinds[k] == "AmoebaMultipoleForce":
+            name += " + AmoebaGeneralizedKirkwoodForce"
         f.setForceGroup(g)
-        out.append((g, f.getName() or type(f).__name__))
+        out.append((g, name))
     return out
 
 
@@ -881,7 +1085,8 @@ def reference_check(system, groups, context, xyz, box, tol, log):
     np = _numpy()
     started = time.time()
     ref = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
-    ref.setPeriodicBoxVectors(*_box_nm(box))
+    if box:
+        ref.setPeriodicBoxVectors(*_box_nm(box))
     ref.setPositions(_vec_nm(xyz))
     run_e, ref_e = group_energies(context, groups), group_energies(ref, groups)
     force_unit = unit.kilocalorie_per_mole / unit.angstrom
@@ -1047,7 +1252,8 @@ def report_line(simulation, run, step, dof, mass, start_wall, start_step, dt):
         raise RunError(f"{run['tag']}: the energy is not a number at step {step} (the system blew up: check the "
                        "minimisation, the time step and the restraints)")
     temp = 2.0 * ke * KCAL * 1000.0 / (dof * 8.314462618) if dof > 0 else 0.0
-    vectors = st.getPeriodicBoxVectors()
+    # (a state lists OpenMM's default box also without periodic boundaries: implicit solvent has no volume)
+    vectors = st.getPeriodicBoxVectors() if simulation.topology.getPeriodicBoxVectors() is not None else None
     extra = ""
     if vectors is not None:
         v = vectors.value_in_unit(unit.nanometer)
@@ -1105,6 +1311,8 @@ def _save_checkpoint(path, simulation, frames):
         if out is not None:
             out.flush()
             os.fsync(out.fileno())
+        elif hasattr(reporter, "flush"):
+            reporter.flush()
     state = simulation.context.getState(getPositions=True, getVelocities=True, getParameters=True,
                                         enforcePeriodicBox=False)
     data = {"step": simulation.currentStep, "frames": frames, "time_ps": state.getTime()._value,
@@ -1134,22 +1342,31 @@ def _resume(path, simulation, log):
     return int(data["step"]), int(data["frames"])
 
 
+def check_xtc(cfg):
+    """Stops at once (before a setup or a minimisation has run) when the step writes XTC trajectories and this
+    OpenMM cannot."""
+    _mm, app, _unit = _openmm()
+    if any((r.get("dcd") or "").lower().endswith(".xtc") for r in cfg.get("runs", [])) and not hasattr(app, "XTCFile"):
+        raise RunError(xtc_missing())
+
+
 def run_stage(cfg, tag):
     mm, app, unit = _openmm()
     runs = {r["tag"]: r for r in cfg["runs"]}
     if tag not in runs:
         raise RunError(f"no run {tag} (the step has: {', '.join(runs)})")
     run = runs[tag]
-    out, chk, dcd = run["out"], run["chk"], run.get("dcd") or ""
+    check_xtc(cfg)
+    out, chk, dcd = run["out"], run["chk"], run.get("dcd") or ""  # (dcd: the run's trajectory, DCD or XTC)
     resuming = bool(cfg.get("resume")) and run["kind"] == "md" and os.path.isfile(chk)
     note = ""
     if resuming:
         try:
             with open(chk, encoding="utf-8") as fh:
                 saved = json.load(fh)
-            if dcd and dcd_frames(dcd) < int(saved["frames"]):
+            if dcd and traj_frames(dcd) < int(saved["frames"]):
                 note = (f"{TAG} restarted: {dcd} has fewer frames than the checkpoint recorded "
-                        f"({dcd_frames(dcd)} < {saved['frames']}); the run starts again")
+                        f"({traj_frames(dcd)} < {saved['frames']}); the run starts again")
                 resuming = False
         except (OSError, ValueError, KeyError) as exc:
             note = f"{TAG} restarted: the checkpoint {chk} cannot be read ({exc}); the run starts again"
@@ -1180,8 +1397,7 @@ def _run(cfg, run, log, resuming):
         natom = topology.getNumAtoms()
         periodic = topology.getPeriodicBoxVectors() is not None
         constraints = False
-        log_line(log, f"{TAG} system: AMOEBA ({a.get('forcefield') or AMOEBA_FORCEFIELD}, "
-                      + ("AMOEBA14 water" if a.get("water") == "amoeba14" else "AMOEBA03 water") + ")")
+        log_line(log, f"{TAG} system: " + amoeba_label(a))
         log_line(log, f"{TAG} topology: {cfg['topology']}")
         log_line(log, f"{TAG} atoms: {natom}")
         if n_l:
@@ -1201,9 +1417,13 @@ def _run(cfg, run, log, resuming):
         natom = topology.getNumAtoms()
         periodic = topology.getPeriodicBoxVectors() is not None
         constraints = md and run["constraints"]
-        system = build_system(cfg, prmtop, constraints, rigid=constraints)
+        gb = implicit(cfg)
+        log_line(log, f"{TAG} system: " + amber_label(cfg))
+        system = build_system(cfg, prmtop, constraints, rigid=constraints, log=log)
         h_mass = hydrogen_masses(prmtop, system)
         hmr = h_mass is not None and h_mass > 2.0
+        if gb:
+            log_line(log, f"{TAG} implicit solvent: " + gb_description(cfg, prmtop))
         log_line(log, f"{TAG} topology: {cfg['topology']}")
         log_line(log, f"{TAG} atoms: {natom}")
         n_virtual = sum(1 for i in range(system.getNumParticles()) if system.isVirtualSite(i))
@@ -1252,7 +1472,8 @@ def _run(cfg, run, log, resuming):
     baro_temperature = ""  # the context parameter of the barostat's temperature (follows a ramp)
     if md and run["ensemble"] == "npt":
         if not periodic:
-            raise RunError(f"{run['tag']}: constant pressure needs a periodic box")
+            raise RunError(f"{run['tag']}: constant pressure needs a periodic box (implicit solvent has none: run "
+                           "the stage at constant volume, NVT)")
         # (the Monte Carlo acceptance divides by kT: a ramp from 0 K starts the barostat at 1 K)
         start_t = max(run["tempi"] if run["ramp"] else temp0, 1.0)
         if run["ntp"] == "2":
@@ -1271,7 +1492,9 @@ def _run(cfg, run, log, resuming):
         start_t = run["tempi"] if run["ramp"] else temp0
         if amoeba and dt > 0.0010001:
             integrator, substeps = mts_integrator(run, cfg["amoeba"], groups, start_t)
-            integration = (f"MTS Langevin (BAOAB-RESPA), {dt * 1000:g} fs: AmoebaMultipoleForce and AmoebaVdwForce "
+            slow = ("AmoebaMultipoleForce, AmoebaGeneralizedKirkwoodForce, AmoebaVdwForce and AmoebaWcaDispersionForce"
+                    if gk_solvent(cfg["amoeba"]) else "AmoebaMultipoleForce and AmoebaVdwForce")
+            integration = (f"MTS Langevin (BAOAB-RESPA), {dt * 1000:g} fs: {slow} "
                            f"every {dt * 1000:g} fs, the other forces every {dt * 1000 / substeps:g} fs")
         else:
             integrator = mm.LangevinMiddleIntegrator(start_t * unit.kelvin, run["gamma_ln"] / unit.picosecond,
@@ -1291,9 +1514,17 @@ def _run(cfg, run, log, resuming):
     if platform.getName() in ("CUDA", "OpenCL", "HIP"):
         log_line(log, f"{TAG} precision: {cfg['precision']}")
     log_line(log, f"{TAG} constraints: {'HBonds, rigid water' if constraints else 'none, flexible water'}")
-    if amoeba:
+    if amoeba and not periodic:
+        log_line(log, f"{TAG} cutoff: none, no periodic box" + (" (generalized Kirkwood implicit solvent)"
+                                                                 if gk_solvent(cfg["amoeba"]) else ""))
+    elif amoeba:
         log_line(log, f"{TAG} cutoff: real-space electrostatics {cfg['amoeba']['elec_cutoff']:g} A, van der Waals "
                       f"{cfg['amoeba']['vdw_cutoff']:g} A" + (", PME" if periodic else ", no periodic box"))
+    elif implicit(cfg):
+        gb = implicit(cfg)
+        log_line(log, f"{TAG} cutoff: " + (f"{gb['cutoff']:g} A, no periodic box (CutoffNonPeriodic: Coulomb shifted "
+                                           "to zero at the cutoff, as OpenMM's reaction field with dielectric 1)"
+                                           if gb.get("nonbonded") == "CutoffNonPeriodic" else "none, no periodic box"))
     else:
         log_line(log, f"{TAG} cutoff: {cfg['cutoff']:g} A" + (", PME" if periodic else ", no periodic box"))
     if integration:
@@ -1329,13 +1560,21 @@ def _run(cfg, run, log, resuming):
                                                     if run["ramp"] else f"{temp0:g} K")
                  + (f", Monte Carlo barostat {run['pres0']:g} bar every {run['mcbarint']} steps"
                     if run["ensemble"] == "npt" else ""))
-        if run.get("dcd"):
-            if resuming and os.path.isfile(run["dcd"]):
-                frames = truncate_dcd(run["dcd"], frames)
+        if run.get("dcd"):  # the trajectory, DCD or XTC: after a checkpoint the frames written after it are cut
+            wrap = bool(run["iwrap"] and periodic)
+            xtc = run["dcd"].lower().endswith(".xtc")
+            append = resuming and os.path.isfile(run["dcd"])
+            if append:
+                frames = truncate_trajectory(run["dcd"], frames)
+            if xtc:
+                simulation.reporters.append(XTCFrames(run["dcd"], run["ntwx"], append=append, wrap=wrap))
+            elif append:
                 simulation.reporters.append(app.DCDReporter(run["dcd"], run["ntwx"], append=True,
-                                                            enforcePeriodicBox=run["iwrap"]))
+                                                            enforcePeriodicBox=wrap))
             else:
-                simulation.reporters.append(app.DCDReporter(run["dcd"], run["ntwx"], enforcePeriodicBox=run["iwrap"]))
+                simulation.reporters.append(app.DCDReporter(run["dcd"], run["ntwx"], enforcePeriodicBox=wrap))
+            log_line(log, f"{TAG} trajectory: {run['dcd']} ({'XTC' if xtc else 'DCD'}), a frame every {run['ntwx']} "
+                          "steps" + (f", continued after frame {frames}" if append else ""))
         dof = 3 * sum(1 for i in range(system.getNumParticles()) if system.getParticleMass(i)._value > 0) \
             - system.getNumConstraints() - 3
         log_line(log, f"{TAG} report: {'step':>6s}  {'time (ps)':>12s}  {'E_pot (kcal/mol)':>16s}  "
@@ -1379,6 +1618,8 @@ def _run(cfg, run, log, resuming):
         fh.write(mm.XmlSerializer.serialize(state))
     os.replace(run["state"] + ".part", run["state"])
     xyz, vel, box = _state_arrays(state, natom)
+    if not periodic:  # (a state lists OpenMM's default box even without periodic boundaries)
+        box = None
     if run.get("rst7"):
         write_rst7(run["rst7"], xyz, vel if md else None, box, state.getTime().value_in_unit(unit.picosecond),
                    title=f"MDATK OpenMM {run['tag']}")
@@ -1395,13 +1636,27 @@ def _run(cfg, run, log, resuming):
 
 # ------------------------------------------------------------------------------------------ AMOEBA
 AMOEBA_FORCEFIELD = "amoeba2018.xml"  # OpenMM's AMOEBA 2018 (Tinker's amoebabio18.prm), with AMOEBA03 water
-AMOEBA_ION_NAMES = ("NA", "CL", "K", "MG")  # residue names OpenMM's Modeller and this helper give ions
+AMOEBA_GK_FORCEFIELD = "amoeba2018_gk.xml"  # generalized Kirkwood and WCA dispersion for amoeba2018.xml's types
+# the single-ion residues of amoeba2018.xml, as OpenMM's Modeller and this helper name them (the templates match by
+# element: Cl, Br as written there or CL, BR), with their charge and element; Sr2+ and Ba2+ came with OpenMM 8.4
+ION_CHARGES = {"LI": 1, "NA": 1, "K": 1, "RB": 1, "CS": 1, "MG": 2, "CA": 2, "ZN": 2, "SR": 2, "BA": 2,
+               "F": -1, "CL": -1, "BR": -1, "I": -1}
+ION_ELEMENTS = {"LI": "Li", "NA": "Na", "K": "K", "RB": "Rb", "CS": "Cs", "MG": "Mg", "CA": "Ca", "ZN": "Zn",
+                "SR": "Sr", "BA": "Ba", "F": "F", "CL": "Cl", "BR": "Br", "I": "I"}
+ION_LABELS = {k: v + ("+" if q == 1 else "2+" if q == 2 else "-") for k, v in ION_ELEMENTS.items()
+              for q in (ION_CHARGES[k],)}
+AMOEBA_ION_NAMES = tuple(ION_CHARGES)  # residue names OpenMM's Modeller and this helper give ions
+# the salts of the step's 'Salt' (cation, anion): every monovalent cation and anion of amoeba2018.xml
+SALTS = {f"{ION_ELEMENTS[c]}{ION_ELEMENTS[a]}": (c, a) for c in ("NA", "K", "LI", "RB", "CS")
+         for a in ("CL", "F", "BR", "I")}
 WATER_NAMES = ("HOH", "WAT")
 # force groups of an AMOEBA system: the energy report and the multiple-time-step splitting (the slow multipole and
-# van der Waals forces in the outer step, the rest in the inner one)
-G_VALENCE, G_VDW, G_MULTIPOLE, G_POSRES, G_DISTRES = 0, 1, 2, 3, 4
+# van der Waals forces in the outer step, the rest in the inner one); generalized Kirkwood goes with the multipoles
+# (OpenMM computes it with them) and the WCA dispersion of the continuum is slow as well
+G_VALENCE, G_VDW, G_MULTIPOLE, G_POSRES, G_DISTRES, G_WCA = 0, 1, 2, 3, 4, 5
 GROUP_LABELS = {G_VALENCE: "AMOEBA valence terms", G_VDW: "AmoebaVdwForce", G_MULTIPOLE: "AmoebaMultipoleForce",
-                G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints"}
+                G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints", G_WCA: "AmoebaWcaDispersionForce"}
+SLOW_GROUPS = (G_MULTIPOLE, G_VDW, G_WCA)
 BOHR_NM = 0.052917720859  # the Bohr radius OpenMM's Tinker conversion used for amoeba2018.xml (CODATA 2006)
 # AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): Tinker's
 # params/water14.prm (TinkerTools/tinker, release branch), the parameter lines as written there.  Its global
@@ -1602,7 +1857,12 @@ def mirror_problems(system, atoms):
     yz change sign in a mirrored local frame), a torsion (also a stretch- or angle-torsion term) with a phase
     other than 0 or 180 degrees, a torsion-torsion grid term, or a force of a kind not known here.  Bonds, angles,
     Urey-Bradley, in-plane and out-of-plane bending, pi-torsions (sin^2), stretch-bend and van der Waals terms
-    depend on distances and angles only."""
+    depend on distances and angles only.  So do the implicit-solvent terms of amoeba2018_gk.xml: generalized
+    Kirkwood gives every atom scalars only (charge, radius, descreening scale, descreening radius, neck factor) and
+    its energy comes from the Born radii (distances) and the multipoles and induced dipoles in the global frame,
+    whose mirror images the multipole check above guarantees; the WCA dispersion and the cavity term take radii and
+    well depths (scalars) and distances.  A mirrored structure therefore has the same generalized Kirkwood energy and
+    mirrored forces (tests/test_openmm_amoeba_run.py checks it)."""
     mm, _app, _unit = _openmm()
     atoms = set(atoms)
     out = []
@@ -1612,10 +1872,18 @@ def mirror_problems(system, atoms):
     def touches(particles):
         return any(p in atoms for p in particles)
 
+    symmetric = (mm.HarmonicBondForce, mm.HarmonicAngleForce, mm.CustomBondForce, mm.CustomAngleForce,
+                 mm.AmoebaVdwForce, mm.CMMotionRemover, mm.AmoebaGeneralizedKirkwoodForce, mm.AmoebaWcaDispersionForce)
     for force in system.getForces():
         kind, name = type(force).__name__, force.getName()
-        if isinstance(force, (mm.HarmonicBondForce, mm.HarmonicAngleForce, mm.CustomBondForce, mm.CustomAngleForce,
-                              mm.AmoebaVdwForce, mm.CMMotionRemover)) or "Barostat" in kind:
+        if isinstance(force, mm.AmoebaGeneralizedKirkwoodForce):
+            # the per-particle parameters must be scalars (a vector or tensor would carry a frame and a hand)
+            bad = [k for k in sorted(atoms)[:1] if any(isinstance(_value(x), (list, tuple))
+                                                       for x in force.getParticleParameters(k))]
+            if bad:
+                out.append("generalized Kirkwood parameters that are not scalars")
+            continue
+        if isinstance(force, symmetric) or "Barostat" in kind:
             continue
         if isinstance(force, mm.PeriodicTorsionForce):
             bad = [k for k in range(force.getNumTorsions()) if touches(force.getTorsionParameters(k)[:4])
@@ -1778,37 +2046,62 @@ def add_solvent(modeller, forcefield, kw, log):
                   f"has no template for the solute: {first})")
 
 
-ION_ELEMENTS = {"NA": "Na", "K": "K", "CL": "Cl", "MG": "Mg"}
-ION_LABELS = {"NA": "Na+", "K": "K+", "CL": "Cl-", "MG": "Mg2+"}
 WATER_MOLARITY = 55.4  # mol/L of pure water, as OpenMM's Modeller counts salt pairs from the number of waters
+
+
+def salt_ions(a):
+    """(cation, anion, divalent ion) residue names of the AMOEBA settings: the salt (NaCl ...) and the divalent
+    ion (MG ...)."""
+    cation, anion = SALTS.get(a.get("salt") or "NaCl", SALTS["NaCl"])
+    divalent = (a.get("divalent") or "MG").upper()
+    if ION_CHARGES.get(divalent) != 2:
+        raise RunError(f"{divalent} is no divalent ion of amoeba2018 (MG, CA, ZN, SR, BA)")
+    return cation, anion, divalent
 
 
 def ion_counts(charge, waters, a):
     """{residue name: count} of the ions the helper adds to a solute of net ``charge`` (e) in ``waters`` waters:
-    ``mg_count`` Mg2+ with 2 Cl- each; the counter-ions that neutralise the solute (``neutralize``); the salt
-    pairs of ``ionic_strength`` M, counted as OpenMM's Modeller counts them (the waters less the counter-ions,
-    times the molarity over 55.4 M, rounded)."""
-    cation = "K" if a.get("salt") == "KCl" else "NA"
+    ``mg_count`` divalent ions (``divalent``, Mg2+ by default) with two anions each; the counter-ions that
+    neutralise the solute (``neutralize``); the salt pairs of ``ionic_strength`` M, counted as OpenMM's Modeller
+    counts them (the waters less the counter-ions, times the molarity over 55.4 M, rounded).  The salt (``salt``,
+    NaCl by default) gives the cation and the anion."""
+    cation, anion, divalent = salt_ions(a)
     mg = int(a.get("mg_count") or 0)
     q = int(round(charge))
     pos = max(0, -q) if a.get("neutralize", True) else 0
     neg = max(0, q) if a.get("neutralize", True) else 0
     pairs = int(math.floor((waters - pos - neg) * float(a.get("ionic_strength") or 0.0) / WATER_MOLARITY + 0.5))
-    return {"MG": mg, cation: pos + pairs, "CL": 2 * mg + neg + pairs}
+    return {divalent: mg, cation: pos + pairs, anion: 2 * mg + neg + pairs}
+
+
+def missing_ions(forcefield, kinds):
+    """The ions of ``kinds`` (residue names) no template of ``forcefield`` matches: Sr2+ and Ba2+ are in
+    amoeba2018.xml from OpenMM 8.4 on."""
+    _mm, app, _unit = _openmm()
+    top = app.Topology()
+    chain = top.addChain()
+    for kind in kinds:
+        res = top.addResidue(kind, chain)
+        top.addAtom(kind, app.Element.getBySymbol(ION_ELEMENTS[kind]), res)
+    unmatched = {r.name for r in forcefield.getUnmatchedResidues(top)}
+    return [k for k in kinds if k in unmatched]
 
 
 def place_ions(modeller, n_solute, counts, a, log):
     """Replaces waters by ions, chosen at random with the seed ``ion_seed`` (the same seed and system give the
-    same places, whatever the OpenMM version): first ``counts['MG']`` Mg2+ and two Cl- each, on waters whose oxygen
-    is at least ``mg_solute_dist`` from every solute atom and ``ion_dist`` from every ion; then the counter-ions
-    and salt (Na+ or K+, Cl-) on waters at least ``salt_dist`` from every ion (any distance from the solute, as
-    OpenMM's Modeller).  Logs the counts and the smallest distances."""
+    same places, whatever the OpenMM version): first the divalent ions (``counts`` of a charge-2 name: Mg2+ ...)
+    and two anions each, on waters whose oxygen is at least ``mg_solute_dist`` from every solute atom and
+    ``ion_dist`` from every ion; then the counter-ions and salt (the monovalent cation and anion) on waters at least
+    ``salt_dist`` from every ion (any distance from the solute, as OpenMM's Modeller).  Logs the counts and the
+    smallest distances."""
     np = _numpy()
     mm, app, unit = _openmm()
-    mg = int(counts.get("MG", 0))
-    cation = "K" if counts.get("K") else "NA"
-    monovalent = [cation] * int(counts.get(cation, 0)) + ["CL"] * (int(counts.get("CL", 0)) - 2 * mg)
-    plan = [("MG", True)] * mg + [("CL", True)] * (2 * mg) + [(k, False) for k in monovalent]
+    divalent = next((k for k, n in counts.items() if ION_CHARGES.get(k) == 2 and n), "MG")
+    mg = int(counts.get(divalent, 0))
+    cation = next((k for k, n in counts.items() if ION_CHARGES.get(k) == 1 and n), "NA")
+    anion = next((k for k in counts if ION_CHARGES.get(k) == -1), "CL")
+    monovalent = [cation] * int(counts.get(cation, 0)) + [anion] * (int(counts.get(anion, 0)) - 2 * mg)
+    plan = [(divalent, True)] * mg + [(anion, True)] * (2 * mg) + [(k, False) for k in monovalent]
     if not plan:
         return
     import random
@@ -1847,9 +2140,10 @@ def place_ions(modeller, n_solute, counts, a, log):
                 done[kd] = done.get(kd, 0) + 1
             what = ", ".join(f"{done.get(kd, 0)} of {n} {ION_LABELS[kd]}" for kd, n in counts.items() if n)
             raise RunError(f"not enough waters to replace by ions ({what} placed): "
-                           + (f"Mg2+ and its Cl- need {a['mg_solute_dist']:g} A from the solute and {a['ion_dist']:g} "
-                              "A from every ion" if with_mg else f"Na+ / K+ / Cl- need {a['salt_dist']:g} A from every "
-                              "ion") + "; give a larger padding, fewer ions or shorter distances")
+                           + (f"{ION_LABELS[divalent]} and its {ION_LABELS[anion]} need {a['mg_solute_dist']:g} A from "
+                              f"the solute and {a['ion_dist']:g} A from every ion" if with_mg else
+                              f"{ION_LABELS[cation]} / {ION_LABELS[anion]} need {a['salt_dist']:g} A from every ion")
+                           + "; give a larger padding, fewer ions or shorter distances")
     modeller.delete(chosen)
     ions_top = app.Topology()
     used_ids = {c.id for c in modeller.topology.chains()}
@@ -1865,7 +2159,8 @@ def place_ions(modeller, n_solute, counts, a, log):
     line = f"{TAG} ions: {text} replaced waters (seed {a.get('ion_seed', 1)})"
     mgs = [p for kd, p in placed[:mg]]
     if mgs:
-        line += f"; nearest solute atom {min(_min_distance(p, solute, box) for p in mgs):.2f} A from an Mg2+"
+        line += (f"; nearest solute atom {min(_min_distance(p, solute, box) for p in mgs):.2f} A from "
+                 f"{'an' if divalent == 'MG' else 'a'} {ION_LABELS[divalent]}")
     if nearest != float("inf"):
         line += f"; nearest ion pair {nearest:.2f} A"
     log_line(log, line)
@@ -1892,16 +2187,45 @@ def box_widths(vectors_nm):
     return 0.5 * min(v[0][0], v[1][1], v[2][2])
 
 
+def gk_solvent(a):
+    """Whether the AMOEBA settings ``a`` put the system into generalized Kirkwood implicit solvent."""
+    return a.get("solvent") == "gk"
+
+
+def amoeba_label(a):
+    """What the runs and the setup log as the AMOEBA system (the cluster profiles learn generalized Kirkwood speeds
+    apart from explicit water's)."""
+    ff = a.get("forcefield") or AMOEBA_FORCEFIELD
+    if gk_solvent(a):
+        return f"AMOEBA ({ff} + {a.get('gk_forcefield') or AMOEBA_GK_FORCEFIELD}, generalized Kirkwood implicit solvent)"
+    return f"AMOEBA ({ff}, " + ("AMOEBA14 water" if a.get("water") == "amoeba14" else "AMOEBA03 water") + ")"
+
+
+def amoeba_forcefield(a):
+    """amoeba2018.xml, with amoeba2018_gk.xml in generalized Kirkwood implicit solvent: OpenMM's ForceField reads
+    both into one force field (the second adds an AmoebaGeneralizedKirkwoodForce and an AmoebaWcaDispersionForce
+    for the atom types and classes of the first)."""
+    _mm, app, _unit = _openmm()
+    files = [a.get("forcefield") or AMOEBA_FORCEFIELD]
+    if gk_solvent(a):
+        files.append(a.get("gk_forcefield") or AMOEBA_GK_FORCEFIELD)
+    return app.ForceField(*files)
+
+
 def amoeba_system(cfg, topology):
     """The OpenMM system of ``topology`` (standard names) with amoeba2018: PME (real-space electrostatics and
     van der Waals cutoffs of the step, its Ewald tolerance) when the topology has a box, else no cutoff; mutual
-    (or extrapolated) polarisation; no constraints and flexible water; AMOEBA14 water when chosen."""
+    (or extrapolated) polarisation; no constraints and flexible water; AMOEBA14 water when chosen.  In generalized
+    Kirkwood implicit solvent (amoeba2018_gk.xml) there is no box and no cutoff (OpenMM refuses any other)."""
     _mm, app, unit = _openmm()
     a = cfg["amoeba"]
-    forcefield = app.ForceField(a.get("forcefield") or AMOEBA_FORCEFIELD)
+    forcefield = amoeba_forcefield(a)
     kw = {"constraints": None, "rigidWater": False, "polarization": a["polarization"]}
     if a["polarization"] == "mutual":
         kw["mutualInducedTargetEpsilon"] = a["induced_eps"]
+    if gk_solvent(a) and topology.getPeriodicBoxVectors() is not None:
+        raise RunError("generalized Kirkwood implicit solvent takes no periodic box: the system PDB has one (CRYST1), "
+                       "a solvated system")
     if topology.getPeriodicBoxVectors() is not None:
         kw.update(nonbondedMethod=app.PME, nonbondedCutoff=a["elec_cutoff"] / 10.0 * unit.nanometer,
                   vdwCutoff=a["vdw_cutoff"] / 10.0 * unit.nanometer, ewaldErrorTolerance=a["ewald_tol"])
@@ -1938,20 +2262,28 @@ def check_mirror(system, topology, residues):
 
 
 def amoeba_groups(system, slow_together=False):
-    """Force groups of an AMOEBA system (valence 0, van der Waals 1, multipoles 2, restraints 3 / 4); returns
-    [(group, label)] of the groups used.  ``slow_together``: the van der Waals forces in the multipoles' group (for
-    multiple time stepping: the integrator evaluates both at once, where two groups make it evaluate one of them
-    twice per step)."""
+    """Force groups of an AMOEBA system (valence 0, van der Waals 1, multipoles 2, restraints 3 / 4, the WCA
+    dispersion of generalized Kirkwood 5; generalized Kirkwood itself goes with the multipoles, whose kernel
+    computes it); returns [(group, label)] of the groups used.  ``slow_together``: the van der Waals forces (and the
+    WCA dispersion) in the multipoles' group (for multiple time stepping: the integrator evaluates them at once,
+    where several groups make it evaluate some of them twice per step)."""
     used = set()
+    kinds = set()
     for force in system.getForces():
         kind, name = type(force).__name__, force.getName()
-        g = {"AmoebaMultipoleForce": G_MULTIPOLE, "AmoebaVdwForce": G_MULTIPOLE if slow_together else G_VDW}.get(
+        kinds.add(kind)
+        g = {"AmoebaMultipoleForce": G_MULTIPOLE, "AmoebaGeneralizedKirkwoodForce": G_MULTIPOLE,
+             "AmoebaVdwForce": G_MULTIPOLE if slow_together else G_VDW,
+             "AmoebaWcaDispersionForce": G_MULTIPOLE if slow_together else G_WCA}.get(
             kind, {"PositionalRestraints": G_POSRES, "DistanceRestraints": G_DISTRES}.get(name, G_VALENCE))
         force.setForceGroup(g)
         used.add(g)
     labels = dict(GROUP_LABELS)
+    gk = "AmoebaGeneralizedKirkwoodForce" in kinds
+    slow = ["AmoebaMultipoleForce"] + (["AmoebaGeneralizedKirkwoodForce"] if gk else [])
     if slow_together:
-        labels[G_MULTIPOLE] = "AmoebaMultipoleForce + AmoebaVdwForce"
+        slow += ["AmoebaVdwForce"] + (["AmoebaWcaDispersionForce"] if "AmoebaWcaDispersionForce" in kinds else [])
+    labels[G_MULTIPOLE] = " + ".join(slow)
     return [(g, labels[g]) for g in sorted(used)]
 
 
@@ -1966,15 +2298,15 @@ def set_temperature(integrator, kelvin):
 
 
 def mts_integrator(run, a, groups, temperature):
-    """OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the multipole and van der Waals groups once per step of
-    ``run['dt']``, every other group every ``mts_inner`` fs."""
+    """OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the multipole (with generalized Kirkwood), van der Waals and
+    WCA dispersion groups once per step of ``run['dt']``, every other group every ``mts_inner`` fs."""
     mm, _app, unit = _openmm()
     substeps = int(round(run["dt"] * 1000.0 / a["mts_inner"]))
     if substeps < 1 or abs(substeps * a["mts_inner"] - run["dt"] * 1000.0) > 1e-6:
         raise RunError(f"{run['tag']}: dt = {run['dt'] * 1000:g} fs is no multiple of the inner time step "
                        f"({a['mts_inner']:g} fs)")
-    slow = [(g, 1) for g, _l in groups if g in (G_MULTIPOLE, G_VDW)]
-    fast = [(g, substeps) for g, _l in groups if g not in (G_MULTIPOLE, G_VDW)]
+    slow = [(g, 1) for g, _l in groups if g in SLOW_GROUPS]
+    fast = [(g, substeps) for g, _l in groups if g not in SLOW_GROUPS]
     return mm.MTSLangevinIntegrator(temperature * unit.kelvin, run["gamma_ln"] / unit.picosecond,
                                     run["dt"] * unit.picosecond, slow + fast), substeps
 
@@ -2030,10 +2362,21 @@ def setup_command(cfg):
 
 def _setup(cfg, a, log):
     mm, app, unit = _openmm()
+    gk = gk_solvent(a)
     log_line(log, f"{TAG} {cfg.get('version', '')} setup: the AMOEBA system")
     log_line(log, f"{TAG} openmm: {mm.__version__}")
-    log_line(log, f"{TAG} force field: {a.get('forcefield') or AMOEBA_FORCEFIELD}, "
-                  + ("AMOEBA14 water (Tinker's water14.prm)" if a.get("water") == "amoeba14" else "AMOEBA03 water"))
+    check_xtc(cfg)
+    if gk:
+        log_line(log, f"{TAG} force field: {a.get('forcefield') or AMOEBA_FORCEFIELD} + "
+                      f"{a.get('gk_forcefield') or AMOEBA_GK_FORCEFIELD} (generalized Kirkwood implicit solvent: "
+                      "AmoebaGeneralizedKirkwoodForce with the cavity term, AmoebaWcaDispersionForce; no box, no "
+                      "cutoff)")
+        if a["solvate"]:
+            raise RunError("generalized Kirkwood implicit solvent takes the structure as it is: it is not solvated "
+                           "(untick the step's 'Solvate and add ions')")
+    else:
+        log_line(log, f"{TAG} force field: {a.get('forcefield') or AMOEBA_FORCEFIELD}, "
+                      + ("AMOEBA14 water (Tinker's water14.prm)" if a.get("water") == "amoeba14" else "AMOEBA03 water"))
     log_line(log, f"{TAG} structure: {a['structure']}")
     pdb, atoms, residues, links = load_structure(a["structure"], a["system_pdb"])
     problems = structure_problems(atoms, residues, links)
@@ -2049,7 +2392,7 @@ def _setup(cfg, a, log):
     if hands["L"]:
         log_line(log, f"{TAG} L nucleotides: read under the D names (the same atoms and bonds) and written back "
                       "under their own")
-    forcefield = app.ForceField(a.get("forcefield") or AMOEBA_FORCEFIELD)
+    forcefield = amoeba_forcefield(a)
     missing = template_problems(forcefield, pdb.topology, atoms, residues)
     if missing:
         raise RunError("no AMOEBA template matches " + "; ".join(missing))
@@ -2058,6 +2401,15 @@ def _setup(cfg, a, log):
         if a.get("state"):
             raise RunError("a starting state belongs to a solvated system: the structure is solvated again only "
                            "without one (the step's 'Solvate and add ions')")
+        cation, anion, divalent = salt_ions(a)
+        used = [cation, anion] + ([divalent] if int(a.get("mg_count") or 0) else [])
+        absent = missing_ions(forcefield, used)
+        if absent:
+            raise RunError(f"{' and '.join(ION_LABELS[k] for k in absent)}: {a.get('forcefield') or AMOEBA_FORCEFIELD} "
+                           f"of this OpenMM ({mm.__version__}) has no template for {'them' if len(absent) > 1 else 'it'}"
+                           + (" (Sr2+ and Ba2+ came with OpenMM 8.4; Grace's OpenMM/8.3.1 and FASTER's 8.0.0 have "
+                              "neither): load OpenMM 8.4 or later, or choose another divalent ion"
+                              if set(absent) <= {"SR", "BA"} else ""))
         n_solute = topology.getNumAtoms()
         modeller = app.Modeller(topology, positions)
         charge = solute_charge(forcefield, topology)
@@ -2070,10 +2422,19 @@ def _setup(cfg, a, log):
         names = [r.name for r in modeller.topology.residues()]
         log_line(log, f"{TAG} solvated: {a['box_shape']} box, {a['padding']:g} A from the solute (its bounding "
                       f"sphere) to the box faces, solute charge {charge:+.2f} e, {names.count('HOH')} waters, "
-                      f"{names.count('NA')} Na+, {names.count('K')} K+, {names.count('MG')} Mg2+, {names.count('CL')} "
-                      f"Cl- ({a['salt']} {a['ionic_strength']:g} M" + (", neutralised" if a["neutralize"] else "")
+                      + ", ".join(f"{names.count(k)} {ION_LABELS[k]}" for k in (cation, divalent, anion))
+                      + f" ({a['salt']} {a['ionic_strength']:g} M" + (", neutralised" if a["neutralize"] else "")
+                      + (f", {ION_LABELS[divalent]} with two {ION_LABELS[anion]} each" if counts[divalent] else "")
                       + "; water placed as OpenMM's TIP3P box, relaxed to AMOEBA geometry by the first minimisation)")
         topology, positions = modeller.topology, modeller.positions
+    elif gk:
+        if topology.getPeriodicBoxVectors() is not None:
+            log_line(log, f"{TAG} note: the structure's box (CRYST1) is dropped: generalized Kirkwood has none")
+            topology.setPeriodicBoxVectors(None)
+        waters = sum(1 for r in topology.residues() if r.name in WATER_NAMES)
+        if waters:
+            log_line(log, f"{TAG} note: {waters} waters of the structure stay, as explicit AMOEBA waters in the "
+                          "continuum")
     elif topology.getPeriodicBoxVectors() is None and not a.get("state"):
         raise RunError(f"{a['structure']} has no box (CRYST1): solvate it (the step's 'Solvate and add ions') or "
                        "give the system PDB of an earlier AMOEBA step with its state")
@@ -2087,21 +2448,26 @@ def _setup(cfg, a, log):
         xyz, _vel, state_box = read_coordinates(a["state"], natom)
         box = state_box or box
         log_line(log, f"{TAG} starting state: {a['state']}")
-    if box is None:
+    if gk:
+        box = None  # (a state written by a run of a system without a box still lists OpenMM's default box)
+        log_line(log, f"{TAG} box: none (generalized Kirkwood implicit solvent, no cutoff)")
+    elif box is None:
         raise RunError("the system has no periodic box")
-    topology.setPeriodicBoxVectors(_box_nm(box))
-    limit = largest_cutoff(*box)
-    longest = max(a["elec_cutoff"], a["vdw_cutoff"])
-    log_line(log, f"{TAG} box: {box[0]:.3f} {box[1]:.3f} {box[2]:.3f} A, {box[3]:.2f} {box[4]:.2f} {box[5]:.2f} deg "
-                  f"(cutoffs up to {limit:.2f} A)")
-    if longest > limit + 1e-6:
-        raise RunError(f"the box is too small for the {longest:g} A cutoff (OpenMM takes at most half its smallest "
-                       f"width, {limit:.2f} A here): a larger padding or a shorter cutoff")
+    else:
+        topology.setPeriodicBoxVectors(_box_nm(box))
+        limit = largest_cutoff(*box)
+        longest = max(a["elec_cutoff"], a["vdw_cutoff"])
+        log_line(log, f"{TAG} box: {box[0]:.3f} {box[1]:.3f} {box[2]:.3f} A, {box[3]:.2f} {box[4]:.2f} {box[5]:.2f} "
+                      f"deg (cutoffs up to {limit:.2f} A)")
+        if longest > limit + 1e-6:
+            raise RunError(f"the box is too small for the {longest:g} A cutoff (OpenMM takes at most half its "
+                           f"smallest width, {limit:.2f} A here): a larger padding or a shorter cutoff")
     _ff, system = amoeba_system(cfg, topology)
     n_l = check_mirror(system, topology, residues)
     if n_l:
         log_line(log, f"{TAG} mirror check: passed for {n_l} L nucleotides (no chirality atoms or y components in "
-                      "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms)")
+                      "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms"
+                      + ("; generalized Kirkwood and WCA dispersion take scalars per atom" if gk else "") + ")")
     charge = 0.0
     for force in system.getForces():
         if isinstance(force, mm.AmoebaMultipoleForce):
@@ -2111,8 +2477,10 @@ def _setup(cfg, a, log):
     groups = force_groups(system)
     platform, props = platform_and_properties(cfg)
     context = mm.Context(system, mm.VerletIntegrator(0.001), platform, props)
-    context.setPeriodicBoxVectors(*_box_nm(box))
+    if box:
+        context.setPeriodicBoxVectors(*_box_nm(box))
     context.setPositions(_vec_nm(xyz))
+    log_line(log, f"{TAG} system: " + amoeba_label(a))
     log_line(log, f"{TAG} platform: {platform.getName()}")
     log_line(log, f"{TAG} energies of the starting coordinates (kcal/mol):")
     total = 0.0
@@ -2198,9 +2566,15 @@ def energy_terms(cfg, coordinates):
     elect = energy(nb_group) if nb_group else 0.0
     terms["ELECT"] = elect
     terms["VDW"] = full - elect + (energy(custom) if custom else 0.0)
-    total = sum(terms.values())
-    return {"terms": terms, "total": total, "forces": sorted({n for _g, n in groups}), "atoms": natom,
-            "coordinates": coordinates}
+    result = {"forces": sorted({n for _g, n in groups}), "atoms": natom, "coordinates": coordinates}
+    gb = implicit(cfg)
+    if gb:  # the generalized Born energy (no surface-area term: sander's gbsa=0)
+        terms["EGB"] = energy([g for g, n in groups if n in GB_FORCES])
+        result["gb"] = {"model": gb["model"], "igb": GB_MODELS[gb["model"]][0],
+                        "l_nucleotides": sorted({r.name for r in prmtop.topology.residues()
+                                                 if (nucleotide_name(r.name) or ("", "", ""))[2] == "L"})}
+    result.update(terms=terms, total=sum(terms.values()))
+    return result
 
 
 PAIR_RE = re.compile(r"(\d-\d [A-Z]+|[A-Z][A-Z0-9]*)\s*=\s*([-+]?\d+\.\d+(?:[eE][-+]?\d+)?|\*+)")
@@ -2229,14 +2603,19 @@ def sander_terms(path):
 
 
 def compare(sander, openmm_terms, tolerances=None):
-    """[(term, sander, OpenMM, difference, allowed, ok)]."""
+    """[(term, sander, OpenMM, difference, allowed, ok)]; EGB (the generalized Born energy) when OpenMM's terms have
+    it (implicit solvent)."""
     tolerances = tolerances or TOLERANCES
     pairs = [("BOND", sander["BOND"]), ("ANGLE", sander["ANGLE"]), ("DIHED", sander["DIHED"]),
              ("VDW", sander["VDWAALS"] + sander["1-4 VDW"]), ("ELECT", sander["EEL"] + sander["1-4 EEL"])]
+    if "EGB" in openmm_terms:
+        if "EGB" not in sander:
+            raise RunError("sander printed no EGB: its input was not the generalized Born single point (igb)")
+        pairs.append(("EGB", sander["EGB"]))
     rows = []
     for term, a in pairs:
         b = openmm_terms[term]
-        absolute, relative = tolerances[term]
+        absolute, relative = tolerances.get(term, TOLERANCES[term])
         allowed = max(absolute, relative * abs(a))
         rows.append((term, a, b, b - a, allowed, abs(b - a) <= allowed))
     return rows
@@ -2248,7 +2627,10 @@ def energy_command(cfg):
     print(f"{TAG} energy check of {cfg['coordinates']} ({result['atoms']} atoms; no constraints, no long-range "
           "corrections; kcal/mol)")
     print(f"{TAG} forces: {', '.join(result['forces'])}")
-    for key in ("BOND", "ANGLE", "DIHED", "VDW", "ELECT"):
+    if result.get("gb"):
+        print(f"{TAG} implicit solvent: {result['gb']['model']} (igb={result['gb']['igb']}), no cutoff, no "
+              "surface-area term (as sander's single point: cut=9999, rgbmax=9999, gbsa=0)")
+    for key in ("BOND", "ANGLE", "DIHED", "VDW", "ELECT") + (("EGB",) if "EGB" in result["terms"] else ()):
         print(f"{TAG} energy {key}: {result['terms'][key]:.4f}")
     print(f"{TAG} energy total: {result['total']:.4f}")
     with open(e["json"] + ".part", "w", encoding="utf-8") as fh:
@@ -2260,10 +2642,22 @@ def energy_command(cfg):
 def compare_command(cfg, mdout):
     with open(cfg["energy"]["json"], encoding="utf-8") as fh:
         result = json.load(fh)
-    rows = compare(sander_terms(mdout), result["terms"], cfg["energy"].get("tolerances"))
+    terms = dict(result["terms"])
+    gb = result.get("gb") or {}
+    skipped = ""
+    if gb.get("igb") == 8 and gb.get("l_nucleotides"):
+        # sander's igb=8 gives the nucleic-acid GB-Neck2 parameters to the residues of its list of D names (A, A5,
+        # G3, DA ...; isnucat in egb.F90), so L nucleotides (LA ...) get the protein ones there; OpenMM here gives
+        # them the nucleic-acid ones, as the D residues they mirror
+        skipped = terms.pop("EGB")
+    rows = compare(sander_terms(mdout), terms, cfg["energy"].get("tolerances"))
     print(f"{'term':8s}{'sander':>16s}{'OpenMM':>16s}{'difference':>14s}{'allowed':>12s}")
     for term, a, b, d, allowed, ok in rows:
         print(f"{term:8s}{a:16.4f}{b:16.4f}{d:14.4f}{allowed:12.4f}  {'ok' if ok else 'MISMATCH'}")
+    if skipped != "":
+        print(f"{'EGB':8s}{'':>16s}{skipped:16.4f}  not compared: sander's igb=8 gives the L nucleotides "
+              f"({', '.join(gb['l_nucleotides'])}) the protein parameters of GB-Neck2 (it knows the D names only), "
+              "OpenMM here the nucleic-acid ones of the D residues they mirror")
     bad = [r[0] for r in rows if not r[5]]
     if bad:
         print(f"ERROR: OpenMM and sander disagree on {', '.join(bad)}: OpenMM does not reproduce the Amber force "
@@ -2284,6 +2678,8 @@ def pdb_command(cfg, coordinates, target, dry):
         topology = app.AmberPrmtopFile(cfg["topology"]).topology
     natom = topology.getNumAtoms()
     xyz, _vel, box = read_coordinates(coordinates, natom)
+    if topology.getPeriodicBoxVectors() is None:  # implicit solvent: a state still lists OpenMM's default box
+        box = None
     strip = None
     if dry:
         strip = mask_select(cfg["strip_mask"], mask_topology(cfg))

@@ -25,6 +25,10 @@ written back under their own, solvated in a truncated octahedron (or a cube or d
 and optional Mg2+, mutual polarisation, PME with 7 A real-space electrostatics and 12 A van der Waals cutoffs,
 no constraints (1 fs, or 2 fs by multiple time stepping).  Its outputs are a system PDB (the topology for the
 analysis), OpenMM states and DCD frames.
+
+Either system can run in implicit solvent ('Solvent'): the Amber topology of a build without water with one of
+the generalized Born models of OpenMM's AmberPrmtopFile (HCT, OBC1, OBC2, GBn, GBn2: Amber's igb 1, 2, 5, 7, 8),
+AMOEBA with the generalized Kirkwood model of amoeba2018_gk.xml.  Trajectories are DCD or XTC.
 """
 
 from __future__ import annotations
@@ -59,10 +63,29 @@ SYSTEM_SOURCES = [("amber", "Amber topology (parm7 + rst7)"),
                   ("amoeba", "AMOEBA (polarisable multipoles, amoeba2018) from a PDB")]
 AMBER = {"source": "amber"}
 AMOEBA = {"source": "amoeba"}
+EXPLICIT = {"solvent": "explicit"}
+AMBER_EXPLICIT = {"source": "amber", "solvent": "explicit"}
+AMBER_IMPLICIT = {"source": "amber", "solvent": "implicit"}
+SOLVATING = {"solvate": True, "solvent": "explicit"}  # the AMOEBA options of the setup's solvation
+SOLVENTS = [("explicit", "Explicit water"), ("implicit", "Implicit solvent")]
+# OpenMM's generalized Born models (AmberPrmtopFile) with Amber's igb and the radii set the Amber manual recommends
+GB_CHOICES = [(m, f"{m} (igb={_helper.GB_MODELS[m][0]}, {_helper.GB_MODELS[m][1]} radii)")
+              for m in ("GBn2", "OBC2", "OBC1", "GBn", "HCT")]
+GB_RESOURCES = {"HCT": "gb_hct", "OBC1": "gb_obc", "OBC2": "gb_obc", "GBn": "gb_gbn", "GBn2": "gb_gbn2"}
+TRAJ_FORMATS = [("dcd", "DCD"), ("xtc", "XTC (OpenMM 8.1 and later)")]
 # an AMOEBA system names its water HOH and its ions NA, K, CL, MG (OpenMM's names); the Amber names stay in, so a
 # mask written for an Amber system means the same here
 AMOEBA_SOLVENT_MASK = "!:HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+"
 AMOEBA_STRIP = ":HOH,WAT,NA,CL,K,MG,Na+,Cl-,K+"
+AMOEBA_MASK_IONS = ("NA", "CL", "K", "MG")  # the ions those masks name; others are added when the system has them
+# the salts of the AMOEBA section: the cation and anion of amoeba2018.xml (NaCl and KCl first, as before)
+SALT_CHOICES = [(k, f"{k} ({_helper.ION_LABELS[c].replace('+', '⁺')}, {_helper.ION_LABELS[a].replace('-', '⁻')})")
+                for k, (c, a) in sorted(_helper.SALTS.items(), key=lambda kv: (
+                    ("NA", "K", "LI", "RB", "CS").index(kv[1][0]), ("CL", "F", "BR", "I").index(kv[1][1])))]
+SALT_CHOICES = ([c for c in SALT_CHOICES if c[0] in ("NaCl", "KCl")]
+                + [c for c in SALT_CHOICES if c[0] not in ("NaCl", "KCl")])
+DIVALENT_CHOICES = [("MG", "Mg²⁺"), ("CA", "Ca²⁺"), ("ZN", "Zn²⁺"), ("SR", "Sr²⁺ (OpenMM 8.4 and later)"),
+                    ("BA", "Ba²⁺ (OpenMM 8.4 and later)")]
 # residues (other than nucleotides and single ions) amoeba2018.xml has templates for: amino acids with their
 # protonation variants and caps (terminal variants are matched by their atoms), water
 AMOEBA_RESIDUES = frozenset({"ALA", "ARG", "ASH", "ASN", "ASP", "CYD", "CYS", "CYX", "GLH", "GLN", "GLU", "GLY",
@@ -234,12 +257,16 @@ def parm7_facts(path: str) -> Dict[str, Any]:
                 for line in fh:
                     if line.startswith("%FLAG"):
                         flags.add(line[5:].strip())
-            s = _helper.read_parm7(path, {"POINTERS", "BOX_DIMENSIONS"})
+            s = _helper.read_parm7(path, {"POINTERS", "BOX_DIMENSIONS", "RADIUS_SET", "RESIDUE_LABEL"})
             ptr = s.get("POINTERS", [])
             if len(ptr) < 28:  # not a (complete) topology: nothing to say
                 raise ValueError("no POINTERS")
             facts["c4"] = "LENNARD_JONES_CCOEF" in flags
             facts["atoms"] = ptr[0]
+            # the generalized Born radii (tleap's PBRadii) and the L nucleotides, for implicit solvent
+            facts["pbradii"] = _helper.radius_set(" ".join(s.get("RADIUS_SET", [])))
+            facts["l_residues"] = sorted({r for r in s.get("RESIDUE_LABEL", [])
+                                          if (_helper.nucleotide_name(r) or ("", "", ""))[2] == "L"})
             ifbox = ptr[27]
             dims = s.get("BOX_DIMENSIONS", [])
             facts["box"] = bool(ifbox)
@@ -251,6 +278,31 @@ def parm7_facts(path: str) -> Dict[str, Any]:
             pass
         _FACTS[key] = facts
     return dict(_FACTS[key])
+
+
+_IONS: Dict[tuple, List[str]] = {}
+
+
+def structure_ions(path: str) -> List[str]:
+    """The residue names of the single-ion residues of amoeba2018.xml (NA, CA, BR ...) in a PDB on disk (an AMOEBA
+    system another step solvated): the default masks must leave them out of the solute.  Cached per file version."""
+    try:
+        key = (path, os.path.getmtime(path), os.path.getsize(path))
+    except OSError:
+        return []
+    if key not in _IONS:
+        if len(_IONS) > 32:
+            _IONS.clear()
+        sizes: Dict[tuple, int] = {}
+        names: Dict[tuple, str] = {}
+        try:
+            for atom in _helper.read_pdb_atoms(path):
+                sizes[atom["key"]] = sizes.get(atom["key"], 0) + 1
+                names[atom["key"]] = atom["resname"].upper()
+        except (OSError, _helper.RunError):
+            pass
+        _IONS[key] = sorted({names[k] for k, n in sizes.items() if n == 1 and names[k] in _helper.ION_CHARGES})
+    return list(_IONS[key])
 
 
 @register
@@ -289,53 +341,110 @@ class OpenMMMDTool(Tool):
                    "amoeba2018.xml (Tinker's amoebabio18: RNA, DNA, proteins, AMOEBA water, ions) on a PDB with "
                    "every hydrogen, solvated by the step (see the AMOEBA section); roughly ten times slower.",
                    choices=SYSTEM_SOURCES),
+            Option("solvent", "Solvent", "radio", "explicit",
+                   "Explicit water: the solvated system with its periodic box (the Amber build's water box and ions, "
+                   "PME; AMOEBA: solvated by the step). Implicit solvent: a continuum instead of water, no box and no "
+                   "barostat (NVT only), far fewer atoms. With the Amber topology one of OpenMM's generalized Born "
+                   "models (below) on a topology without water and box: an Amber build with the water model 'none' "
+                   "(its 'GB radii' should match the model); with AMOEBA the generalized Kirkwood model of OpenMM's "
+                   "amoeba2018_gk.xml (Schnieders & Ponder 2007; Corrigan et al. 2021) on the structure as it is, "
+                   "not solvated.", choices=SOLVENTS),
             Option("cutoff", "Cutoff (cut)", "float", 10.0, "Real-space cutoff of PME and of the Lennard-Jones "
                    "terms (Å), no switching, with the long-range dispersion correction (as pmemd); 10 Å as the "
-                   "Amber MD stages.", minimum=6.0, maximum=30.0, step=0.5, digits=1, unit="Å", requires=AMBER),
+                   "Amber MD stages.", minimum=6.0, maximum=30.0, step=0.5, digits=1, unit="Å",
+                   requires=AMBER_EXPLICIT),
             Option("ewald_tol", "Ewald error tolerance", "float", 0.0005, "OpenMM's PME accuracy (it chooses the "
                    "grid and the splitting from it; 5e-4 is its default).", minimum=1e-6, maximum=0.01, digits=6,
-                   requires=AMBER),
-        ], tooltip="Where the system comes from and how its non-bonded terms are computed."),
+                   requires=AMBER_EXPLICIT),
+            Option("gb_model", "Generalized Born model", "choice", "GBn2",
+                   "OpenMM's AmberPrmtopFile models, each Amber's igb with the radii set it was parametrised with "
+                   "(the topology's RADII are used as written; the planner compares the parm7's RADIUS_SET): GBn2 = "
+                   "igb=8 (GB-Neck2, Nguyen, Roe & Simmerling 2013, mbondi3 radii; nucleotides get the nucleic-acid "
+                   "parameters of Nguyen et al. 2015, D and L alike: the helper reads every MDATK nucleotide name "
+                   "under its standard one for OpenMM), OBC2 = igb=5 and OBC1 = igb=2 (Onufriev, Bashford & Case "
+                   "2004, mbondi2), GBn = igb=7 (GB-Neck, Mongan et al. 2007, bondi), HCT = igb=1 (Hawkins, Cramer & "
+                   "Truhlar 1995/1996, mbondi). GBn2 is the one with parameters refined for nucleic acids "
+                   "(Nguyen et al. 2015).",
+                   choices=GB_CHOICES, requires=AMBER_IMPLICIT),
+            Option("gb_salt", "Salt concentration (saltcon)", "float", 0.1,
+                   "Monovalent salt of the continuum (M; Debye-Hückel screening of the generalized Born term). The "
+                   "screening parameter is computed as sander computes it from saltcon (κ = 0.73 √(0.10806 · "
+                   "saltcon) Å⁻¹: 298.15 K, water's dielectric, scaled by 0.73 for the ions' exclusion), so a run "
+                   "and Amber's with the same saltcon agree. 0: no salt (sander's default).",
+                   minimum=0.0, maximum=5.0, step=0.05, digits=3, unit="M", requires=AMBER_IMPLICIT),
+            Option("gb_solute_dielectric", "Solute dielectric (intdiel)", "float", 1.0,
+                   "Dielectric constant inside the solute (1: the force field's charges as they are; sander's "
+                   "intdiel).",
+                   minimum=1.0, maximum=80.0, step=0.5, digits=2, requires=AMBER_IMPLICIT),
+            Option("gb_solvent_dielectric", "Solvent dielectric (extdiel)", "float", 78.5,
+                   "Dielectric constant of the continuum (78.5: water, sander's extdiel default).", minimum=1.0,
+                   maximum=200.0, step=0.5, digits=2, requires=AMBER_IMPLICIT),
+            Option("gb_sa", "Nonpolar surface-area term (ACE)", "bool", False,
+                   "OpenMM's ACE approximation of the nonpolar solvation energy (Schaefer, Bartels & Karplus 1998) "
+                   "on top of the generalized Born term. Off by default, as sander's gbsa=0; Amber's gbsa=1 is "
+                   "LCPO, a different surface-area method (OpenMM's AmberPrmtopFile has it only from 8.5 on, not "
+                   "in Grace's 8.3.1, so the step does not offer it).",
+                   requires=AMBER_IMPLICIT),
+            Option("gb_nonbonded", "Non-bonded interactions", "radio", "NoCutoff",
+                   "No cutoff: every pair, as Amber's implicit-solvent runs (cut=999); exact, and cheap for one RNA "
+                   "of a few thousand atoms. Cutoff (CutoffNonPeriodic): pairs within the cutoff only, also in the "
+                   "generalized Born sums; OpenMM then shifts the Coulomb energy to zero at the cutoff (its reaction "
+                   "field with dielectric 1). The energy check compares without a cutoff either way.",
+                   choices=[("NoCutoff", "No cutoff"), ("CutoffNonPeriodic", "Cutoff")], requires=AMBER_IMPLICIT),
+            Option("gb_cutoff", "Cutoff", "float", 20.0, "Cutoff of the non-bonded and generalized Born pairs (Å).",
+                   minimum=8.0, maximum=999.0, step=1.0, digits=1, unit="Å",
+                   requires=dict(AMBER_IMPLICIT, gb_nonbonded="CutoffNonPeriodic")),
+        ], tooltip="Where the system comes from, its solvent and how its non-bonded terms are computed."),
         Section("amoeba", "AMOEBA", [
             Option("amoeba_water", "Water", "radio", "amoeba03",
                    "AMOEBA03 (Ren & Ponder 2003), the water of amoeba2018.xml, with which its ions and nucleic acids "
                    "were parametrised (Zhang et al. 2018); or AMOEBA14 (Laury et al. 2015), the revised water, its "
                    "parameters from Tinker's water14.prm (the ions and the RNA keep theirs).",
-                   choices=[("amoeba03", "AMOEBA03"), ("amoeba14", "AMOEBA14")]),
+                   choices=[("amoeba03", "AMOEBA03"), ("amoeba14", "AMOEBA14")], requires=EXPLICIT),
             Option("solvate", "Solvate and add ions", "bool", True,
                    "Put the structure into a box of water with ions (OpenMM's Modeller). Off: the structure is a "
-                   "solvated AMOEBA system with its box (the System PDB of another AMOEBA step, with its state)."),
+                   "solvated AMOEBA system with its box (the System PDB of another AMOEBA step, with its state). "
+                   "Explicit water only: in implicit solvent the structure is taken as it is.", requires=EXPLICIT),
             Option("box_shape", "Box", "radio", "octahedron", "Truncated octahedron (default; 77 % of a cube's "
                    "volume for the same distances), cube or rhombic dodecahedron (71 %).", choices=BOX_SHAPES,
-                   requires={"solvate": True}),
+                   requires=SOLVATING),
             Option("padding", "Padding", "float", 13.0, "Smallest distance from the solute (its bounding sphere) "
                    "to the box faces, as tleap's buffer: periodic images of the solute stay twice this apart "
                    "(OpenMM's Modeller padding is that image distance, 2 × this). 13 Å after Zhang et al. 2018.",
-                   minimum=5.0, maximum=50.0, step=0.5, digits=1, unit="Å", requires={"solvate": True}),
-            Option("salt", "Salt", "radio", "NaCl", "Cation of the salt (and of the neutralising ions).",
-                   choices=[("NaCl", "NaCl"), ("KCl", "KCl")], requires={"solvate": True}),
+                   minimum=5.0, maximum=50.0, step=0.5, digits=1, unit="Å", requires=SOLVATING),
+            Option("salt", "Salt", "choice", "NaCl", "The monovalent cation and anion of amoeba2018.xml for the "
+                   "neutralising ions and the salt of the ionic strength (and the anion of the divalent ions): "
+                   "Li⁺, Na⁺, K⁺, Rb⁺, Cs⁺ with F⁻, Cl⁻, Br⁻, I⁻. NaCl as Zhang et al. 2018; KCl for "
+                   "intracellular conditions. amoeba2018's ions are those of Tinker's amoebabio18, which go with "
+                   "AMOEBA03 water.",
+                   choices=SALT_CHOICES, requires=SOLVATING),
             Option("ionic_strength", "Ionic strength", "float", 0.1, "Salt concentration (0.1 M NaCl as Zhang et "
                    "al. 2018; 0: neutralising ions only).", minimum=0.0, maximum=5.0, step=0.05, digits=3,
-                   unit="M", requires={"solvate": True}),
+                   unit="M", requires=SOLVATING),
             Option("neutralize", "Neutralise", "bool", True, "Add counter-ions so the system has no net charge.",
-                   requires={"solvate": True}),
-            Option("mg_count", "Mg²⁺ ions", "int", 0, "Mg²⁺ ions (amoeba2018's Mg²⁺), each with two Cl⁻, put in "
-                   "place of waters chosen at random away from the solute and from the other ions (before the "
-                   "counter-ions and the salt).", minimum=0, maximum=10000, requires={"solvate": True}),
-            Option("mg_solute_dist", "Mg²⁺ / Cl⁻ from the solute", "float", 6.0, "Smallest distance of an added "
-                   "Mg²⁺ or Cl⁻ from any solute atom.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
-                   requires={"solvate": True}),
-            Option("ion_dist", "Mg²⁺ / Cl⁻ from other ions", "float", 6.0, "Smallest distance of an added Mg²⁺ "
-                   "or Cl⁻ from every other ion.", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
-                   requires={"solvate": True}),
-            Option("salt_dist", "Na⁺ / K⁺ / Cl⁻ from other ions", "float", 5.0, "Smallest distance of a counter-ion "
-                   "or salt ion from every other ion (5 Å as OpenMM's Modeller since 8.4; any distance from the "
-                   "solute, as there).", minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å",
-                   requires={"solvate": True}),
+                   requires=SOLVATING),
+            Option("divalent", "Divalent ion", "radio", "MG", "The divalent ion of 'Divalent ions': Mg²⁺ (RNA's "
+                   "own), Ca²⁺, Zn²⁺, or Sr²⁺ / Ba²⁺, which amoeba2018.xml has from OpenMM 8.4 on (Grace's 8.3.1 "
+                   "has not: the setup stops, naming the version). Be²⁺ is left out.",
+                   choices=DIVALENT_CHOICES, requires=SOLVATING),
+            Option("mg_count", "Divalent ions", "int", 0, "Divalent ions ('Divalent ion', Mg²⁺ by default), each "
+                   "with two anions of the salt, put in place of waters chosen at random away from the solute and "
+                   "from the other ions (before the counter-ions and the salt).", minimum=0, maximum=10000,
+                   requires=SOLVATING),
+            Option("mg_solute_dist", "Divalent ions / their anions from the solute", "float", 6.0, "Smallest "
+                   "distance of an added divalent ion (Mg²⁺ ...) or of its two anions from any solute atom.",
+                   minimum=0.0, maximum=50.0, step=0.5, digits=1, unit="Å", requires=SOLVATING),
+            Option("ion_dist", "Divalent ions / their anions from other ions", "float", 6.0, "Smallest distance of "
+                   "an added divalent ion or of its anions from every other ion.", minimum=0.0, maximum=50.0,
+                   step=0.5, digits=1, unit="Å", requires=SOLVATING),
+            Option("salt_dist", "Counter-ions / salt from other ions", "float", 5.0, "Smallest distance of a "
+                   "counter-ion or salt ion (Na⁺, Cl⁻ ...) from every other ion (5 Å as OpenMM's Modeller since "
+                   "8.4; any distance from the solute, as there).", minimum=0.0, maximum=50.0, step=0.5, digits=1,
+                   unit="Å", requires=SOLVATING),
             Option("ion_seed", "Ion placement seed", "int", 1, "Seed of the random choice of the waters replaced by "
-                   "ions, Mg²⁺, counter-ions and salt (the same seed and structure place the ions in the same "
-                   "places, whatever the OpenMM version). OpenMM adds only the water.", minimum=0,
-                   maximum=2**31 - 1, requires={"solvate": True}),
+                   "ions, divalent ions, counter-ions and salt (the same seed and structure place the ions in the "
+                   "same places, whatever the OpenMM version). OpenMM adds only the water.", minimum=0,
+                   maximum=2**31 - 1, requires=SOLVATING),
             Option("polarization", "Polarisation", "radio", "mutual", "Mutual: the induced dipoles iterated to "
                    "convergence (AMOEBA as parametrised). Extrapolated: OpenMM's OPT extrapolation (faster; an "
                    "approximation of the mutual dipoles, whose energies differ slightly).",
@@ -345,16 +454,20 @@ class OpenMMMDTool(Tool):
                    "OpenMM's default and a tight value for MD (Tinker's default polar-eps is 1e-6).",
                    minimum=1e-8, maximum=1e-2, digits=8, unit="D", requires={"polarization": "mutual"}),
             Option("elec_cutoff", "Electrostatics cutoff", "float", 7.0, "Real-space cutoff of the multipole PME "
-                   "(7 Å as Zhang et al. 2018).", minimum=5.0, maximum=20.0, step=0.5, digits=1, unit="Å"),
+                   "(7 Å as Zhang et al. 2018). Implicit solvent has none.", minimum=5.0, maximum=20.0, step=0.5,
+                   digits=1, unit="Å", requires=EXPLICIT),
             Option("vdw_cutoff", "van der Waals cutoff", "float", 12.0, "Cutoff of the buffered 14-7 van der "
                    "Waals terms (12 Å as Zhang et al. 2018; tapered over its last 10 %, with the long-range "
-                   "correction).", minimum=6.0, maximum=20.0, step=0.5, digits=1, unit="Å"),
+                   "correction). Implicit solvent has none.", minimum=6.0, maximum=20.0, step=0.5, digits=1,
+                   unit="Å", requires=EXPLICIT),
             Option("amoeba_ewald_tol", "Ewald error tolerance", "float", 1e-4, "OpenMM's PME accuracy for the "
-                   "multipoles (1e-4: its default for AMOEBA).", minimum=1e-6, maximum=0.01, digits=6),
+                   "multipoles (1e-4: its default for AMOEBA).", minimum=1e-6, maximum=0.01, digits=6,
+                   requires=EXPLICIT),
             Option("mts", "Multiple time stepping (2 fs)", "bool", False, "Lets MD stages run at dt = 0.002 ps (the "
                    "default of stages with an empty time step) with OpenMM's MTSLangevinIntegrator (BAOAB-RESPA): the "
-                   "multipole and van der Waals forces once per 2 fs, the valence terms in inner steps. Without it "
-                   "AMOEBA runs at 1 fs (no constraints)."),
+                   "multipole and van der Waals forces (in implicit solvent with generalized Kirkwood and its WCA "
+                   "dispersion) once per 2 fs, the valence terms in inner steps. Without it AMOEBA runs at 1 fs (no "
+                   "constraints)."),
             Option("mts_inner", "Inner time step", "radio", "0.5", "Time step of the valence terms (bonds, angles, "
                    "torsions; flexible water) inside the 2 fs step.",
                    choices=[("1.0", "1 fs"), ("0.5", "0.5 fs"), ("0.25", "0.25 fs")], requires={"mts": True}),
@@ -382,6 +495,14 @@ class OpenMMMDTool(Tool):
             Option("restraint_ref", "Positional restraint reference", "radio", "previous",
                    "Coordinates positional restraints hold the atoms to (Amber's -ref).",
                    choices=[("previous", "Previous stage"), ("initial", "Starting coordinates")]),
+            Option("traj_format", "Trajectory format", "radio", "dcd",
+                   "File format of the MD stages' frames (ntwx). DCD: single-precision coordinates, read by every "
+                   "MD program (OpenMM's DCDReporter). XTC: GROMACS' compressed format, about a third of the size "
+                   "(coordinates to 0.001 nm), written with OpenMM's XTCFile, which OpenMM has from 8.1 on: the "
+                   "step stops at once on an older OpenMM (FASTER's OpenMM/8.0.0 module has none; Grace's 8.3.1 "
+                   "has it). Either way a run continued from its checkpoint cuts the frames written after it and "
+                   "writes them again, MDATK's analysis, the VMD step and cpptraj read both.",
+                   choices=TRAJ_FORMATS),
             Option("separate_production", "Separate production script", "bool", True,
                    "Production stages go into their own script (e.g. to run them on a cluster). A stage's 'Run in "
                    "the separate script' set to Yes or No takes precedence for that stage."),
@@ -391,9 +512,10 @@ class OpenMMMDTool(Tool):
                    "from its last checkpoint (trajectory frames after it are written again)."),
             Option("energy_check", "Single-point energy check first", "bool", True,
                    "Before the first stage, OpenMM's energy terms of the starting coordinates (bonds, angles, "
-                   "dihedrals, van der Waals incl. the NBfix / Mg²⁺ pairs, electrostatics) are logged and, where "
-                   "sander is found, compared with sander's for the same topology: a mismatch stops the step. "
-                   "(An AMOEBA system's setup always logs the energy of every force.)", requires=AMBER),
+                   "dihedrals, van der Waals incl. the NBfix / Mg²⁺ pairs, electrostatics; in implicit solvent the "
+                   "generalized Born energy, EGB, with sander's matching igb, saltcon and dielectrics) are logged "
+                   "and, where sander is found, compared with sander's for the same topology: a mismatch stops the "
+                   "step. (An AMOEBA system's setup always logs the energy of every force.)", requires=AMBER),
             Option("sander", "sander program", "text", "sander", "AmberTools sander for the comparison.",
                    requires={"energy_check": True, "source": "amber"}),
             Option("require_sander", "Stop without sander", "bool", False,
@@ -421,11 +543,12 @@ class OpenMMMDTool(Tool):
             Option("strip_mask", "Strip mask", "text", DEFAULT_STRIP, "Amber mask of the atoms left out of the dry "
                    f"PDB (with AMOEBA, the default stands for {AMOEBA_STRIP}: OpenMM names the ions NA, K, CL, MG)."),
             Option("dry_traj", "Dry, imaged production trajectory", "bool", False,
-                   "cpptraj autoimage + strip of the production trajectories (DCD) and the matching dry topology, "
-                   "concatenated into dry-prod.nc; made by the main script once the production has finished (it "
-                   "needs cpptraj where the main script runs). Amber topology only.", requires=AMBER),
+                   "cpptraj autoimage + strip of the production trajectories (DCD or XTC) and the matching dry "
+                   "topology, concatenated into dry-prod.nc; made by the main script once the production has "
+                   "finished (it needs cpptraj where the main script runs). Amber topology in explicit water only "
+                   "(in implicit solvent there is no water to strip and no box to image).", requires=AMBER_EXPLICIT),
             Option("dry_mask", "Strip mask (trajectory)", "text", DEFAULT_STRIP,
-                   "cpptraj mask removed from the dry production trajectory.", requires=AMBER),
+                   "cpptraj mask removed from the dry production trajectory.", requires=AMBER_EXPLICIT),
         ]),
         env_section("module load GCC/13.2.0 OpenMPI/4.1.6 OpenMM/8.3.1-CUDA-12.2.0   (Grace)   or   conda activate "
                     "openmm",
@@ -440,12 +563,28 @@ class OpenMMMDTool(Tool):
 
     def roles(self, s):
         """The Amber MD step's stage roles; an AMOEBA system has no dry, imaged trajectory (cpptraj needs the
-        parm7)."""
-        return AmberMDTool.roles(self, dict(s, dry_traj=False) if self.amoeba(s) else s)
+        parm7), nor has a system in implicit solvent (no water, no box)."""
+        return AmberMDTool.roles(self, dict(s, dry_traj=False) if self.amoeba(s) or self.implicit(s) else s)
 
     @staticmethod
     def amoeba(s) -> bool:
         return s.get("source") == "amoeba"
+
+    @staticmethod
+    def implicit(s) -> bool:
+        """Implicit solvent: generalized Born (Amber topology) or generalized Kirkwood (AMOEBA)."""
+        return s.get("solvent") == "implicit"
+
+    def engine(self, s) -> str:
+        """The engine whose speeds a run of these settings teaches the cluster profiles (and uses): OpenMM with a
+        fixed-charge system in explicit water or in generalized Born, AMOEBA in explicit water or in generalized
+        Kirkwood: four speeds that differ by orders of magnitude for the same RNA."""
+        if self.amoeba(s):
+            return "openmm-amoeba-gk" if self.implicit(s) else "openmm-amoeba"
+        return "openmm-gb" if self.implicit(s) else "openmm"
+
+    def traj_ext(self, s) -> str:
+        return "xtc" if s.get("traj_format") == "xtc" else "dcd"
 
     @staticmethod
     def stage_dt(s, st) -> float:
@@ -498,7 +637,8 @@ class OpenMMMDTool(Tool):
                 runs.append({"stage": st, "index": k, "seg": seg, "nseg": nseg, "tag": tag, "rtag": rtag,
                              "out": ctx.name(rtag, "out"), "rst": "" if amoeba else ctx.name(rtag, "rst7"),
                              "xml": ctx.name(rtag, "xml"), "chk": ctx.name(rtag, "chk"),
-                             "dcd": ctx.name(rtag, "dcd") if st["kind"] == "md" and st["ntwx"] > 0 else ""})
+                             "dcd": ctx.name(rtag, self.traj_ext(s)) if st["kind"] == "md" and st["ntwx"] > 0
+                             else ""})  # (dcd: the trajectory, DCD or XTC)
         return runs
 
     def _start_data(self, s, ctx) -> Dict[str, Any]:
@@ -526,19 +666,38 @@ class OpenMMMDTool(Tool):
             has_vel = True
         return modes
 
+    def system_ions(self, s, ctx) -> List[str]:
+        """The ion residue names of an AMOEBA system beyond those the default masks name (NA, CL, K, MG): the salt's
+        and the divalent ion the setup adds, the ions of a structure that has them (its port data, or the file)."""
+        if not self.amoeba(s):
+            return []
+        names = set(ctx.data("structure").get("ions") or ())
+        if s.get("solvate") and not self.implicit(s):
+            cation, anion = _helper.SALTS.get(s.get("salt") or "NaCl", _helper.SALTS["NaCl"])
+            names |= {cation, anion} | ({s.get("divalent") or "MG"} if s.get("mg_count") else set())
+        path = "" if getattr(ctx, "preview", False) else ctx.existing("structure")
+        if path:
+            names |= set(structure_ions(path))
+        return [k for k in _helper.AMOEBA_ION_NAMES if k in names and k not in AMOEBA_MASK_IONS]
+
     def _solute_mask(self, s, ctx) -> str:
         if self.amoeba(s):
-            return AMOEBA_SOLVENT_MASK
+            extra = self.system_ions(s, ctx)
+            return AMOEBA_SOLVENT_MASK + "".join("," + k for k in extra)
         nres = ctx.data("topology").get("solute_residues")
         return f":1-{nres}" if nres else SOLVENT_MASK
 
     def posres_mask(self, st, ctx, s=None) -> str:
         return (st.get("posres_mask") or "").strip() or self._solute_mask(s or {}, ctx)
 
-    def strip_mask(self, s) -> str:
-        """The dry PDB's strip mask; the default (Amber's names) stands for the AMOEBA names in an AMOEBA system."""
+    def strip_mask(self, s, ctx=None) -> str:
+        """The dry PDB's strip mask; the default (Amber's names) stands for the AMOEBA names in an AMOEBA system
+        (with the ions the system has beyond NA, CL, K, MG)."""
         mask = s["strip_mask"].strip()
-        return AMOEBA_STRIP if self.amoeba(s) and mask == DEFAULT_STRIP else mask
+        if self.amoeba(s) and mask == DEFAULT_STRIP:
+            extra = self.system_ions(s, ctx) if ctx is not None else []
+            return AMOEBA_STRIP + "".join("," + k for k in extra)
+        return mask
 
     # ----------------------------------------------------------- ports
     def output_ports(self, s):
@@ -559,7 +718,8 @@ class OpenMMMDTool(Tool):
                                   "Amber restart: for another OpenMM or Amber MD step"),
                      Port("pdb", "Final structure (PDB)", ("pdb",), tooltip="Every atom of the last stage's final frame")]
         if roles.exported:
-            ports.append(Port("trajectory", "Trajectory (DCD)", ("dcd",), multiple=True))
+            ext = self.traj_ext(s)
+            ports.append(Port("trajectory", f"Trajectory ({ext.upper()})", (ext,), multiple=True))
         if s.get("dry_pdb") and roles.main:
             ports.append(Port("dry_pdb", "Dry final PDB", ("pdb",)))
         if DRY_PROD in roles.dry:
@@ -574,27 +734,34 @@ class OpenMMMDTool(Tool):
         # what MDATK knows of the hands of the structure's residues travels on (the names are kept)
         hands = {k: v for k, v in ctx.data("structure").items()
                  if k in ("chirality", "l_rna", "l_dna", "dna", "rna")} if amoeba else {}
+        box = not self.implicit(s)
         if amoeba:
-            out["system"] = PortValue([ctx.own("system", "pdb")], "pdb", dict(hands, amoeba_system=True, box=True))
+            data = dict(hands, amoeba_system=True, box=box)
+            extra = self.system_ions(s, ctx)
+            if extra:  # ions the default masks do not name: a continuing step leaves them out of the solute too
+                data["ions"] = extra
+            if self.implicit(s):
+                data["implicit"] = "gk"
+            out["system"] = PortValue([ctx.own("system", "pdb")], "pdb", data)
         else:
             top = ctx.value("topology")
             if top is not None and top.paths:
                 out["topology"] = PortValue(list(top.paths), "parm7", dict(top.data))
         if runs:
             last = runs[-1]["stage"]
-            data = {"velocities": last["kind"] == "md", "box": True}
+            data = {"velocities": last["kind"] == "md", "box": box}
             if last["kind"] == "md":
                 data["temp0"] = last["temp0"]
             if amoeba:
                 out["state"] = PortValue([ctx.own(runs[-1]["rtag"], "xml")], "state", data)
             else:
                 out["restart"] = PortValue([ctx.own(runs[-1]["rtag"], "rst7")], "rst7", data)
-            out["pdb"] = PortValue([ctx.own("final", "pdb")], "pdb", dict(hands, box=True))
+            out["pdb"] = PortValue([ctx.own("final", "pdb")], "pdb", dict(hands, box=box))
         roles = self.roles(s)
         tags = [self.stage_tag(st, k) for k, st in enumerate(s["stages"])]
         if roles.exported:
             out["trajectory"] = PortValue([ctx.from_own(r["dcd"]) for r in runs if r["index"] in roles.exported],
-                                          "dcd", {"stages": [tags[k] for k in roles.exported]})
+                                          self.traj_ext(s), {"stages": [tags[k] for k in roles.exported]})
         if s["dry_pdb"] and roles.main:
             out["dry_pdb"] = PortValue([ctx.own("dry", "pdb")], "pdb", dict(hands))
         if DRY_PROD in roles.dry:
@@ -638,9 +805,66 @@ class OpenMMMDTool(Tool):
         out += self._engine_checks(s, ctx)
         return out
 
+    def _implicit_checks(self, s, ctx, top) -> List[Issue]:
+        """Generalized Born on the Amber topology: a topology without water and box, the radii set the model was
+        made for, no barostat."""
+        out: List[Issue] = []
+        model = s["gb_model"]
+        igb, radii = _helper.GB_MODELS[model]
+        if top.get("box") or (top.get("water") not in (None, "", "none")):
+            out.append(Issue("error", "implicit solvent needs a topology without water and periodic box (an Amber "
+                                      "build with the water model 'none'); this one is solvated", ("input:topology",
+                                                                                                 "solvent")))
+        have = top.get("pbradii") or ""
+        known = "the topology's RADIUS_SET" if ctx.existing("topology") else "the Amber build's 'GB radii'"
+        if have and have != radii:
+            if model == "GBn2" and have == "mbondi2":
+                out.append(Issue("info", f"{model} (igb={igb}) with mbondi2 radii ({known}): mbondi3 differs from "
+                                         "mbondi2 only for Arg and Asp / Glu atoms, so for nucleic acids they are the "
+                                         "same (Nguyen et al. 2015)", ("gb_model",)))
+            else:
+                out.append(Issue("warning", f"{model} (igb={igb}) was parametrised with {radii} radii, the topology "
+                                            f"has {have} ({known}): the solvation energies are not the model's; set "
+                                            f"the Amber build's 'GB radii' to {radii} (tleap's PBRadii)",
+                                 ("gb_model", "input:topology")))
+        elif not have:
+            out.append(Issue("info", f"{model} (igb={igb}) is meant for {radii} radii; the topology's radii set is not "
+                                     "known yet (the Amber build's 'GB radii' sets it; the runs log OpenMM's note when "
+                                     "the radii are not the model's own)", ("gb_model",)))
+        npt = [f"stages.{k}.ensemble" for k, st in enumerate(s["stages"])
+               if st["kind"] == "md" and st["ensemble"] == "npt"]
+        if npt:
+            names = [self.stage_tag(st, k) for k, st in enumerate(s["stages"])
+                     if st["kind"] == "md" and st["ensemble"] == "npt"]
+            out.append(Issue("error", f"{_stage_list(names)}: constant pressure needs a periodic box; implicit "
+                                      "solvent has none (no barostat): run at constant volume (NVT)",
+                             tuple(npt) + ("solvent",)))
+        lnames = top.get("l_residues") or []
+        if model == "GBn2" and lnames:
+            out.append(Issue("info", f"GBn2 gives nucleotides the nucleic-acid parameters (Nguyen et al. 2015) by their "
+                                     f"standard names; the helper reads the L nucleotides ({', '.join(lnames)}) under "
+                                     "the D names they mirror, so D and L get the same. sander's igb=8 knows the D "
+                                     "names only (it gives L residues the protein parameters), so the energy check "
+                                     "does not compare EGB for this topology", ("gb_model", "energy_check")))
+        if top.get("c4") or top.get("nbfix") or top.get("mg_pairs"):
+            out.append(Issue("info", "the topology's off-diagonal Lennard-Jones pairs / 12-6-4 terms stay a "
+                                     "CustomNonbondedForce (no cutoff, or the generalized Born cutoff), beside the "
+                                     "generalized Born force, which takes the charges and radii", ("input:topology",)))
+        if s["gb_nonbonded"] == "CutoffNonPeriodic":
+            out.append(Issue("info", f"a {s['gb_cutoff']:g} Å cutoff in implicit solvent: OpenMM shifts the Coulomb "
+                                     "energy to zero at the cutoff (reaction field, dielectric 1) and cuts the "
+                                     "generalized Born pairs there; Amber's implicit-solvent runs usually take every "
+                                     "pair (no cutoff)", ("gb_nonbonded", "gb_cutoff")))
+        wrapped = [f"stages.{k}.iwrap" for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["iwrap"]]
+        if wrapped:
+            out.append(Issue("info", "'Wrap into the box' does nothing in implicit solvent (no box)", tuple(wrapped)))
+        return out
+
     def _system_checks(self, s, ctx) -> List[Issue]:
         out: List[Issue] = []
         top = self.topology_data(ctx)
+        if self.implicit(s):
+            return self._implicit_checks(s, ctx, top)
         if top.get("box") is False:
             out.append(Issue("error", "the topology has no periodic box; these stages need one (PME)",
                              ("input:topology",)))
@@ -814,7 +1038,7 @@ class OpenMMMDTool(Tool):
         masks = [(f"stages.{k}.posres_mask", f"stage {tags[k]}: restraint mask", self.posres_mask(st, ctx, s), True)
                  for k, st in enumerate(s["stages"]) if st["posres"]]
         if s["dry_pdb"] and self.roles(s).main:
-            masks.append(("strip_mask", "strip mask", self.strip_mask(s), False))
+            masks.append(("strip_mask", "strip mask", self.strip_mask(s, ctx), False))
         empty = _helper.MaskTopology([], [], [], [], [], typed=not amoeba)
         for key, what, mask, needs_atoms in masks:
             try:
@@ -903,7 +1127,14 @@ class OpenMMMDTool(Tool):
                                      "setup checks it); their names are kept in every output", key))
         waters = sum(1 for r in residues if r["name"].upper() in ("HOH", "WAT"))
         longest = max(s["elec_cutoff"], s["vdw_cutoff"])
-        if s["solvate"]:
+        if self.implicit(s):
+            if waters:
+                out.append(Issue("info", f"{name} has {waters} waters: in generalized Kirkwood implicit solvent they "
+                                         "stay, as explicit AMOEBA waters inside the continuum", key))
+            if cryst:
+                out.append(Issue("info", f"{name} has a box (CRYST1): generalized Kirkwood has none, the setup drops "
+                                         "it", key))
+        elif s["solvate"]:
             if waters:
                 out.append(Issue("info", f"{name} has {waters} waters: they stay, the new water is put around them",
                                  key))
@@ -984,18 +1215,28 @@ class OpenMMMDTool(Tool):
         if data.get("phosphate5"):
             out.append(Issue("error", "the structure builder keeps the 5'-phosphates: amoeba2018's 5' ends are 5'-OH "
                                       "(untick its '5'-phosphate')", key))
-        if data.get("amoeba_system") and s["solvate"]:
+        gk = self.implicit(s)
+        solvate = s["solvate"] and not gk
+        if gk:
+            out += self._gk_checks(s, ctx, tags)
+        elif data.get("amoeba_system") and data.get("implicit"):
+            out.append(Issue("error", "the structure is the system of an AMOEBA step in generalized Kirkwood implicit "
+                                      "solvent (no water, no box): solvate it ('Solvate and add ions') without its "
+                                      "state, or choose implicit solvent here too", key + ("solvent",)))
+        if data.get("amoeba_system") and solvate:
             out.append(Issue("error", "the structure is the system of another AMOEBA step, already solvated: untick "
                                       "'Solvate and add ions'", key + ("solvate",)))
-        if s["solvate"] and ctx.has("state"):
+        if solvate and ctx.has("state"):
             out.append(Issue("error", "a starting state belongs to a solvated system: untick 'Solvate and add ions' "
                                       "and give that system's PDB as the structure", ("solvate", "input:state")))
-        if not s["solvate"] and not ctx.has("state") and data.get("amoeba_system"):
+        if not solvate and not ctx.has("state") and data.get("amoeba_system"):
             out.append(Issue("info", "no starting state: the stages start from the System PDB's coordinates (3 "
                                      "decimals)", ("input:state",)))
         path = "" if getattr(ctx, "preview", False) else ctx.existing("structure")
         if path:
             out += self._structure_file(s, path)
+        elif gk:
+            pass
         elif not s["solvate"] and not data.get("amoeba_system"):
             out.append(Issue("warning", "without 'Solvate and add ions' the structure must be a solvated system with "
                                         "its box (CRYST1), e.g. the System PDB of another AMOEBA step", key))
@@ -1003,10 +1244,17 @@ class OpenMMMDTool(Tool):
             out.append(Issue("info", "AMOEBA needs every hydrogen: the setup stops, naming the residue, when no AMOEBA "
                                      "template matches one", key))
         out += self._amoeba_restraints(s, ctx, tags)
-        out.append(Issue("info", "AMOEBA (amoeba2018.xml: mutual polarisation, multipole PME) is roughly an order of "
-                                 "magnitude slower than fixed-charge MD of the same system: plan the stage lengths "
-                                 "and wall times accordingly", ("source",)))
-        if s["amoeba_water"] == "amoeba14":
+        if gk:
+            out.append(Issue("info", "AMOEBA in generalized Kirkwood implicit solvent: no water, but every pair of "
+                                     "atoms interacts (no cutoff) and the continuum polarises with the induced "
+                                     "dipoles, so the cost grows with the square of the atoms: fine for one RNA, slow "
+                                     "for large complexes; its speeds are learnt apart (openmm-amoeba-gk)",
+                             ("source", "solvent")))
+        else:
+            out.append(Issue("info", "AMOEBA (amoeba2018.xml: mutual polarisation, multipole PME) is roughly an order "
+                                     "of magnitude slower than fixed-charge MD of the same system: plan the stage "
+                                     "lengths and wall times accordingly", ("source",)))
+        if s["amoeba_water"] == "amoeba14" and not gk:
             out.append(Issue("warning", "AMOEBA14 water with amoeba2018's ions and nucleic acids, which were "
                                         "parametrised with AMOEBA03 water (Zhang et al. 2018): a combination nobody "
                                         "has validated", ("amoeba_water",)))
@@ -1020,7 +1268,9 @@ class OpenMMMDTool(Tool):
                                         "AMOEBA forces there with its reference code (one thread)", ("platform",)))
         if s["mts"]:
             out.append(Issue("info", f"multiple time stepping: stages with dt = 0.002 ps evaluate the multipole and "
-                                     f"van der Waals forces every 2 fs and the valence terms every {s['mts_inner']} "
+                                     "van der Waals forces" + (" (with generalized Kirkwood and its WCA dispersion)"
+                                                               if gk else "")
+                                     + f" every 2 fs and the valence terms every {s['mts_inner']} "
                                      "fs (OpenMM's MTSLangevinIntegrator); stages with dt = 0.001 ps run the Langevin "
                                      "middle integrator", ("mts", "mts_inner")))
         flexible = [tags[k] for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["shake"]]
@@ -1029,11 +1279,46 @@ class OpenMMMDTool(Tool):
                                      f"parametrised: 'Constrain bonds to hydrogen' and tol of {_stage_list(flexible)} "
                                      "are not used", tuple(f"stages.{k}.shake" for k, st in enumerate(s["stages"])
                                                            if st["kind"] == "md" and st["shake"])))
-        if s["mg_count"] and not s["solvate"]:
+        if s["mg_count"] and not s["solvate"] and not gk:
             out.append(Issue("info", "Mg²⁺ ions are added with 'Solvate and add ions' only", ("mg_count",)))
-        if s["elec_cutoff"] > s["vdw_cutoff"]:
+        if solvate and s["mg_count"] and s["divalent"] in ("SR", "BA"):
+            label = dict(DIVALENT_CHOICES)[s["divalent"]].split()[0]
+            out.append(Issue("info", f"{label}: amoeba2018.xml has it from OpenMM 8.4 on (Grace's OpenMM/8.3.1 and "
+                                     "FASTER's 8.0.0 have not): the setup stops at once on an older OpenMM, naming its "
+                                     "version", ("divalent",)))
+        if solvate and s["divalent"] == "ZN" and s["mg_count"]:
+            out.append(Issue("info", "Zn²⁺ as a free ion in water: amoeba2018 has a single-ion template for it, but "
+                                     "zinc binds nucleic acids partly covalently (N7, phosphate), which a classical "
+                                     "ion does not describe", ("divalent",)))
+        if s["elec_cutoff"] > s["vdw_cutoff"] and not gk:
             out.append(Issue("info", "the electrostatics cutoff is longer than the van der Waals one (Zhang et al. 2018: "
                                      "7 and 12 Å)", ("elec_cutoff", "vdw_cutoff")))
+        return out
+
+    def _gk_checks(self, s, ctx, tags) -> List[Issue]:
+        """AMOEBA in generalized Kirkwood implicit solvent: the structure as it is (no solvation, no box), no
+        barostat, no explicit-water system or state as the input."""
+        out: List[Issue] = []
+        data = ctx.data("structure")
+        if data.get("amoeba_system") and not data.get("implicit"):
+            out.append(Issue("error", "the structure is the solvated system of another AMOEBA step: generalized "
+                                      "Kirkwood takes the solute without its water box (the step's structure input, "
+                                      "e.g. the builder's PDB)", ("input:structure", "solvent")))
+        if ctx.has("state") and ctx.data("state").get("box"):
+            out.append(Issue("error", "the starting state is of a system with a periodic box (explicit water): it "
+                                      "cannot start a generalized Kirkwood system", ("input:state", "solvent")))
+        npt = [k for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["ensemble"] == "npt"]
+        if npt:
+            out.append(Issue("error", f"{_stage_list([tags[k] for k in npt])}: constant pressure needs a periodic box; "
+                                      "generalized Kirkwood implicit solvent has none (no barostat): run at constant "
+                                      "volume (NVT)", tuple(f"stages.{k}.ensemble" for k in npt) + ("solvent",)))
+        out.append(Issue("info", "generalized Kirkwood (amoeba2018_gk.xml: AmoebaGeneralizedKirkwoodForce with the "
+                                 "cavity term, solvent dielectric 78.3, and AmoebaWcaDispersionForce) on the structure "
+                                 "as it is: no water and no ions are added, no box, no cutoff; the L nucleotides' "
+                                 "mirror check covers these forces too", ("solvent",)))
+        wrapped = [f"stages.{k}.iwrap" for k, st in enumerate(s["stages"]) if st["kind"] == "md" and st["iwrap"]]
+        if wrapped:
+            out.append(Issue("info", "'Wrap into the box' does nothing in implicit solvent (no box)", tuple(wrapped)))
         return out
 
     def _engine_checks(self, s, ctx) -> List[Issue]:
@@ -1064,18 +1349,30 @@ class OpenMMMDTool(Tool):
         if s["dry_traj"] and DRY_PROD in self.roles(s).dry:
             out.append(Issue("info", "the dry production trajectory is made with cpptraj by the main script once "
                                      "production has finished: cpptraj must be found where it runs", ("dry_traj",)))
+        if s["traj_format"] == "xtc" and any(r["dcd"] for r in self._segments(s, ctx)):
+            out.append(Issue("info", "XTC trajectories need OpenMM 8.1 or later (its XTCFile): Grace's OpenMM/8.3.1 "
+                                     "writes them, FASTER's OpenMM/8.0.0 cannot (the step stops at once, before any "
+                                     "stage, naming the version found)", ("traj_format",)))
         return out
 
     def describe(self, s):
         names = [self.stage_tag(st, k) for k, st in enumerate(s.get("stages", []))]
-        return f"OpenMM {s.get('platform')}" + (" AMOEBA" if self.amoeba(s) else "") + ": " + " → ".join(names)
+        system = (" AMOEBA" if self.amoeba(s) else "") + (
+            (" GK" if self.amoeba(s) else f" {s.get('gb_model')}") if self.implicit(s) else "")
+        return f"OpenMM {s.get('platform')}{system}: " + " → ".join(names)
 
     # ----------------------------------------------------------- resources, programs, cluster
     def resources(self, s):
         out = ["openmm"]
         if self.amoeba(s):
+            if self.implicit(s):
+                return out + ["amoeba_bio2018", "amoeba_gk"]
             return out + ["amoeba_bio2018", "amoeba_water14" if s.get("amoeba_water") == "amoeba14"
                           else "amoeba_water03"]
+        if self.implicit(s):
+            out.append(GB_RESOURCES[s.get("gb_model") or "GBn2"])
+            if s.get("gb_sa"):
+                out.append("gb_ace")
         if s.get("energy_check"):
             out.append("ambertools")
         roles = self.roles(s)
@@ -1129,7 +1426,7 @@ class OpenMMMDTool(Tool):
     def cluster_work(self, s, separate_only: bool):
         """What a cluster job of the step runs, for its wall time: the MD stages as (ns, time step in ps), the
         number of minimisations and the engine whose earlier speeds apply (AMOEBA runs at a tenth of fixed-charge
-        speeds or less: its own engine); None on a CPU platform."""
+        speeds or less, implicit solvent at speeds of its own: each its engine); None on a CPU platform."""
         if s.get("platform") not in GPU_PLATFORMS:
             return None
         separate = self.roles(s).separate
@@ -1142,7 +1439,7 @@ class OpenMMMDTool(Tool):
                 continue
             dt = self.stage_dt(s, st)
             md.append((st.get("nstlim", 0) * max(1, int(st.get("segments") or 1)) * dt / 1000.0, dt))
-        return md, minimisations, "openmm-amoeba" if self.amoeba(s) else "openmm"
+        return md, minimisations, self.engine(s)
 
     def cluster_outputs(self, s, ctx) -> List[str]:
         """The logs of the MD runs of the separate script: in a cluster job they ran on the cluster, and their
@@ -1156,13 +1453,17 @@ class OpenMMMDTool(Tool):
 
     # ----------------------------------------------------------- files
     def amoeba_settings(self, s, ctx) -> Dict[str, Any]:
-        """The AMOEBA part of the helper's settings."""
+        """The AMOEBA part of the helper's settings (in generalized Kirkwood implicit solvent nothing is solvated)."""
+        gk = self.implicit(s)
+        solvate = bool(s["solvate"]) and not gk
         return {"forcefield": _helper.AMOEBA_FORCEFIELD, "water": s["amoeba_water"],
+                "solvent": "gk" if gk else "explicit", "gk_forcefield": _helper.AMOEBA_GK_FORCEFIELD,
                 "structure": ctx.inp("structure"), "state": ctx.inp("state"),
                 "system_pdb": ctx.name("system", "pdb"), "setup_out": ctx.name("setup", "out"),
-                "setup_state": ctx.name("setup", "xml"), "solvate": bool(s["solvate"]), "box_shape": s["box_shape"],
+                "setup_state": ctx.name("setup", "xml"), "solvate": solvate, "box_shape": s["box_shape"],
                 "padding": s["padding"], "salt": s["salt"], "ionic_strength": s["ionic_strength"],
-                "neutralize": bool(s["neutralize"]), "mg_count": s["mg_count"] if s["solvate"] else 0,
+                "neutralize": bool(s["neutralize"]), "mg_count": s["mg_count"] if solvate else 0,
+                "divalent": s["divalent"],
                 "mg_solute_dist": s["mg_solute_dist"], "ion_dist": s["ion_dist"], "salt_dist": s["salt_dist"],
                 "ion_seed": s["ion_seed"],
                 "polarization": s["polarization"], "induced_eps": s["induced_eps"], "elec_cutoff": s["elec_cutoff"],
@@ -1190,10 +1491,14 @@ class OpenMMMDTool(Tool):
             "disang": ctx.inp("restraints"), "platform": s["platform"], "precision": s["precision"],
             "device_index": ",".join(gpu_ids(s["device_index"])) if s["platform"] in GPU_PLATFORMS else "",
             "threads": int(s["threads"]) if s["platform"] == "CPU" else 0, "cutoff": s["cutoff"],
-            "ewald_tol": s["ewald_tol"], "resume": bool(s["resume"]), "strip_mask": self.strip_mask(s),
-            "energy": {"json": ctx.name("energy", "json")}, "runs": []}
+            "ewald_tol": s["ewald_tol"], "resume": bool(s["resume"]), "strip_mask": self.strip_mask(s, ctx),
+            "energy": {"json": ctx.name("energy", "json")}, "solvent": s["solvent"], "runs": []}
         if amoeba:
             cfg["amoeba"] = self.amoeba_settings(s, ctx)
+        elif self.implicit(s):
+            cfg["gb"] = {"model": s["gb_model"], "salt": s["gb_salt"], "solute_dielectric": s["gb_solute_dielectric"],
+                         "solvent_dielectric": s["gb_solvent_dielectric"], "sa": bool(s["gb_sa"]),
+                         "nonbonded": s["gb_nonbonded"], "cutoff": s["gb_cutoff"]}
         prev = ""
         for r in runs:
             st = r["stage"]
@@ -1221,6 +1526,21 @@ class OpenMMMDTool(Tool):
         return cfg
 
     def _energy_mdin(self, s) -> str:
+        """sander's single point: PME with the step's cutoff, or in implicit solvent the generalized Born model of
+        the same igb, saltcon and dielectrics, every pair (cut and rgbmax 9999, as OpenMM without a cutoff) and no
+        surface-area term (gbsa=0: OpenMM's energy check leaves ACE out)."""
+        if self.implicit(s):
+            igb = _helper.GB_MODELS[s["gb_model"]][0]
+            return "\n".join([
+                "Single-point energy for the comparison with OpenMM (MDATK), generalized Born",
+                " &cntrl",
+                "  imin=1, maxcyc=1, ncyc=1, ntpr=1,",
+                f"  ntb=0, igb={igb}, cut=9999.0, rgbmax=9999.0, gbsa=0,",
+                f"  saltcon={fortran_float(s['gb_salt'])}, intdiel={fortran_float(s['gb_solute_dielectric'])}, "
+                f"extdiel={fortran_float(s['gb_solvent_dielectric'])},",
+                "  ntc=1, ntf=1,",
+                " /",
+                ""])
         cut = s["cutoff"]
         return "\n".join([
             "Single-point energy for the comparison with OpenMM (MDATK)",
@@ -1239,6 +1559,7 @@ class OpenMMMDTool(Tool):
         files: List[GeneratedFile] = []
         helper = n("openmm", "py")
         amoeba = self.amoeba(s)
+        gk = self.implicit(s)  # (implicit solvent: generalized Kirkwood with AMOEBA, generalized Born otherwise)
         files.append(GeneratedFile(helper, embed(
             _helper, {"SETTINGS": self.helper_settings(s, ctx)}, "main(sys.argv[1:], SETTINGS)",
             (f"OpenMM MD stages with AMOEBA - written by {PROJECT_ABBREV} {__version__}.\n\n"
@@ -1261,8 +1582,12 @@ class OpenMMMDTool(Tool):
 
         def preamble(title, script, separate=False):
             lines = script_header(title, ctx, s, script, [
-                (f"OpenMM with AMOEBA ({_helper.AMOEBA_FORCEFIELD}); platform {platform}" if amoeba else
-                 f"OpenMM on the Amber topology; platform {platform}")
+                (f"OpenMM with AMOEBA ({_helper.AMOEBA_FORCEFIELD}"
+                 + (f" + {_helper.AMOEBA_GK_FORCEFIELD}, generalized Kirkwood implicit solvent" if gk else "")
+                 + f"); platform {platform}" if amoeba else
+                 "OpenMM on the Amber topology" + (f" in generalized Born implicit solvent ({s['gb_model']}, igb="
+                                                   f"{_helper.GB_MODELS[s['gb_model']][0]})" if gk else "")
+                 + f"; platform {platform}")
                 + (f" ({s['precision']} precision)" if platform in GPU_PLATFORMS else "") + "."], separate=separate)
             if platform in GPU_PLATFORMS and s["gpu"].strip():
                 lines += [f"export CUDA_VISIBLE_DEVICES={','.join(gpu_ids(s['gpu']))}", ""]
@@ -1329,7 +1654,7 @@ class OpenMMMDTool(Tool):
         main_runs = [r for r in runs if not (prod_split and sep[r["index"]])]
         if main_runs and s["dry_pdb"]:
             dry = n("dry", "pdb")
-            main += [f"# A dry PDB of {main_runs[-1]['rtag']} (without {self.strip_mask(s)}) for visual checks",
+            main += [f"# A dry PDB of {main_runs[-1]['rtag']} (without {self.strip_mask(s, ctx)}) for visual checks",
                      f'"$PYTHON" $HELPER drypdb {main_runs[-1]["xml"]} {dry}', require_file(dry, "the helper"), ""]
         prod_group = roles.dry.get(DRY_PROD)
         if prod_group:
@@ -1357,7 +1682,9 @@ class OpenMMMDTool(Tool):
         system = ctx.name("system", "pdb")
         cmd = '"$PYTHON" $HELPER setup'
         lines = ["# AMOEBA system: the structure's templates and hands checked, " + (
-            "water and ions added, " if s["solvate"] else "") + f"the system PDB written ({system})"]
+            "water and ions added, " if s["solvate"] and not self.implicit(s) else "")
+            + ("generalized Kirkwood implicit solvent, " if self.implicit(s) else "")
+            + f"the system PDB written ({system})"]
         if s["resume"]:
             lines += [f"if finished {out} && [ -s {system} ]; then", '  echo "setup: already finished - skipping"',
                       "else", f"  {cmd}", "fi"]
