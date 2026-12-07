@@ -197,8 +197,8 @@ the notes below.
   150 mM by default). The build script saves the solvated box without ions with a first tleap run, a helper
   counts its waters N and writes the addIonsRand lines, round(c × N / 55.4 M), that the final tleap input reads
   with 'source'; the build log lists the waters, counts and concentrations. 'Count the input's Mg²⁺' makes the
-  input's Mg²⁺ count towards the concentration. 55.4 M (water at 25 °C) as in the OpenMM step; the Extra salt
-  pairs tooltip said 55.5.
+  input's Mg²⁺ count towards the concentration. 55.4 M is the water molarity OpenMM's Modeller and the OpenMM
+  step use (≈ water at 20 °C; 55.3 M at 25 °C); the Extra salt pairs tooltip said 55.5.
 - L names in the topology (L-RNA; Automatic: with own L-RNA files): L-RNA libraries that store D names in their
   units made tleap label L residues G5 / C / C3, and NAMD MDFF, its fitted model and MDATK's analyses took them
   for D. A standard-library helper now gives them MDATK's L names (LG5 / LC / LC3; L-DNA LDA) after tleap and

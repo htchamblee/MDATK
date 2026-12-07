@@ -7,8 +7,8 @@ This script reads that box's topology, counts its waters, works out
 
     count = round(concentration [M] x waters / 55.4 M)
 
-(55.4 M: the molarity of water at 25 C, 997 g/L / 18.015 g/mol, as OpenMM's Modeller and MDATK's OpenMM step
-count salt), and writes the addIonsRand lines that the final tleap input reads with 'source', in the order of a
+(55.4 M: the water molarity OpenMM's Modeller and MDATK's OpenMM step use to count salt, about water at 20 C;
+at 25 C it is 55.3 M, a difference far below the rounding to whole ions), and writes the addIonsRand lines that the final tleap input reads with 'source', in the order of a
 build by numbers: the neutralising cation, the Mg2+, the extra salt's cation, then Cl- (two per Mg2+ when they
 are balanced, one per salt pair).  Counts given as numbers are written as they are.  The ions the input already
 holds (single-atom residues of the box) are reported, and, when asked, the Mg2+ among them are counted towards

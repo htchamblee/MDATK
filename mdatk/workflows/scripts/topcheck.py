@@ -23,8 +23,8 @@ something is wrong:
   new oxygen type from an L-RNA library) binds Mg2+ several times too strongly.
 
 Reported, not failures: the ions of the box (single-atom residues, by label) with the concentrations
-they give against the waters (count x 55.4 M / waters; 55.4 M is water's molarity at 25 C, as the
-build uses when it counts ions by concentration); with the build's coordinates (COORDINATES), every
+they give against the waters (count x 55.4 M / waters; 55.4 M is the water molarity OpenMM's Modeller
+uses, about water at 20 C, as the build uses when it counts ions by concentration); with the build's coordinates (COORDINATES), every
 nucleotide whose residue label tells another hand than its sugar geometry (an L-RNA library that
 writes D names into its units: later steps read the hand from the label); with the ion lines of a
 build by concentration (IONS_LEAP), the Mg2+ count they asked for and whether the waters left and the
@@ -52,7 +52,7 @@ MIN_NUCLEOTIDE_ATOMS = 10
 WANTED = {"POINTERS", "AMBER_ATOM_TYPE", "ATOM_TYPE_INDEX", "NONBONDED_PARM_INDEX",
           "LENNARD_JONES_ACOEF", "LENNARD_JONES_BCOEF", "CHARGE", "RESIDUE_LABEL", "RESIDUE_POINTER"}
 OPTIONAL = {"ATOM_NAME", "BOX_DIMENSIONS"}  # read when present (the hand check needs the atom names)
-WATER_MOLARITY = 55.4  # mol/L of water at 25 C (997 g/L / 18.015 g/mol), as the build counts ions by concentration
+WATER_MOLARITY = 55.4  # mol/L, OpenMM Modeller's figure (about water at 20 C), as the build counts ions by concentration
 ION_LABELS = {"MG": "Mg2+", "Na+": "Na+", "K+": "K+", "Cl-": "Cl-"}
 # nucleotide labels and the hand they tell (MDATK's rule, as the NAMD MDFF helper reads them): L, 0 (the CCD's
 # L names) and LD (L-DNA) are L, every other one D

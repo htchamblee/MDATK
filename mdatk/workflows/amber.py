@@ -480,7 +480,8 @@ class AmberBuildTool(Tool):
             Option("mg_mode", "Mg²⁺ given as", "radio", "number",
                    "Number: the Mg²⁺ ions below. Concentration: the build script solvates the structure once "
                    "without ions, counts the waters N tleap put into the box and adds round(c × N / 55.4 M) Mg²⁺ "
-                   "(55.4 M: water at 25 °C, as the OpenMM step counts salt) in a second tleap run that builds the "
+                   "(55.4 M: the water molarity OpenMM's Modeller and the OpenMM step use, ≈ water at 20 °C; 55.3 M "
+                   "at 25 °C) in a second tleap run that builds the "
                    "same box (tleap's solvation has no random element; only the ion positions are random). The "
                    "waters, counts and concentrations go into the build log.",
                    choices=[("number", "Number of ions"), ("concentration", "Concentration")],

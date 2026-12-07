@@ -1439,9 +1439,11 @@ without ions; a small standard-library helper (`…_ions_….py`) counts its wat
 `…_ions_….leap` with the `addIonsRand` lines in the order of a build by numbers (neutralising cation, Mg²⁺, salt
 cation, Cl⁻: two per Mg²⁺ when balanced, one per salt pair), each count round(c × N / 55.4 M), halves up; the final
 `…_tleap_….leap` reads it with `source`. Its log (and the build's) lists the waters, the solute's charge, the ions the
-input brought, each count with its formula and the concentrations of the box. 55.4 M is the molarity of water at
-25 °C (997 g/L / 18.015 g/mol) and what OpenMM's Modeller and MDATK's OpenMM step use; the tooltip of *Extra salt
-pairs* said 55.5 M (water at 4 °C) before and now says 55.4 M too. The concentration counts the waters of the box
+input brought, each count with its formula and the concentrations of the box. 55.4 M is the water molarity OpenMM's
+Modeller uses (`modeller.py`: "Pure water is about 55.4 molar (depending on temperature)"), and so MDATK's OpenMM
+step: the two steps count ions alike. It is water at about 20 °C (998.2 g/L / 18.015 g/mol = 55.41 M); at 25 °C it
+is 55.34 M, at 300 K 55.32 M, at 4 °C 55.51 M, differences far below the rounding to whole ions. The tooltip of
+*Extra salt pairs* said 55.5 M (water at 4 °C) before and now says 55.4 M too. The concentration counts the waters of the box
 before the ions replace some of them, and the build's own ions only: the input's Mg²⁺ (kept) come on top, unless
 *Count the input's Mg²⁺* is ticked, when the build adds only the difference. The second run solvates the same
 structure with the same command, box and buffer; tleap's solvation places copies of the solvent box around the
