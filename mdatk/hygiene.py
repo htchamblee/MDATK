@@ -374,10 +374,6 @@ def _occupancy(atom) -> float:
         return 1.0
 
 
-def _std_name(res, atom) -> str:
-    return pdbtools.standard_atom_name(res.name, atom.name.replace("*", "'"))
-
-
 def _heavy(res) -> list:
     return [a for a in res.atoms if not pdbtools.is_hydrogen(a, res.name)]
 
