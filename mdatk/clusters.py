@@ -40,9 +40,11 @@ class Queue:
 
 
 # the MD engines whose speeds are learnt: pmemd.cuda, OpenMM on a GPU with a fixed-charge (Amber) system, and OpenMM
-# with AMOEBA (polarisable: an order of magnitude slower on the same GPU)
-ENGINES = ("pmemd", "openmm", "openmm-amoeba", "namd")
-ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA", "namd": "NAMD"}
+# with AMOEBA (polarisable: an order of magnitude slower on the same GPU); each in implicit solvent apart (the Amber
+# topology in generalized Born, AMOEBA in generalized Kirkwood: no water, every pair, speeds of their own)
+ENGINES = ("pmemd", "openmm", "openmm-amoeba", "namd", "openmm-gb", "openmm-amoeba-gk")
+ENGINE_LABELS = {"openmm": "OpenMM", "openmm-amoeba": "OpenMM AMOEBA", "namd": "NAMD", "openmm-gb": "OpenMM GB",
+                 "openmm-amoeba-gk": "OpenMM AMOEBA GK"}
 
 
 @dataclass
@@ -212,14 +214,28 @@ _OMM_ATOMS = re.compile(r"^MDATK-OpenMM atoms:\s*(\d+)", re.M)
 _OMM_DT = re.compile(r"^MDATK-OpenMM dt_ps:\s*([0-9.]+(?:[eE][-+]?\d+)?)", re.M)
 _OMM_SPEED = re.compile(r"^MDATK-OpenMM speed:.*?=\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*s/ns", re.M)
 _OMM_AMOEBA = re.compile(r"^MDATK-OpenMM system: AMOEBA", re.M)
+_OMM_GK = re.compile(r"^MDATK-OpenMM system: AMOEBA\b.*generalized Kirkwood", re.M)
+_OMM_GB = re.compile(r"^MDATK-OpenMM system: .*generalized Born", re.M)
 OPENMM_GPU_PLATFORMS = ("CUDA", "OpenCL", "HIP")
+
+
+def openmm_engine(text: str) -> str:
+    """The engine of an OpenMM step's run by the system its log names: 'openmm-amoeba-gk' (AMOEBA in generalized
+    Kirkwood implicit solvent), 'openmm-amoeba', 'openmm-gb' (the Amber topology in generalized Born implicit
+    solvent), else 'openmm' (logs written before 0.1.4 name no system for the Amber topology)."""
+    if _OMM_GK.search(text):
+        return "openmm-amoeba-gk"
+    if _OMM_AMOEBA.search(text):
+        return "openmm-amoeba"
+    return "openmm-gb" if _OMM_GB.search(text) else "openmm"
 
 
 def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
     """The speed of a finished MD run of the OpenMM step on a GPU platform (its log); None for anything else (a
     minimisation, a CPU run, a run that has not finished).  A run continued from a checkpoint logs the speed of
-    each part: the last one counts.  A run of an AMOEBA system (its log says 'system: AMOEBA') is engine
-    'openmm-amoeba'."""
+    each part: the last one counts.  The engine is the system's (openmm_engine): an AMOEBA system (its log says
+    'system: AMOEBA') is 'openmm-amoeba', in generalized Kirkwood 'openmm-amoeba-gk', the Amber topology in
+    generalized Born 'openmm-gb'."""
     if _OPENMM_FINISHED not in text:
         return None
     platform, device, atoms, dt, speeds = (_OMM_PLATFORM.search(text), _OMM_DEVICE.search(text),
@@ -229,7 +245,7 @@ def parse_openmm_log(text: str, path: str) -> Optional[Benchmark]:
     try:
         bench = Benchmark(device.group(1), int(atoms.group(1)), float(dt.group(1)), float(speeds[-1]),
                           _dt.date.fromtimestamp(os.path.getmtime(path)).isoformat(), os.path.abspath(path),
-                          "openmm-amoeba" if _OMM_AMOEBA.search(text) else "openmm")
+                          openmm_engine(text))
     except (ValueError, OSError):
         return None
     return bench if bench.s_per_ns > 0 and bench.atoms > 0 and bench.dt > 0 else None
@@ -362,7 +378,7 @@ def estimate(profile: ClusterProfile, atoms: int, md: Sequence[Tuple[float, floa
              engine: str = "pmemd") -> Optional[Estimate]:
     """The wall time of a job that runs MD stages ``md`` ((ns, dt in ps) each) and ``minimisations`` energy
     minimisations on a system of ``atoms`` atoms with ``engine`` (pmemd.cuda: "pmemd", OpenMM: "openmm", OpenMM
-    with AMOEBA: "openmm-amoeba"); None
+    with AMOEBA: "openmm-amoeba", in implicit solvent "openmm-gb" / "openmm-amoeba-gk"); None
     without an earlier run of that engine on the profile's GPU."""
     total_ns, md_s, used = 0.0, 0.0, []
     for ns, dt in md:

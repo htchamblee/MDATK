@@ -1194,6 +1194,167 @@ REFERENCE_DATA = [
                      'paper itself not read'),
     },
     {
+        "key": 'hawkins1995hct',
+        "text": (
+            'Hawkins G. D., Cramer C. J., Truhlar D. G. Chem. Phys. Lett. 1995, 246, 122-129. '
+            'doi:10.1016/0009-2614(95)01082-K'
+        ),
+        "bibtex": (
+            '@article{hawkins1995hct,\n  author = {Hawkins, G. D. and Cramer, C. J. and Truhlar, D. G.},\n  title = '
+            '{{Pairwise Solute Descreening of Solute Charges from a Dielectric Medium}},\n  journal = {Chemical '
+            'Physics Letters},\n  year = {1995},\n  volume = {246},\n  number = {1-2},\n  pages = {122--129},\n  doi = '
+            '{10.1016/0009-2614(95)01082-K}\n}'
+        ),
+        "doi": '10.1016/0009-2614(95)01082-K',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1016/0009-2614(95)01082-K (title, authors in order, '
+                     'journal, volume 246, issue 1-2, pages 122-129, issued 1995-11 in print); the paper itself not '
+                     'read'),
+    },
+    {
+        "key": 'hawkins1996hct',
+        "text": (
+            'Hawkins G. D., Cramer C. J., Truhlar D. G. J. Phys. Chem. 1996, 100, 19824-19839. doi:10.1021/jp961710n'
+        ),
+        "bibtex": (
+            '@article{hawkins1996hct,\n  author = {Hawkins, G. D. and Cramer, C. J. and Truhlar, D. G.},\n  title = '
+            '{{Parametrized Models of Aqueous Free Energies of Solvation Based on Pairwise Descreening of Solute '
+            'Atomic Charges from a Dielectric Medium}},\n  journal = {The Journal of Physical Chemistry},\n  year = '
+            '{1996},\n  volume = {100},\n  number = {51},\n  pages = {19824--19839},\n  doi = {10.1021/jp961710n}\n}'
+        ),
+        "doi": '10.1021/jp961710n',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/jp961710n (title, authors in order, journal, '
+                     'volume 100, issue 51, pages 19824-19839, issued 1996, 1996-12-19 online); the paper itself not '
+                     'read'),
+    },
+    {
+        "key": 'onufriev2004obc',
+        "text": (
+            'Onufriev A., Bashford D., Case D. A. Proteins 2004, 55, 383-394. doi:10.1002/prot.20033'
+        ),
+        "bibtex": (
+            '@article{onufriev2004obc,\n  author = {Onufriev, A. and Bashford, D. and Case, D. A.},\n  title = '
+            '{{Exploring Protein Native States and Large-Scale Conformational Changes with a Modified Generalized '
+            'Born Model}},\n  journal = {Proteins: Structure, Function, and Bioinformatics},\n  year = {2004},\n  '
+            'volume = {55},\n  number = {2},\n  pages = {383--394},\n  doi = {10.1002/prot.20033}\n}'
+        ),
+        "doi": '10.1002/prot.20033',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1002/prot.20033 (title, authors in order, journal, '
+                     'volume 55, issue 2, pages 383-394, issued 2004-03-05 online, 2004-05 in print); the paper itself '
+                     'not read; OpenMM\'s theory guide cites it for its OBC generalized Born term'),
+    },
+    {
+        "key": 'mongan2007gbn',
+        "text": (
+            'Mongan J., Simmerling C., McCammon J. A., Case D. A., Onufriev A. J. Chem. Theory Comput. 2007, 3, '
+            '156-169. doi:10.1021/ct600085e'
+        ),
+        "bibtex": (
+            '@article{mongan2007gbn,\n  author = {Mongan, J. and Simmerling, C. and McCammon, J. A. and Case, D. A. '
+            'and Onufriev, A.},\n  title = {{Generalized Born Model with a Simple, Robust Molecular Volume '
+            'Correction}},\n  journal = {Journal of Chemical Theory and Computation},\n  year = {2007},\n  volume = '
+            '{3},\n  number = {1},\n  pages = {156--169},\n  doi = {10.1021/ct600085e}\n}'
+        ),
+        "doi": '10.1021/ct600085e',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/ct600085e (title, authors in order, journal, '
+                     'volume 3, issue 1, pages 156-169, issued 2006-12-08 online, 2007-01-01 in print); the paper '
+                     'itself not read'),
+    },
+    {
+        "key": 'nguyen2013gbn2',
+        "text": (
+            'Nguyen H., Roe D. R., Simmerling C. J. Chem. Theory Comput. 2013, 9, 2020-2034. doi:10.1021/ct3010485'
+        ),
+        "bibtex": (
+            '@article{nguyen2013gbn2,\n  author = {Nguyen, H. and Roe, D. R. and Simmerling, C.},\n  title = '
+            '{{Improved Generalized Born Solvent Model Parameters for Protein Simulations}},\n  journal = {Journal '
+            'of Chemical Theory and Computation},\n  year = {2013},\n  volume = {9},\n  number = {4},\n  pages = '
+            '{2020--2034},\n  doi = {10.1021/ct3010485}\n}'
+        ),
+        "doi": '10.1021/ct3010485',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/ct3010485 (title, authors in order, journal, '
+                     'volume 9, issue 4, pages 2020-2034, issued 2013-03-29 online, 2013-04-09 in print); the paper '
+                     'itself not read'),
+    },
+    {
+        "key": 'nguyen2015gbn2na',
+        "text": (
+            'Nguyen H., Pérez A., Bermeo S., Simmerling C. J. Chem. Theory Comput. 2015, 11, 3714-3728. '
+            'doi:10.1021/acs.jctc.5b00271'
+        ),
+        "bibtex": (
+            '@article{nguyen2015gbn2na,\n  author = {Nguyen, H. and Pérez, A. and Bermeo, S. and Simmerling, C.},\n'
+            '  title = {{Refinement of Generalized Born Implicit Solvation Parameters for Nucleic Acids and Their '
+            'Complexes with Proteins}},\n  journal = {Journal of Chemical Theory and Computation},\n  year = '
+            '{2015},\n  volume = {11},\n  number = {8},\n  pages = {3714--3728},\n  doi = {10.1021/acs.jctc.5b00271}\n}'
+        ),
+        "doi": '10.1021/acs.jctc.5b00271',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/acs.jctc.5b00271 (title, authors in order, '
+                     'journal, volume 11, issue 8, pages 3714-3728, issued 2015-07-23 online, 2015-08-11 in print); its '
+                     'PubMed Central copy (PMC4805114) read for the radii sets (mbondi3, and mbondi2 equivalent for '
+                     'nucleic acids)'),
+    },
+    {
+        "key": 'schaefer1998ace',
+        "text": (
+            'Schaefer M., Bartels C., Karplus M. J. Mol. Biol. 1998, 284, 835-848. doi:10.1006/jmbi.1998.2172'
+        ),
+        "bibtex": (
+            '@article{schaefer1998ace,\n  author = {Schaefer, M. and Bartels, C. and Karplus, M.},\n  title = '
+            '{{Solution Conformations and Thermodynamics of Structured Peptides: Molecular Dynamics Simulation with '
+            'an Implicit Solvation Model}},\n  journal = {Journal of Molecular Biology},\n  year = {1998},\n  volume '
+            '= {284},\n  number = {3},\n  pages = {835--848},\n  doi = {10.1006/jmbi.1998.2172}\n}'
+        ),
+        "doi": '10.1006/jmbi.1998.2172',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1006/jmbi.1998.2172 (title, authors in order, '
+                     'journal, volume 284, issue 3, pages 835-848, issued 1998-12 in print); the paper itself not '
+                     'read; OpenMM\'s theory guide (docs.openmm.org, standard forces, GBSAOBCForce) cites it for its '
+                     'surface-area term'),
+    },
+    {
+        "key": 'schnieders2007gk',
+        "text": (
+            'Schnieders M. J., Ponder J. W. J. Chem. Theory Comput. 2007, 3, 2083-2097. doi:10.1021/ct7001336'
+        ),
+        "bibtex": (
+            '@article{schnieders2007gk,\n  author = {Schnieders, M. J. and Ponder, J. W.},\n  title = {{Polarizable '
+            'Atomic Multipole Solutes in a Generalized Kirkwood Continuum}},\n  journal = {Journal of Chemical '
+            'Theory and Computation},\n  year = {2007},\n  volume = {3},\n  number = {6},\n  pages = '
+            '{2083--2097},\n  doi = {10.1021/ct7001336}\n}'
+        ),
+        "doi": '10.1021/ct7001336',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/ct7001336 (title, authors in order, journal, '
+                     'volume 3, issue 6, pages 2083-2097, issued 2007-10-18 online, 2007-11-01 in print); the paper '
+                     'itself not read'),
+    },
+    {
+        "key": 'corrigan2021gk',
+        "text": (
+            'Corrigan R. A., Qi G., Thiel A. C., Lynn J. R., Walker B. D., Casavant T. L., Lagardere L., Piquemal '
+            'J.-P., Ponder J. W., Ren P., Schnieders M. J. J. Chem. Theory Comput. 2021, 17, 2323-2341. '
+            'doi:10.1021/acs.jctc.0c01286'
+        ),
+        "bibtex": (
+            '@article{corrigan2021gk,\n  author = {Corrigan, R. A. and Qi, G. and Thiel, A. C. and Lynn, J. R. and '
+            'Walker, B. D. and Casavant, T. L. and Lagardere, L. and Piquemal, J.-P. and Ponder, J. W. and Ren, P. '
+            'and Schnieders, M. J.},\n  title = {{Implicit Solvents for the Polarizable Atomic Multipole AMOEBA Force '
+            'Field}},\n  journal = {Journal of Chemical Theory and Computation},\n  year = {2021},\n  volume = '
+            '{17},\n  number = {4},\n  pages = {2323--2341},\n  doi = {10.1021/acs.jctc.0c01286}\n}'
+        ),
+        "doi": '10.1021/acs.jctc.0c01286',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/acs.jctc.0c01286 (title, authors in order, '
+                     'journal, volume 17, issue 4, pages 2323-2341, issued 2021-03-26 online, 2021-04-13 in print); the '
+                     'paper itself not read; OpenMM\'s amoeba2018_gk.xml names it as its reference'),
+    },
+    {
         "key": 'laury2015amoeba',
         "text": (
             'Laury M. L., Wang L.-P., Pande V. S., Head-Gordon T., Ponder J. W. J. Phys. Chem. B 2015, 119, '
@@ -1999,6 +2160,45 @@ RESOURCE_DATA = [
         "name": 'AMOEBA14 water',
         "keys": ['laury2015amoeba'],
         "note": 'The revised AMOEBA water (Tinker\'s water14.prm), chosen in the OpenMM step\'s AMOEBA section.',
+    },
+    {
+        "id": 'amoeba_gk',
+        "name": 'AMOEBA generalized Kirkwood implicit solvent',
+        "keys": ['schnieders2007gk', 'corrigan2021gk'],
+        "note": ('The OpenMM step\'s AMOEBA system in implicit solvent: OpenMM\'s amoeba2018_gk.xml (generalized '
+                 'Kirkwood with the cavity term and WCA dispersion), which names Corrigan et al.; the method is '
+                 'Schnieders & Ponder\'s.'),
+    },
+    {
+        "id": 'gb_hct',
+        "name": 'Generalized Born, HCT (Amber igb=1)',
+        "keys": ['hawkins1995hct', 'hawkins1996hct'],
+        "note": 'The OpenMM step\'s implicit solvent with the HCT model.',
+    },
+    {
+        "id": 'gb_obc',
+        "name": 'Generalized Born, OBC (Amber igb=2 / 5)',
+        "keys": ['onufriev2004obc'],
+        "note": 'The OpenMM step\'s implicit solvent with the OBC1 or OBC2 model.',
+    },
+    {
+        "id": 'gb_gbn',
+        "name": 'Generalized Born, GBn (GB-Neck, Amber igb=7)',
+        "keys": ['mongan2007gbn'],
+        "note": 'The OpenMM step\'s implicit solvent with the GBn model.',
+    },
+    {
+        "id": 'gb_gbn2',
+        "name": 'Generalized Born, GBn2 (GB-Neck2, Amber igb=8)',
+        "keys": ['nguyen2013gbn2', 'nguyen2015gbn2na'],
+        "note": ('The OpenMM step\'s implicit solvent with the GBn2 model; its nucleotides take the nucleic-acid '
+                 'parameters of Nguyen et al. 2015.'),
+    },
+    {
+        "id": 'gb_ace',
+        "name": 'ACE nonpolar surface-area term',
+        "keys": ['schaefer1998ace'],
+        "note": 'The surface-area term the OpenMM step adds to generalized Born with \'Nonpolar surface-area term\'.',
     },
     {
         "id": 'mdff',
