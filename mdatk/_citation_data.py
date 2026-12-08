@@ -1385,8 +1385,10 @@ REFERENCE_DATA = [
         "doi": '10.1021/jp510896n',
         "url": '',
         "verified": ('crossref:https://api.crossref.org/works/10.1021/jp510896n (title, authors in order, journal, '
-                     'volume 119, issue 29, pages 9423-9437, issued 2015-02-26 online, 2015-07-23 in print); the '
-                     'paper itself not read; its parameters as Tinker\'s params/water14.prm has them'),
+                     'volume 119, issue 29, pages 9423-9437, issued 2015-02-26 online, 2015-07-23 in print); '
+                     'pdf:Laury et al. 2015 (the article: title, authors, journal, volume 119, pages 9423-9437, '
+                     'doi:10.1021/jp510896n; Table 1 checked against the OpenMM step\'s AMOEBA14 parameters, '
+                     'tests/test_openmm_amoeba.py)'),
     },
     {
         "key": 'trabuco2008mdff',

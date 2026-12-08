@@ -1760,10 +1760,12 @@ GROUP_LABELS = {G_VALENCE: "AMOEBA valence terms", G_VDW: "AmoebaVdwForce", G_MU
                 G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints", G_WCA: "AmoebaWcaDispersionForce"}
 SLOW_GROUPS = (G_MULTIPOLE, G_VDW, G_WCA)
 BOHR_NM = 0.052917720859  # the Bohr radius OpenMM's Tinker conversion used for amoeba2018.xml (CODATA 2006)
-# AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): Tinker's
-# params/water14.prm (TinkerTools/tinker, release branch), the parameter lines as written there.  Its global
-# settings (bond / angle anharmonicity, BUFFERED-14-7 vdW with CUBIC-MEAN / HHG, radius type R-MIN, radius size
-# DIAMETER, the scale factors) are amoebabio18's, so only the water's own parameters change (set_water)
+# AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): the published
+# parameters of the paper's Table 1, in the format of Tinker's params/water14.prm (TinkerTools/tinker, release branch),
+# whose lines these are.  tests/test_openmm_amoeba.py checks every number against Table 1 as transcribed from the
+# paper, the units and the quadrupole convention (traceless Buckingham, e bohr^2) against its Table 2, and the
+# functional form of its eqs 2-5 against amoeba2018.xml's global settings (bond / angle anharmonicity, BUFFERED-14-7
+# vdW, radius type R-MIN, radius size DIAMETER: amoebabio18's), so only the water's own parameters change (set_water)
 WATER14_PRM = """\
 atom          1    1    O     "AMOEBA Water O"               8    15.995    2
 atom          2    2    H     "AMOEBA Water H"               1     1.008    1

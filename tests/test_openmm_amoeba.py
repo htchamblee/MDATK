@@ -579,10 +579,15 @@ def test_hands_and_the_copy_openmm_reads(built):
     assert " N9 " in text and "N9A" not in text and " DA " in text
 
 
-# Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423, Table 1 (AMOEBA14), as the owner
-# of this step read it: multipoles in e, e bohr, e bohr^2 (Tinker's traceless convention, the prm's numbers),
-# polarisabilities in A^3, van der Waals R0 (diameter) in A and epsilon in kcal/mol, bond in A and
-# kcal/mol/A^2, angle in degrees and kcal/mol/rad^2, Urey-Bradley in A and kcal/mol/A^2
+# Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423-9437 (doi:10.1021/jp510896n),
+# Table 1 ("AMOEBA Water Parameters for the AMOEBA03 and Revised AMOEBA14 Water Models"), transcribed from the article
+# (read 2026-12-08), not from a parameter file (MDATK-BUG-142).  Units as the table gives them: monopole e, dipole
+# e bohr, quadrupole e bohr^2 (traceless: the XX, YY and ZZ of each atom sum to zero), polarizability A^3 (the table
+# writes A), damping factor 0.39 for both, van der Waals "diameter" in A (R0 of the buffered 14-7 term, eq 5: the
+# minimum-energy distance) and epsilon in kcal/mol, H reduction factor, bond length A and force constant
+# kcal/mol/A^2, angle degree and kcal/mol/rad^2, Urey-Bradley length A and force constant kcal/mol/A^2.  Components
+# the table does not list are zero.  The local frames are the prm's (O: bisector of the two H; H: z to O, x to the
+# other H); test_laury_table_1_s_conventions checks them, and the quadrupole convention, against the paper's Table 2
 LAURY_TABLE_1 = {
     "O": {"q": -0.42616, "dipole": (0.0, 0.0, 0.06251), "quadrupole": {"xx": 0.17576, "yy": -0.23160, "zz": 0.05584,
                                                                       "xy": 0.0, "xz": 0.0, "yz": 0.0},
@@ -592,6 +597,91 @@ LAURY_TABLE_1 = {
                                                                            "xy": 0.0, "yz": 0.0},
           "alpha": 0.539, "thole": 0.39, "r0": 2.1176, "eps": 0.0105, "reduction": 0.8028},
     "bond": (556.82, 0.9565), "angle": (48.98, 107.91), "ureybrad": (-8.62, 1.5467)}
+# the same table's AMOEBA03 column (bond, angle and Urey-Bradley as revised in 2013, the table's footnote a)
+LAURY_TABLE_1_AMOEBA03 = {
+    "O": {"q": -0.51966, "dipole": (0.0, 0.0, 0.14279), "quadrupole": {"xx": 0.37928, "yy": -0.41809, "zz": 0.03881,
+                                                                      "xy": 0.0, "xz": 0.0, "yz": 0.0}},
+    "H": {"q": 0.25983, "dipole": (-0.03859, 0.0, -0.05818), "quadrupole": {"xx": -0.03673, "yy": -0.10739,
+                                                                           "zz": 0.14412, "xz": -0.00203,
+                                                                           "xy": 0.0, "yz": 0.0}},
+    "bond": (556.85, 0.9572), "angle": (48.7, 108.5)}
+# Table 2: the gas-phase multipoles of the AMOEBA03 model (dipole D; traceless quadrupole D A, x in the plane, y out of
+# it, z along the C2 axis).  Its AMOEBA14 column (1.808 D; 2.626, -2.178, -0.045) is not traceless (a misprint, and
+# at a geometry the paper does not give: no rigid geometry reproduces it), so it is not used
+LAURY_TABLE_2_AMOEBA03 = {"dipole": 1.771, "quadrupole": (2.502, -2.168, -0.334)}
+
+
+def _water_moments(table, masses=(15.995, 1.008)):
+    """Dipole (D) and traceless Buckingham quadrupole (D A) about the centre of mass of one water with ``table``'s
+    multipoles at its equilibrium bond length and angle, the atomic quadrupoles added as they stand."""
+    import numpy as np
+
+    bohr, debye = 0.52917720859, 4.80320  # A; D per e A
+    b0, deg = table["bond"][1], table["angle"][1]
+    half = math.radians(deg) / 2
+    o = np.zeros(3)
+    h1, h2 = np.array([b0 * math.sin(half), 0.0, b0 * math.cos(half)]), np.array([-b0 * math.sin(half), 0.0,
+                                                                                    b0 * math.cos(half)])
+    com = (masses[0] * o + masses[1] * (h1 + h2)) / (masses[0] + 2 * masses[1])
+
+    def frame(z, x):
+        z = z / np.linalg.norm(z)
+        x = x - z * (x @ z)
+        x = x / np.linalg.norm(x)
+        return np.array([x, np.cross(z, x), z])
+
+    u1, u2 = h1 / b0, h2 / b0
+    sites = [("O", o, frame(u1 + u2, u2)), ("H", h1, frame(o - h1, h2 - h1)), ("H", h2, frame(o - h2, h1 - h2))]
+    mu, theta = np.zeros(3), np.zeros((3, 3))
+    for el, r, axes in sites:
+        p = table[el]
+        quad = p["quadrupole"]
+        local = np.array([[quad["xx"], quad["xy"], quad["xz"]], [quad["xy"], quad["yy"], quad["yz"]],
+                          [quad["xz"], quad["yz"], quad["zz"]]])
+        d = axes.T @ (np.array(p["dipole"]) * bohr)
+        rr = r - com
+        mu += p["q"] * rr + d
+        theta += (p["q"] * (1.5 * np.outer(rr, rr) - 0.5 * (rr @ rr) * np.eye(3))
+                  + 1.5 * (np.outer(d, rr) + np.outer(rr, d)) - (d @ rr) * np.eye(3)
+                  + axes.T @ (local * bohr ** 2) @ axes)
+    return float(np.linalg.norm(mu)) * debye, [float(x) * debye for x in np.diag(theta)]
+
+
+def test_laury_table_1_s_conventions():
+    """The paper's own check of its numbers: Table 1's AMOEBA03 multipoles, in the prm's local frames, give Table 2's
+    AMOEBA03 dipole and quadrupole when the atomic quadrupoles are traceless Buckingham quadrupoles added as they stand
+    (a third of them, or three times them, misses by 0.3 D A and more).  So the table's (and water14.prm's) numbers are
+    Buckingham quadrupoles in e bohr^2, and OpenMM takes a third of them in nm^2 (water_parameters; amoeba2018.xml's
+    AMOEBA03 water, converted from amoebabio18.prm, shows the same third: tests/test_openmm_amoeba_run.py)."""
+    pytest.importorskip("numpy")
+    dipole, quad = _water_moments(LAURY_TABLE_1_AMOEBA03)
+    assert dipole == pytest.approx(LAURY_TABLE_2_AMOEBA03["dipole"], abs=0.002)
+    assert quad == pytest.approx(LAURY_TABLE_2_AMOEBA03["quadrupole"], abs=0.01)  # (three decimals, constants)
+    third = dict(LAURY_TABLE_1_AMOEBA03, **{el: dict(LAURY_TABLE_1_AMOEBA03[el], quadrupole={
+        k: v / 3 for k, v in LAURY_TABLE_1_AMOEBA03[el]["quadrupole"].items()}) for el in ("O", "H")})
+    assert max(abs(a - b) for a, b in zip(_water_moments(third)[1], LAURY_TABLE_2_AMOEBA03["quadrupole"])) > 0.3
+    for el in ("O", "H"):  # traceless, as the table gives them
+        q = LAURY_TABLE_1[el]["quadrupole"]
+        assert q["xx"] + q["yy"] + q["zz"] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_laury_s_functional_form_is_amoeba2018_s():
+    """The paper's eqs 2-5 (bond anharmonicity -2.55 / 3.793125 per A, angle terms -0.014, 5.6e-5, -7.0e-7, 2.2e-8 per
+    degree, harmonic Urey-Bradley, buffered 14-7 van der Waals with R the minimum-energy diameter) are the global
+    settings of amoeba2018.xml (amoebabio18's), which the OpenMM step keeps for AMOEBA14 water (set_water changes only
+    the water's own parameters)."""
+    app = pytest.importorskip("openmm.app")
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(os.path.join(os.path.dirname(app.__file__), "data", "amoeba2018.xml")).getroot()
+    bond, angle = root.find("AmoebaBondForce").attrib, root.find("AmoebaAngleForce").attrib
+    vdw, ub = root.find("AmoebaVdwForce").attrib, root.find("AmoebaUreyBradleyForce").attrib
+    assert float(bond["bond-cubic"]) == pytest.approx(-2.55 * 10) and float(bond["bond-quartic"]) == \
+        pytest.approx(3.793125 * 100)  # per nm, per nm^2
+    assert [float(angle[k]) for k in ("angle-cubic", "angle-quartic", "angle-pentic", "angle-sextic")] == \
+        pytest.approx([-0.014, 5.6e-5, -7.0e-7, 2.2e-8])
+    assert (vdw["type"], vdw["radiustype"], vdw["radiussize"]) == ("BUFFERED-14-7", "R-MIN", "DIAMETER")
+    assert float(ub["cubic"]) == 0.0 and float(ub["quartic"]) == 0.0
 
 
 def test_amoeba14_parameters_are_laury_s_table_1():
