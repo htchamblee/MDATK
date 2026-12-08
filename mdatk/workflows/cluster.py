@@ -386,8 +386,8 @@ def submit_script(plan) -> Optional[str]:
         if step.tool is None or not step.tool.generates or step.adopted or not step.ok or step.ctx is None:
             continue
         if not step.files and wants_job(step.settings):  # a step this plan object has not written (yet)
-            from .plan import generate_step
-            step.files = generate_step(step)
+            from .plan import safe_generate
+            safe_generate(step)  # a generator bug: an error of the step, no job (MDATK-BUG-124)
         job = next((f for f in step.files if f.role == "job"), None)
         if job is None:
             continue
@@ -468,7 +468,7 @@ def refresh(plan, node_ids: Optional[Sequence[str]] = None, learn: bool = True) 
     those, so a completed run never moves - with what is known now (the topology a build has written, the speeds
     of runs that finished).  ``learn``: first adds the speeds of the finished runs in those steps' folders to their
     cluster profiles.  Returns lines for the output log."""
-    from .plan import _write_text, generate_step
+    from .plan import _write_text, safe_generate
     out: List[str] = []
     targets = [n for n in plan.order if (node_ids is None or n in node_ids)]
     if learn:
@@ -490,9 +490,11 @@ def refresh(plan, node_ids: Optional[Sequence[str]] = None, learn: bool = True) 
         if step.tool is None or not step.tool.generates or not step.ok or step.adopted or step.ctx is None \
                 or not wants_job(step.settings):
             continue
-        step.files = generate_step(step)
+        safe_generate(step)  # a generator bug: an error of the step, no job (MDATK-BUG-124)
         job = next((f for f in step.files if f.role == "job"), None)
         if job is None:
+            if not step.ok:
+                out.append(f"{step.label}: " + "; ".join(i.message for i in step.issues if i.level == "error"))
             continue
         main = next((f for f in step.files if f.role == "run"), None)
         if main is None or not os.path.isfile(os.path.join(plan.root, step.ctx.from_own(main.name))):

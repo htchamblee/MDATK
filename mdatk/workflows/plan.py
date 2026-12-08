@@ -34,7 +34,7 @@ from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 from .. import PROJECT_ABBREV, __version__
 from ..config import PlanEdge, PlanNode, WorkflowParams
 from . import cluster
-from .base import Consumer, PortValue, StepContext, Tool, waiting_file
+from .base import Consumer, PortValue, StepContext, Tool, waiting_file, windows_path
 from .naming import (file_name, folder_tag_problem, new_stamp, sanitize_project, sanitize_tag, step_folder,
                      step_label)
 from .registry import TOOLS
@@ -188,9 +188,13 @@ def connect(workflow: WorkflowParams, source: str, output: str, target: str, inp
     src_tool, dst_tool = TOOLS[nodes[source].tool], TOOLS[nodes[target].tool]
     src_s = src_tool.normalise(nodes[source].settings)
     dst_s = dst_tool.normalise(nodes[target].settings)
-    out_ports = src_tool.output_ports(src_s)
+    try:
+        out_ports = src_tool.output_ports(src_s)
+        in_ports = dst_tool.input_ports(dst_s)
+    except Exception as exc:  # noqa: BLE001 - a generator bug: refused like a bad connection (MDATK-BUG-124)
+        raise ValueError(f"internal error while listing the ports: {exc}") from exc
     out_port = _port(out_ports, output)
-    in_port = _port(dst_tool.input_ports(dst_s), input)
+    in_port = _port(in_ports, input)
     if out_port is None or in_port is None:
         raise KeyError("unknown port")
     if out_port.table and not in_port.accepts(out_port.kind):
@@ -227,6 +231,18 @@ def _reaches(workflow: WorkflowParams, start: str, goal: str) -> bool:
         seen.add(cur)
         todo.extend(e.target for e in workflow.edges if e.source == cur)
     return False
+
+
+def _ports(step: "ResolvedStep", which: str) -> List[Port]:
+    """The step's input or output ports (``which``: "input_ports" / "output_ports"); a generator bug there is an
+    error of the step, not of the whole plan (MDATK-BUG-124)."""
+    try:
+        return list(getattr(step.tool, which)(step.settings))
+    except Exception as exc:  # noqa: BLE001
+        message = f"internal error while checking this step: {exc}"
+        if not any(i.message == message for i in step.issues):
+            step.issues.append(Issue("error", message))
+        return []
 
 
 def _port(ports: Sequence[Port], name: str) -> Optional[Port]:
@@ -296,11 +312,11 @@ class Plan:
                 self.issues.append(Issue("warning", f"ignoring a connection to a missing step "
                                                     f"({e.source} -> {e.target})"))
                 continue
-            if _port(src.tool.output_ports(src.settings), e.output) is None:
+            if _port(_ports(src, "output_ports"), e.output) is None:
                 dst.issues.append(Issue("warning", f"{src.label} no longer produces '{e.output}'; "
                                                    "that connection is ignored"))
                 continue
-            if _port(dst.tool.input_ports(dst.settings), e.input) is None:
+            if _port(_ports(dst, "input_ports"), e.input) is None:
                 dst.issues.append(Issue("warning", f"this step no longer has an input '{e.input}'; "
                                                    "that connection is ignored"))
                 continue
@@ -337,7 +353,7 @@ class Plan:
         if tool is None:
             return
         inputs: Dict[str, PortValue] = {}
-        for port in tool.input_ports(step.settings):
+        for port in _ports(step, "input_ports"):
             values: List[PortValue] = []
             for e in (x for x in incoming if x.input == port.name):
                 src = self.steps[e.source]
@@ -372,7 +388,13 @@ class Plan:
                                                      "hand-picked file is ignored", (f"input:{port.name}",)))
             elif node.files.get(port.name):
                 paths = [p.strip() for p in node.files[port.name].split(";") if p.strip()]
-                paths = [os.path.abspath(os.path.expanduser(p)) for p in paths]
+                paths = [p if windows_path(p) else os.path.abspath(os.path.expanduser(p)) for p in paths]
+                drive = [p for p in paths if windows_path(p)]
+                if drive and step.tool.generates:  # the scripts are bash, for Linux / WSL (MDATK-BUG-138)
+                    step.issues.append(Issue("warning", f"{port.label}: a Windows path in a script for Linux / "
+                                                        f"WSL: {drive[0].replace(chr(92), '/')}; copy the file next "
+                                                        "to the plan or give its Linux path",
+                                             (f"input:{port.name}",)))
                 kind = guess_kind(paths[0]) if paths else port.kind
                 if not port.accepts(kind):
                     kind = port.kind
@@ -579,8 +601,9 @@ class Plan:
             step = self.steps[nid]
             if step.tool is None or not step.tool.generates or not step.ok:
                 continue
-            step.files = generate_step(step)
-            out[nid] = step.files
+            files = safe_generate(step)
+            if step.ok:
+                out[nid] = files
         return out
 
     def write(self, node_ids: Optional[Sequence[str]] = None, master: bool = True,
@@ -620,6 +643,9 @@ class Plan:
             if step.tool is not None and step.tool.generates and not step.ok:
                 report.skipped[nid] = "; ".join(i.message for i in errors(step.issues))
         generated = self.generate(targets)
+        for nid in targets:  # a generator bug: that step is skipped, the others are written (MDATK-BUG-124)
+            if nid not in generated and nid not in report.skipped and not self.steps[nid].ok:
+                report.skipped[nid] = "; ".join(i.message for i in errors(self.steps[nid].issues))
         paths: Dict[str, str] = {}
         for nid, files in generated.items():
             for f in files:
@@ -756,8 +782,10 @@ class Plan:
                 lines += [f"#   uses the outputs of its run of {step.adopted} (not run again)", ""]
                 continue
             if not step.files and step.ok:
-                step.files = generate_step(step)
-            if not step.ok:
+                safe_generate(step)
+            if any(i.message.startswith(INTERNAL_WRITE_ERROR) for i in step.issues):
+                lines.append(f"#   (not written: {INTERNAL_WRITE_ERROR})")
+            elif not step.ok:
                 lines.append("#   (not written: the step has errors)")
             elif nid in blocked:  # its scripts are written, but would read what the broken step's folder holds
                 lines += [f"#   (not run: {self.blocked_note(nid, blocked[nid])})", ""]
@@ -821,6 +849,20 @@ class Plan:
                 lines += [f"- {i}" for i in notes]
                 lines.append("")
         return "\n".join(lines)
+
+
+def safe_generate(step: ResolvedStep) -> List[GeneratedFile]:
+    """``generate_step``, with a generator bug made an error of the step (``internal error while writing this
+    step: …``, no files) instead of an exception that stops the whole write (MDATK-BUG-124)."""
+    try:
+        step.files = generate_step(step)
+    except Exception as exc:  # noqa: BLE001
+        step.issues.append(Issue("error", f"{INTERNAL_WRITE_ERROR}: {exc}"))
+        step.files = []
+    return step.files
+
+
+INTERNAL_WRITE_ERROR = "internal error while writing this step"
 
 
 def generate_step(step: ResolvedStep) -> List[GeneratedFile]:

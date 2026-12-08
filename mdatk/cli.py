@@ -1221,10 +1221,16 @@ def cmd_workflow_restraints(args) -> int:
     pairs, issues = restraint_pairs(model, s)
     for issue in issues:
         print(f"{issue.level.upper()}: {issue.message}", file=sys.stderr)
+    if any(i.level == "error" for i in issues):  # nothing is written (an existing file stays): MDATK-BUG-126
+        return 1
     names, labels, pointers = helix_dist.read_parm7_names(args.top)
     text = helix_dist.restraint_text(names, labels, pointers, pairs, rna.HBOND_ATOMS, restraint_window(s),
                                      args.offset)
-    with open(args.output, "w") as fh:
+    if not text.count("&rst"):
+        print(f"ERROR: none of the {len(pairs)} base pair(s) has its atoms in {args.top}: no restraints "
+              "written", file=sys.stderr)
+        return 1
+    with open(args.output, "w", newline="\n") as fh:  # LF on Windows too: pmemd on Linux reads it (138)
         fh.write(text)
     print(json.dumps({"output": os.path.abspath(args.output), "pairs": len(pairs),
                       "restraints": text.count("&rst")}, indent=2))

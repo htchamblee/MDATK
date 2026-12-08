@@ -49,6 +49,12 @@ REWRITES = [
         "# 9154-9166, doi:10.1021/acs.jctc.6c00924; the pair values below are that paper's\n")),
      "# potential (Kuehrova & Mlynsky et al., JCTC 2019) with the NBfix19 modification;\n"
      "# for details, see Mlynsky V., Kuehrova P., Bussi G., Otyepka M., Sponer J., and Banas P., 2026\n"),
+    # 0.1.5 (MDATK-BUG-125): before guessing AMBERHOME from tleap, the build script stops with a message when
+    # there is neither (the guess was ".", named as where the data was missing)
+    (re.compile(re.escape(
+        '[ -n "${AMBERHOME:-}" ] || command -v tleap > /dev/null || { echo "ERROR: AmberTools not found: '
+        'AMBERHOME is not set and tleap is not on PATH; set AMBERHOME or put tleap on PATH" >&2; exit 1; }\n')),
+     ""),
 ]
 # 0.1.3: references and resources added to the scripts' "Please cite" blocks since 0.0.7, taken out again (with
 # the heading re-wrapped as mdatk.citations.comment_lines wraps it) so that the rest of each block is compared:

@@ -47,6 +47,56 @@ the notes below.
   blanked; tleap built both), removes every water name MDATK knows (SPC, OPC, T3P, TIP4 …, passed on as
   solute) and keeps an Hg ion whose element column is blank (dropped as a hydrogen while reported as kept).
 
+### L-RNA atom types only in builds with L-RNA
+
+- The Amber build declares the L-RNA atom types (`addAtomTypes` LD LH LE) and writes their NBfix19 / 0BPh pairs,
+  Mg²⁺ pair terms (microMg / nanoMg) and 12-6-4 polarisabilities only when the topology carries them: MDATK's
+  generated L-RNA library (its own types: LD LH, and LE with the CP library, never LE without it), or L-RNA files
+  of your own with *NBfix19 / 0BPh / CP for L-RNA* on (*My own files*, a listed or loaded library with L units
+  or L-RNA types, a parameter file defining LD / LH / LE, or a structure known to have L residues). 0.1.x wrote
+  LD LH LE and their pairs into every build; a D build now gets none of them, and its leap and ParmEd inputs
+  differ from 0.1.4.1's by exactly those lines.
+
+### Bug report on 0.1.4.1 (addendum 3), part 2: MDATK-BUG-123 to 131, 133 to 139
+
+- **Non-finite numbers (123)** (`nan`, `inf`, `1e400`) in step settings are refused ("expected a finite
+  number"): an integer setting of infinity stopped the whole plan with `OverflowError`, a NaN passed every
+  check.
+- **One step's generator error no longer stops the write (124).** It is an error of that step ("internal
+  error while writing this step: …", also an error in its ports); the other steps, the master script (`(not
+  written: internal error while writing this step)`) and the summary are written. The VMD step draws a colour
+  that is not `#` and six hexadecimal digits grey (`#zz0000` stopped every write).
+- **AmberTools not found (125):** without `AMBERHOME` and `tleap` on PATH the build script says so, instead of
+  "AmberTools data not found under .".
+- **`workflow restraints` (126)** ends with status 1 and writes nothing (an existing file stays) on an error or
+  when no restraint could be written; nothing to restrain is an error of the helix-restraint step ("nothing to
+  restrain: the secondary structure has no base pairs" / "… contains no restrainable base pairs"), whose script
+  used to stop at the empty DISANG file.
+- **Messages instead of tracebacks:** the CP helper names a `parm*.dat` without its five blocks (127); the PDB
+  preparation says "no atoms left … all N atom records were removed (…)" when every atom was removed and gives
+  an error message for an output it cannot write (128); the GROMACS conversion without ParmEd gives the install
+  advice (130).
+- **NBfix19 with an own CP frcmod (129):** a warning that its HO-OS pair also reaches the ribose O4'.
+- **Topology path (131):** a hand-picked topology path with `$`, a backtick, a backslash or `"` is written
+  single-quoted into the Amber MD script (it named another file).
+- **GROMACS position restraints (133)** for CH (the builder's C+) and the CCD's L nucleotides 0A … 0U, 0DA … 0DT.
+- **Sequences (134):** a character other than A C G U is named as typed (`ß`, not `S`); chain ids go on with
+  a-z and 0-9 (a 27th chain was `[`) and a 63rd chain is refused; a residue number outside the sequence is
+  refused (0 gave the last base).
+- **Files named in settings (135)** (an own CP frcmod, extra residue libraries, FARFAR2's own FASTA and
+  secstruct) are looked up where the step's script reads them, the step folder (an absolute path as it is),
+  never in the folder RNAdo or the command was started in; FARFAR2 gets no model from a file it cannot place.
+- ***New stamp* (136)** always gives another stamp: within the same minute (or after the clock was set back) the
+  minute after the current one.
+- **Programs left running (137):** a run waits for the programs its script started in the background with their
+  output redirected (`nohup pmemd … &`), so the next step does not start on incomplete files, and *Cancel* ends
+  them.
+- **Windows (138):** a hand-picked drive or share path gets a warning in a script for Linux / WSL and is no longer
+  made relative (`../../D:/…`); plan files are written with the project files' retried replace (no `.tmp`
+  left); DISANG files of `workflow restraints` are written with LF.
+- **ASCII-only checks (139):** RNAMake base pairs take ASCII digits only, SimRNA restraint keywords ASCII upper
+  case (`ſlope` passed); a folder named as an existing file gets "file not found (yet)".
+
 ### Bug report on 0.1.4.1 (addendum 3), part 3: MDATK-BUG-132, 140 to 142
 
 - **G·U wobble pairs of the structure builder (132).** Each wobble nucleotide gets three turns fitted to crystal G·U
@@ -71,6 +121,7 @@ the notes below.
   dipole and quadrupole only as traceless Buckingham quadrupoles in e bohr² (the third OpenMM takes is its own
   convention, as amoeba2018.xml's AMOEBA03 water shows), and the paper's functional form (eqs 2–5) is
   amoeba2018.xml's global settings. (Table 2's AMOEBA14 column is not traceless, a misprint, and is not used.)
+
 
 ## 0.1.4.1 (2026-12-08)
 

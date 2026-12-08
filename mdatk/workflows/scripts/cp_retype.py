@@ -66,6 +66,10 @@ def _parm_sections(text: str) -> Dict[str, List[str]]:
             blocks[-1].append(line)
         elif blocks[-1]:
             blocks.append([])
+    blocks = [b for b in blocks if b]
+    if len(blocks) < 5:  # MDATK-BUG-127: 'list index out of range' before
+        raise ValueError(f"parm10.dat: {len(blocks)} of the blocks MASS, BOND, ANGLE, DIHE and IMPROPER "
+                         "(separated by blank lines) found; not an Amber parm*.dat file")
     # MASS block, then the hydrophilic-types line starts the BOND block
     mass, bond = blocks[0], blocks[1][1:]
     return {"MASS": mass, "BOND": bond, "ANGLE": blocks[2], "DIHE": blocks[3], "IMPROPER": blocks[4]}

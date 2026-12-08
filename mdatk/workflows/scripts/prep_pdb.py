@@ -188,12 +188,26 @@ def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rena
     if not stats["atoms"]:
         # a model check that passes on up to N models writes the slots it cannot fill without atoms
         slot = next((ln[11:].strip() for ln in raw if ln.startswith("REMARK 951") and "empty slot" in ln), "")
-        what = (f"{argv[0]} is an empty slot of a model check ({slot}): no model to build" if slot
-                else f"no atoms found in {argv[0]}")
+        records = sum(1 for ln in raw if ln[:6] in ("ATOM  ", "HETATM"))
+        removed = [f"{stats[k]} {what}" for k, what in (
+            ("hydrogens", "hydrogens"), ("phosphates", "5'-phosphate atoms"), ("waters", "water atoms"),
+            ("virtual", "atoms of Rosetta virtual residues"), ("altlocs", "alternate-location atoms"))
+            if stats.get(k)]
+        removed += [f"{sum(stats['ions_removed'].values())} ion atoms"] if stats.get("ions_removed") else []
+        if slot:
+            what = f"{argv[0]} is an empty slot of a model check ({slot}): no model to build"
+        elif records:  # MDATK-BUG-128: atoms were found, and every one of them removed
+            what = f"no atoms left in {argv[0]}: all {records} atom records were removed ({', '.join(removed)})"
+        else:
+            what = f"no atoms found in {argv[0]}"
         print(f"ERROR: {what}", file=sys.stderr)
         return 1
-    with open(argv[1], "w") as fh:
-        fh.write("\n".join(lines) + "\n")
+    try:
+        with open(argv[1], "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+    except OSError as exc:  # as an unreadable input: a message, no traceback (MDATK-BUG-128)
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(f"{argv[1]}: {stats['atoms']} atoms in {stats['chains']} chain(s); removed "
           f"{stats['hydrogens']} hydrogens, {stats['phosphates']} 5'-phosphate atoms, "
           f"{stats['waters']} water atoms"

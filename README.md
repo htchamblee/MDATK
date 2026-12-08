@@ -1600,13 +1600,16 @@ address the phosphate oxygens as `@%OP` / `@%OR`, as their authors describe (0BP
 H4−OR/OS atom types", OR in OL3CP). *Own frcmod file* loads a CP parameter file you provide instead
 (masks stay `@%O2` / `@%OS`). Only standard (D-) residues are retyped; L-RNA libraries keep their own
 types (Dudek & Trylska type O5′ and O4′ as LD; other libraries give O4′ its own type, e.g. LE). With
-*NBfix19 / 0BPh / CP for L-RNA* (on by default, also when the input PDB already has L names) the build
+*NBfix19 / 0BPh / CP for L-RNA* (on by default, also when the input PDB already has L names) a build with L-RNA
 declares the L-RNA library's types for tleap
 (`addAtomTypes { { "LD" "O" "sp3" } { "LH" "O" "sp3" } { "LE" "O" "sp3" } }`)
 and adds the same pairs for its oxygen type: `changeLJPair @%HO @%LD 3.03 0.01` (NBfix19),
-`@%H5 @%LD 2.8808 0.0505` and `@%H4 @%LD 2.9308 0.0505` (0BPh). ParmEd skips them when the structure has
-no L residues. The CP correction of L residues comes with the L-RNA parameter file (e.g. `frcmod.LRNA`);
-the types are editable (*L-RNA atom types*) for libraries that name them differently.
+`@%H5 @%LD 2.8808 0.0505` and `@%H4 @%LD 2.9308 0.0505` (0BPh). A build has L-RNA with MDATK's generated L-RNA
+library (its own types: LD LH, and LE with the CP library) or with L-RNA files of your own: *My own files*, a
+listed or loaded library with L units or L-RNA types, a parameter file defining LD / LH / LE, or a structure
+known to have L residues. A D build gets none of these lines (before 0.1.5 every build did). The CP correction of
+L residues comes with the L-RNA parameter file (e.g. `frcmod.LRNA`); the types are editable (*L-RNA atom types*)
+for libraries that name them differently.
 
 **TIP4P/2005.** AmberTools ships no TIP4P/2005 files. The build script derives `frcmod.tip4p2005` and
 `tip4p2005box.off` from AmberTools' TIP4P-Ew files with the Abascal & Vega (2005) values (ε/k 93.2 K,
@@ -1687,8 +1690,9 @@ the published σ/ε in `[ nonbond_params ]` (checked by the opt-in integration t
   ions carry +2 and MDATK's 2 Cl⁻ per Mg²⁺ leave the box neutral.
 - **Other types.** Atom types outside the authors' table get no pair term from the table, and the
   combination rule with these ions binds Mg²⁺ several times too strongly. Before 0.0.5 that was
-  the case for the oxygens of an L-RNA library. Now each L-RNA atom type gets the term of its D-RNA
-  twin (*L-RNA atom types*: LD and LE as OS, LH as OH; `TYPE:REF` for others, e.g. `LX:OS`), and
+  the case for the oxygens of an L-RNA library. Now each L-RNA atom type of a build with L-RNA (see
+  above) gets the term of its D-RNA twin (*L-RNA atom types*: LD and LE as OS, LH as OH; `TYPE:REF` for
+  others, e.g. `LX:OS`; a D build gets no L-RNA pair terms), and
   *Extra Mg²⁺ pair types* does the same for any library (`XO:OS XH:OH`). References: the 27
   parmBSC0χOL3 types and the CP types OP / OR. Choose the reference with the same Lennard-Jones
   terms as the type (its LJ twin): tleap merges types with equal LJ terms, and a pair set for one

@@ -14,7 +14,8 @@ from .registry import register
 from .schema import GeneratedFile, Issue, Option, Port, Section
 
 _NEW = {"app": "design_rna_scaffold"}
-BP_RE = re.compile(r"^[A-Za-z0-9]-?\d+[A-Za-z]?-[A-Za-z0-9]-?\d+[A-Za-z]?$")
+# ASCII digits only: \d took 'A٢٢٢-A251' (Arabic-Indic digits), which RNAMake cannot read (MDATK-BUG-139)
+BP_RE = re.compile(r"^[A-Za-z0-9]-?[0-9]+[A-Za-z]?-[A-Za-z0-9]-?[0-9]+[A-Za-z]?$")
 
 
 @register

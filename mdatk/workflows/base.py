@@ -118,7 +118,7 @@ class StepContext:
 
     def rel(self, path: str) -> str:
         """``path`` (plan-relative or absolute) as seen from this step's folder."""
-        if not path or os.path.isabs(path):
+        if not path or os.path.isabs(path) or windows_path(path):  # a drive path stays as it is (MDATK-BUG-138)
             return path
         return posixpath.relpath(path, self.folder) if self.folder else path
 
@@ -146,7 +146,7 @@ class StepContext:
         return value.data if value else {}
 
     def abspath(self, path: str) -> str:
-        if not path or os.path.isabs(path):
+        if not path or os.path.isabs(path) or windows_path(path):
             return path
         return os.path.join(self.root, path) if self.root else path
 
@@ -591,6 +591,20 @@ def fortran_float(x: float) -> str:
     if mant.endswith("."):
         mant += "0"
     return f"{mant}e{int(exp)}"
+
+
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def windows_path(path: str) -> bool:
+    """Whether ``path`` is a Windows drive or share path (C:/data/x, C:\\data, \\\\server\\share): absolute,
+    but no path a script on Linux / WSL can open (MDATK-BUG-138)."""
+    return bool(_WINDOWS_PATH.match(path or ""))
+
+
+def absolute_path(path: str) -> bool:
+    """Whether ``path`` is absolute on Linux or on Windows (a drive letter followed by / or \\ counts too)."""
+    return bool(path) and (path.startswith("/") or windows_path(path))
 
 
 def shell_quote(text: str) -> str:

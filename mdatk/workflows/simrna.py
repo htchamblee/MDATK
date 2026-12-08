@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from . import rna
-from .base import (PortValue, Tool, env_section, extra_lines, fortran_float, require_file,
+from .base import (PortValue, Tool, absolute_path, env_section, extra_lines, fortran_float, require_file,
                    script_header, shell_quote)
 from .budget import Resources
 from .registry import register
@@ -202,7 +202,8 @@ class SimRNATool(Tool):
             out.append(Issue("info", "the temperature rises during the run (INIT_TEMP < FINAL_TEMP)",
                              ("init_temp", "final_temp")))
         for line in extra_lines(s["restraints"]):
-            if line.split()[0].upper() not in ("SLOPE", "WELL", "DISTANCE"):
+            word = line.split()[0]  # ASCII upper case: 'ſlope'.upper() is 'SLOPE' (MDATK-BUG-139)
+            if "".join(c.upper() if "a" <= c <= "z" else c for c in word) not in ("SLOPE", "WELL", "DISTANCE"):
                 out.append(Issue("warning", f"restraint line not understood: {line.strip()}",
                                  ("restraints",)))
                 break
@@ -330,6 +331,6 @@ class SimRNATool(Tool):
 
 def _up(path: str) -> str:
     """A step-relative path as seen from runs/rNN."""
-    if not path or path.startswith("/"):
+    if not path or absolute_path(path):  # a drive path too: no ../../D:/ (MDATK-BUG-138)
         return path
     return "../../" + path
