@@ -610,14 +610,19 @@ class AmberBuildTool(Tool):
             Option("lrna_fixes", "NBfix19 / 0BPh / CP for L-RNA", "bool", True,
                    "Declare the L-RNA library's atom types for tleap (addAtomTypes) and add the NBfix19 / "
                    "0BPh pairs for its bridging-oxygen type (HO, H5, H4 against LD, as for OS / OR in "
-                   "D-RNA). ParmEd skips them when the structure has no L residues. The CP correction of "
-                   "L residues comes with the L-RNA parameter file (e.g. frcmod.LRNA)."),
+                   "D-RNA), and with microMg / nanoMg their Mg²⁺ pair terms. Only in builds with L-RNA: "
+                   "MDATK's generated library, or your own L-RNA files ('My own files', a library with L "
+                   "units, a parameter file with LD / LH / LE, or a structure known to have L residues); a "
+                   "D build gets none of them. The CP correction of L residues comes with the L-RNA "
+                   "parameter file (e.g. frcmod.LRNA)."),
             Option("lrna_types", "L-RNA atom types", "text", "LD LH LE",
-                   "Oxygen atom types of the L-RNA library, declared as sp3 oxygens before it is loaded; "
-                   "the first one is the bridging phosphate oxygen used in the NBfix19 / 0BPh pairs. With "
-                   "microMg / nanoMg each type also gets the Mg²⁺ pair term of its D-RNA twin: LD (O3'/O5') "
-                   "and LE (O4') as OS, LH (O2' / terminal OH) as OH; write TYPE:REFERENCE for other "
-                   "types or another twin, e.g. 'LD LH LE LX:OS'.",
+                   "Oxygen atom types of your own L-RNA library, declared as sp3 oxygens before it is loaded "
+                   "(builds with L-RNA only); the first one is the bridging phosphate oxygen used in the "
+                   "NBfix19 / 0BPh pairs. With microMg / nanoMg each type also gets the Mg²⁺ pair term of its "
+                   "D-RNA twin: LD (O3'/O5') and LE (O4') as OS, LH (O2' / terminal OH) as OH; write "
+                   "TYPE:REFERENCE for other types or another twin, e.g. 'LD LH LE LX:OS'. MDATK's generated "
+                   "library has its own types (LD LH, and LE with the CP library); a reference given here for "
+                   "one of them is used.",
                    requires={"lrna_fixes": True}),
             Option("lrna_labels", "L names in the topology", "radio", "auto",
                    "Some L-RNA libraries store D names in their units (G5, C ... C3), so tleap labels the L "
@@ -704,11 +709,11 @@ class AmberBuildTool(Tool):
         return (s["water"] != "none" and s["mg_model"] in mg_params.MODELS
                 and (s["mg_model"], s["water"]) in mg_params.MG_SETS)
 
-    def _pair_refs(self, s) -> Dict[str, List[float]]:
+    def _pair_refs(self, s, ctx) -> Dict[str, List[float]]:
         """Atom type -> the Mg2+ pair (Rmin_ij, epsilon) MDATK writes for it, for the topology check."""
         p = mg_params.get_set(s["mg_model"], s["water"])
         out = {t: [round(v, 6) for v in mg_params.amber_pair(*pair)] for t, pair in p.rna.items()}
-        for t, ref in list(mg_params.CP_ALIASES.items()) + list(self._mg_type_map(s)[0].items()):
+        for t, ref in list(mg_params.CP_ALIASES.items()) + list(self._mg_type_map(s, ctx)[0].items()):
             out[t] = [round(v, 6) for v in mg_params.amber_pair(*p.rna[mg_params.CP_ALIASES.get(ref, ref)])]
         return out
 
@@ -798,18 +803,47 @@ class AmberBuildTool(Tool):
         """L-RNA atom types to declare / pair ([] when the L-RNA fixes are off)."""
         return [t for t, _ref in cls._lrna_tokens(s)]
 
-    @classmethod
-    def _mg_type_map(cls, s) -> Tuple[Dict[str, str], List[str]]:
-        """Non-standard atom type -> reference type for the Mg2+ pair terms, and the L-RNA types
-        that have no reference (unknown name, none given)."""
+    def lrna_in_build(self, s, ctx) -> bool:
+        """Whether the topology carries L-RNA atom types: MDATK's generated L-RNA library, or L-RNA files of the
+        user's own with the L-RNA fixes on ('My own files', an own library that looks like an L-RNA one, an own
+        parameter file with LD / LH / LE, or a structure known to have L residues).  Only then are the twin types
+        declared and given their Mg²⁺ pair and 12-6-4 terms and NBfix19 / 0BPh pairs: a D build gets none
+        (0.1.4.1 wrote LD LH LE and their pairs into every build)."""
+        if self.lrna_generated(s, ctx):
+            return True
+        if not s["lrna_fixes"] or s["rna_ff"] == NO_RNA:  # (the naming may be off: a PDB with L names already)
+            return False
+        return (s["lrna_library"] == "own" or self._has_l(s, ctx) or _lrna_like_libs(self._own_libs(s), ctx)
+                or self._frcmods_define_l(s, ctx))
+
+    def _lrna_type_map(self, s, ctx) -> Tuple[Dict[str, str], List[str]]:
+        """The L-RNA atom types of the build -> the D type whose terms they take, and those without one ({}, []
+        when no L-RNA is in the build).  The generated library's types are its own twins (LD LH, and LE with the
+        CP library); the types listed under 'L-RNA atom types' name their reference (LD / LE as OS, LH as OH by
+        default) and, with the user's own library, are the types."""
+        if not self.lrna_in_build(s, ctx):
+            return {}, []
+        tokens = self._lrna_tokens(s)
+        given = dict(tokens)
+        gen = self._lrna_twins(s) if self.lrna_generated(s, ctx) else []
+        # with the generated library, a listed LD / LH / LE it does not write (LE without CP) is no type of the build
+        names = gen + [t for t, _ref in tokens if t not in gen and not (gen and t in _L_TYPES)]
         out: Dict[str, str] = {}
         missing: List[str] = []
-        for t, ref in cls._lrna_tokens(s):
-            ref = ref or mg_params.LRNA_DEFAULT_REFS.get(t, "")
+        for t in names:
+            ref = given.get(t) or mg_params.LRNA_DEFAULT_REFS.get(t, "")
             if ref:
                 out[t] = ref
             else:
                 missing.append(t)
+        return out, missing
+
+    def _mg_type_map(self, s, ctx) -> Tuple[Dict[str, str], List[str]]:
+        """Non-standard atom type -> reference type for the Mg2+ pair terms, and the L-RNA types
+        that have no reference (unknown name, none given)."""
+        lrna, missing = self._lrna_type_map(s, ctx)
+        out: Dict[str, str] = dict(lrna)
+        missing = list(missing)
         for tok in re.split(r"[\s,]+", s["mg_types"].strip()):
             if tok:
                 t, _, ref = tok.partition(":")
@@ -948,12 +982,7 @@ class AmberBuildTool(Tool):
         """The twin atom types the topology carries -> the D type whose 12-6-4 polarizability they take: the
         L-RNA types when the structure has L-RNA (known when planning), and the generated L-DNA types.  (ParmEd
         add12_6_4 looks up the types of the atoms only, so a declared type no atom has needs no entry.)"""
-        out: Dict[str, str] = {}
-        if self.lrna_generated(s, ctx) or (s["lrna"] and self._has_l(s, ctx)):
-            out = {t: ref for t, ref in self._mg_type_map(s)[0].items() if t in self._lrna_types(s)}
-            if self.lrna_generated(s, ctx):
-                for t in self._lrna_twins(s):
-                    out.setdefault(t, mg_params.LRNA_DEFAULT_REFS.get(t, "OS"))
+        out: Dict[str, str] = dict(self._lrna_type_map(s, ctx)[0])
         if self.ldna_generated(s, ctx):
             out.update({twin: d for d, twin in LDNA_TWINS.items()})
         return out
@@ -1439,7 +1468,7 @@ class AmberBuildTool(Tool):
         mg_extra = [ln for ln in extra_lines(s["parmed_extra"])
                     if re.search(r":MG\b|Mg2\+", ln, re.IGNORECASE)]
         if mg_extra:
-            mapped = set(self._mg_type_map(s)[0]) | set(mg_params.reference_types(model, water)) \
+            mapped = set(self._mg_type_map(s, ctx)[0]) | set(mg_params.reference_types(model, water)) \
                 if (model, water) in mg_params.MG_SETS else set()
             dup = sorted({m.group(1).replace("\\", "") for ln in mg_extra
                           for m in [re.search(r":MG\s+@%(\S+)", ln)] if m and m.group(1).replace("\\", "") in mapped})
@@ -1460,7 +1489,7 @@ class AmberBuildTool(Tool):
                                         f"authors' pair: σ {p.mg_cl[0]:.3f} nm, ε {p.mg_cl[1]:.2f} kJ/mol) and "
                                         "far too strong Mg²⁺-Cl⁻ contacts", ("mg_cl_pair",)))
         refs = set(mg_params.reference_types(model, water))
-        mapping, missing = self._mg_type_map(s)
+        mapping, missing = self._mg_type_map(s, ctx)
         bad = [f"{t}:{r}" for t, r in mapping.items() if r not in refs or not re.fullmatch(r"[A-Za-z0-9*+-]{1,4}", t)]
         if bad:
             out.append(Issue("error", f"Mg²⁺ pair types {', '.join(bad)}: write TYPE:REFERENCE with a reference "
@@ -1704,9 +1733,7 @@ class AmberBuildTool(Tool):
                 lines += ["loadamberparams frcmod.tip4p2005", "loadOff tip4p2005box.off",
                           "WAT = TIP4P2005", "HOH = TIP4P2005"]
         lines += extra_lines(s["leap_before_params"])
-        types = self._lrna_types(s)
-        if self.lrna_generated(s, ctx):
-            types += [t for t in self._lrna_twins(s) if t not in types]
+        types = list(self._lrna_type_map(s, ctx)[0]) + self._lrna_type_map(s, ctx)[1]  # [] without L-RNA
         if self.ldna_generated(s, ctx):
             types += [t for t in LDNA_TWINS.values() if t not in types]
         if types and not any("addAtomTypes" in ln and types[0] in ln for ln in extra_lines(s["leap_before_params"])):
@@ -1785,8 +1812,16 @@ class AmberBuildTool(Tool):
                       "addLJType @%HO"] + ([] if cp else ["addLJType @%O2"])
         nb = (_cp_masks(NBFIX19_LINES) if cp else NBFIX19_LINES) if s["nbfix19"] else []
         bph = (_cp_masks(BPH0_LINES) if cp else BPH0_LINES) if s["bph0"] else []
-        lrna = (lrna_pair_lines(s["nbfix19"], s["bph0"], self._lrna_types(s)[0]) if self._lrna_types(s)
-                else LRNA_NOTE) if (s["nbfix19"] or s["bph0"]) else []
+        lrna: List[str] = []
+        if (s["nbfix19"] or s["bph0"]) and not s["lrna_fixes"]:
+            lrna = LRNA_NOTE  # the L-RNA fixes are off: the note, as before
+        elif (s["nbfix19"] or s["bph0"]) and ctx is not None and self.lrna_in_build(s, ctx):
+            # the bridging-oxygen type: the first listed type of the build, else the generated library's LD; a D
+            # build gets no L-RNA pairs (0.1.4.1 wrote them into every build)
+            in_build = self._lrna_type_map(s, ctx)[0]
+            l_types = [t for t in self._lrna_types(s) if t in in_build] or (
+                self._lrna_twins(s) if self.lrna_generated(s, ctx) else [])
+            lrna = lrna_pair_lines(s["nbfix19"], s["bph0"], l_types[0]) if l_types else LRNA_NOTE
         if s["nbfix19"] and ctx is not None and self.dna_loaded(s, ctx):
             lines += nbfix_without_dna(nb, bph, lrna, cp)
         else:
@@ -1805,7 +1840,7 @@ class AmberBuildTool(Tool):
         if extra:
             lines += ["#", "# Extra commands"] + extra
         if wet and self._mg_pairs(s):
-            extra = dict(self._mg_type_map(s)[0])
+            extra = dict(self._mg_type_map(s, ctx)[0])
             if ctx is not None and self.ldna_generated(s, ctx):
                 extra.update({twin: d for d, twin in LDNA_TWINS.items()})
             lines += mg_params.parmed_lines(s["mg_model"], s["water"], WATERS[s["water"]][0],
@@ -2107,7 +2142,7 @@ class AmberBuildTool(Tool):
                 _topcheck, {"MG_RESIDUE": "MG", "NEUTRAL": neutral, "MG_COUNT": 0 if conc else s["mg_count"],
                             "ION_LJ": (round(p.rmin_half, 6), round(p.eps_kcal, 6)) if p else None,
                             "PAIRS": pairs, "MODEL": mg_params.MODELS.get(s["mg_model"], ""),
-                            "PAIR_REFS": self._pair_refs(s) if pairs else {},
+                            "PAIR_REFS": self._pair_refs(s, ctx) if pairs else {},
                             **({"L_TYPES": self._lrna_twins(s)} if gen else {}),
                             "COORDINATES": f"{wet}.rst7", "IONS_LEAP": self._ions_leap(ctx) if conc else ""},
                 "main(sys.argv[1:])",

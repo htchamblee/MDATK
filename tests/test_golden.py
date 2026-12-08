@@ -115,7 +115,27 @@ def reference():
         return json.load(fh)
 
 
-def test_released_output_unchanged(reference):
+def _twins_in_every_build(monkeypatch):
+    """0.1.5: the Amber build declares the L-RNA atom types and writes their NBfix19 / 0BPh and Mg²⁺ pairs only when
+    L-RNA is in the build (AmberBuildTool.lrna_in_build); 0.0.7 to 0.1.4.1 wrote them into every build with the
+    L-RNA fixes on.  The comparison runs with that rule put back, so that the leap and ParmEd inputs of every Amber
+    build stay checked byte for byte: the rule is the only difference (tests/test_workflows.py checks the new one,
+    tests/test_lrna_naming.py the lines it removes from D builds)."""
+    from mdatk.workflows.amber import LDNA_TWINS, NO_RNA, AmberBuildTool
+
+    real_rule, real_twins = AmberBuildTool.lrna_in_build, AmberBuildTool.twin_refs
+    monkeypatch.setattr(AmberBuildTool, "lrna_in_build", lambda self, s, ctx: self.lrna_generated(s, ctx) or bool(
+        s["lrna_fixes"] and s["rna_ff"] != NO_RNA))
+
+    def twin_refs(self, s, ctx):  # the 12-6-4 polarisabilities kept to builds with L-RNA, as before 0.1.5
+        twins = real_twins(self, s, ctx)
+        return twins if real_rule(self, s, ctx) else {t: r for t, r in twins.items() if t in LDNA_TWINS.values()}
+
+    monkeypatch.setattr(AmberBuildTool, "twin_refs", twin_refs)
+
+
+def test_released_output_unchanged(reference, monkeypatch):
+    _twins_in_every_build(monkeypatch)
     from mdatk.workflows import TOOLS
     assert reference["mdatk_version"] == "0.0.7"
     assert set(reference["tools"]) <= set(TOOLS), "a step type of 0.0.7 was removed"

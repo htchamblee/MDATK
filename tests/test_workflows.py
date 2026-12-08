@@ -353,7 +353,13 @@ def test_amber_build_optimised_mg_files():
     assert all(k < first_mg for k, ln in enumerate(lines) if ln.startswith("addLJType"))
     assert "changeLJPair :MG @%O2 2.55761105 1.10579359" in pm
     assert "changeLJPair :MG @%N\\* " in pm and "changeLJPair :MG :Cl- 5.48171" in pm
-    # 27 OL3 types + CP types OP, OR + the default L-RNA types LD, LH, LE
+    # 27 OL3 types + CP types OP, OR; a D build has no L-RNA types, so they get no pairs (0.1.4.1 gave LD LH LE theirs)
+    assert sum(ln.startswith("changeLJPair :MG @%") for ln in lines) == 27 + 2
+    assert not [ln for ln in lines if re.match(r"changeLJPair :MG @%L[DHE] ", ln)]
+    # an L-RNA build (the generated library, OL3 + CP): + its types LD, LH, LE, each with its D twin's pair
+    lplan, _ = step("amber-build", {"mg_count": 4, "mg_model": "nano", "water": "tip3p", "split_types": True,
+                                    "parmed_extra": "addLJType @%P", "lrna_ranges": "A:1-4"}, {"structure": "/x.pdb"})
+    lines = generated(lplan)["apt1_01_parmed_20261015-1432.in"].content.splitlines()
     assert sum(ln.startswith("changeLJPair :MG @%") for ln in lines) == 27 + 2 + 3
     os_line = next(ln for ln in lines if ln.startswith("changeLJPair :MG @%OS ")).split()[3:]
     oh_line = next(ln for ln in lines if ln.startswith("changeLJPair :MG @%OH ")).split()[3:]
@@ -1080,9 +1086,9 @@ def test_amber_build_cp_library_and_tip4p2005():
     assert any("Na+ parameters exist for TIP4P/2005" in m for m in messages(st, "warning"))
     files = generated(plan)
     leap = files["apt1_01_tleap_20261015-1432.leap"].content.splitlines()
-    assert leap[2:12] == ["source leaprc.RNA.OL3", "source leaprc.water.tip4pew", "loadamberparams frcmod.tip4p2005",
+    # (a D build: no L-RNA types declared; 0.1.4.1 declared LD LH LE here)
+    assert leap[2:11] == ["source leaprc.RNA.OL3", "source leaprc.water.tip4pew", "loadamberparams frcmod.tip4p2005",
                           "loadOff tip4p2005box.off", "WAT = TIP4P2005", "HOH = TIP4P2005",
-                          'addAtomTypes { { "LD" "O" "sp3" } { "LH" "O" "sp3" } { "LE" "O" "sp3" } }',
                           'addAtomTypes { { "OR" "O" "sp3" } }', "loadamberparams frcmod.cp", "loadOff RNA_CP.lib"]
     assert leap.index("loadOff RNA_CP.lib") < leap.index("loadamberparams apt1_01_mg_20261015-1432.frcmod")
     assert "solvateoct mol TIP4P2005BOX 15.0" in leap
@@ -1226,7 +1232,7 @@ def test_decoy_validation_template_follows_the_users_order(tmp_path):
 def test_lrna_force_field_fixes_are_automatic():
     """NBfix19 / 0BPh pairs for the L-RNA bridging-oxygen type and its atom types for tleap, as in the
     validated hand-written L-parmed_0BPh_NBfix19.in."""
-    plan, st = step("amber-build", {"mg_count": 2}, {"structure": "/x.pdb"})
+    plan, st = step("amber-build", {"mg_count": 2, "lrna_ranges": "A:1-4"}, {"structure": "/x.pdb"})
     files = generated(plan)
     parmed = next(f.content for n, f in files.items() if n.endswith(".in") and "parmed" in n)
     for line in ("changeLJPair @%HO @%LD 3.03 0.01", "changeLJPair @%H5 @%LD 2.8808 0.0505",
@@ -1236,9 +1242,15 @@ def test_lrna_force_field_fixes_are_automatic():
     leap = next(f.content for n, f in files.items() if n.endswith(".leap"))
     assert 'addAtomTypes { { "LD" "O" "sp3" } { "LH" "O" "sp3" } { "LE" "O" "sp3" } }' in leap
     # only NBfix19: no 0BPh pairs; fixes off: the old note, no declaration
-    plan, _ = step("amber-build", {"bph0": False}, {"structure": "/x.pdb"})
+    plan, _ = step("amber-build", {"bph0": False, "lrna_ranges": "A:1-4"}, {"structure": "/x.pdb"})
     parmed = next(f.content for n, f in generated(plan).items() if n.endswith(".in") and "parmed" in n)
     assert "@%HO @%LD" in parmed and "@%H5 @%LD" not in parmed
+    # a D build: no L-RNA types, no L-RNA pairs (0.1.4.1 wrote them into every build)
+    files = generated(step("amber-build", {"mg_count": 2}, {"structure": "/x.pdb"})[0])
+    parmed = next(f.content for n, f in files.items() if n.endswith(".in") and "parmed" in n)
+    assert "@%LD" not in parmed and "are not included" not in parmed
+    leap = next(f.content for n, f in files.items() if n.endswith(".leap"))
+    assert '{ "LD" "O" "sp3" }' not in leap and '{ "LE" "O" "sp3" }' not in leap  # (the CP library's OR stays)
     plan, _ = step("amber-build", {"lrna_fixes": False}, {"structure": "/x.pdb"})
     files = generated(plan)
     parmed = next(f.content for n, f in files.items() if n.endswith(".in") and "parmed" in n)
@@ -1257,12 +1269,14 @@ def test_lrna_force_field_fixes_are_automatic():
     ({"parmed_extra": "changeLJPair :MG @%LH 2.6 1.1"}, "warning", "Mg²⁺ pairs of LH itself"),
 ])
 def test_mg_pair_type_mapping_checks(settings, level, expected):
-    _plan, st = step("amber-build", dict({"mg_count": 2, "mg_model": "micro"}, **settings), {"structure": "/x.pdb"})
+    # an L-RNA build ('Force L for'): the L-RNA atom types are types of the build
+    _plan, st = step("amber-build", dict({"mg_count": 2, "mg_model": "micro", "lrna_ranges": "A:1-4"}, **settings),
+                     {"structure": "/x.pdb"})
     assert any(expected in m for m in messages(st, level)), messages(st)
 
 
 def test_mg_pair_type_mapping_lines():
-    plan, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "water": "tip3p",
+    plan, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "water": "tip3p", "lrna_ranges": "A:1-4",
                                     "lrna_types": "LD LH LE LX:OR", "mg_types": "XO:OS"}, {"structure": "/x.pdb"})
     assert not messages(st, "error"), messages(st)
     files = generated(plan)
@@ -1301,9 +1315,14 @@ def test_amber_build_topology_check_step():
 
 
 def test_mg_pairs_without_lrna_naming_and_library_types(tmp_path):
-    # the input PDB already has L names: the L-RNA types still get their Mg2+ pairs
+    # without L-RNA naming and without L-RNA files of the user's own, no L-RNA type is in the build: none gets Mg2+
+    # pairs (0.1.4.1 gave LD LH LE theirs in every build); with an own L-RNA library (below) they do
     plan, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "lrna": False}, {"structure": "/x.pdb"})
     pm = generated(plan)["apt1_01_parmed_20261015-1432.in"].content
+    assert "@%LD" not in pm and "@%LE" not in pm
+    plan, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "lrna": False, "lrna_library": "own"},
+                    {"structure": "/x.pdb"})
+    pm = generated(plan)["apt1_01_parmed_20261015-1432.in"].content  # own files, a PDB with L names already
     assert "changeLJPair :MG @%LD " in pm and "changeLJPair :MG @%LE " in pm
     assert "\nchangeLJPair @%HO @%LD 3.03 0.01" in pm  # NBfix19 L pairs too
     lib = tmp_path / "LRNA.lib"
@@ -1314,6 +1333,8 @@ def test_mg_pairs_without_lrna_naming_and_library_types(tmp_path):
     _p, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "extra_libs": str(lib)}, {"structure": "/x.pdb"})
     warn = [m for m in messages(st, "warning") if "no Mg²⁺ pair reference" in m]
     assert warn and "LQ" in warn[0] and "LD" not in warn[0] and "pname" not in warn[0], messages(st)
+    pm = generated(_p)["apt1_01_parmed_20261015-1432.in"].content  # the library uses LD: L-RNA is in the build
+    assert "changeLJPair :MG @%LD " in pm
     _p, st = step("amber-build", {"mg_count": 2, "mg_model": "micro", "extra_libs": str(lib), "mg_types": "LQ:OS"},
                   {"structure": "/x.pdb"})
     assert not [m for m in messages(st, "warning") if "no Mg²⁺ pair reference" in m]
