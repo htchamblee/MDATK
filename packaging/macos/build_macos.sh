@@ -61,6 +61,13 @@ mkdir -p "$WORK" "$OUT"
 
 echo "== PyInstaller"
 rm -rf "$WORK/dist" "$WORK/pyinstaller"
+# PyInstaller's GObject hooks look up the libraries of GLib, GTK & co by file name (libgio-2.0.0.dylib ...) and,
+# on macOS, search only DYLD_LIBRARY_PATH and /usr/lib: without Homebrew's lib folder there the build stops
+# ("Could not resolve any shared library of Gio 2.0", v0.1.4 on macos-15). The folder is given to the
+# PyInstaller run alone; the bundle's programs need none (PyInstaller points the bundled .dylib files at each other).
+BREW_LIB=""
+if command -v brew >/dev/null 2>&1; then BREW_LIB="$(brew --prefix)/lib"; fi
+DYLD_LIBRARY_PATH="${BREW_LIB}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
 "$PYTHON" -m PyInstaller --noconfirm --clean --log-level WARN \
     --distpath "$WORK/dist" --workpath "$WORK/pyinstaller" "$PKG/mdatk.spec"
 "$PYTHON" "$PKG/trim.py" "$DIST" 1 | head -n 1
