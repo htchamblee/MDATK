@@ -5,12 +5,25 @@ All releases of MDATK, newest first. The dates are those of the version commits.
 the step types of 0.0.7 write with the 0.0.7 output; the intended changes are listed in the test and in
 the notes below.
 
-- [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
+- [0.1.4.1](#0141-2026-12-08) · [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
   [0.0.8](#008-2026-10-29) · [0.0.7](#007-2026-10-25) · [0.0.6](#006-2026-10-25) ·
   [0.0.5.1](#0051-2026-10-25) · [0.0.5](#005-2026-10-25) · [0.0.4.1](#0041-2026-10-22) ·
   [0.0.4](#004-2026-10-21) · [0.0.3d](#003d-2026-10-20) · [0.0.3c](#003c-2026-10-18) ·
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
+
+## 0.1.4.1 (2026-12-08)
+
+Packaging only; MDATK itself is the same as 0.1.4 (0.1.4 got no release files).
+
+- macOS build: PyInstaller's GObject hooks found no Homebrew library ("Could not resolve any shared
+  library of Gio 2.0") because they search only `DYLD_LIBRARY_PATH` and `/usr/lib` on macOS;
+  `build_macos.sh` gives the PyInstaller run Homebrew's lib folder there (the bundle needs none).
+- Releases: the release files go out once the Linux and Windows builds and their tests passed. The
+  macOS build (beta) is attached when it passed; a failed or cancelled macOS job (no macOS runner free:
+  the 0.1.4 tag) no longer leaves the release without files, and the notes say the macOS zip is missing.
+- The NAMD MDFF example's project file lists the options of 0.1.4 (the Amber build's ion, GB radii and
+  L-name options; the cluster profile).
 
 ## 0.1.4 (2026-12-08)
 

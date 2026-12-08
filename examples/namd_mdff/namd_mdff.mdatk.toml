@@ -7,9 +7,9 @@ format = "mdatk-project"
 # Version of the project file layout.
 format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
-mdatk_version = "0.1.4"
+mdatk_version = "0.1.4.1"
 # When the settings were last saved.
-saved = 2026-12-05T09:40:49
+saved = 2026-12-08T03:09:25
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""
@@ -522,7 +522,8 @@ files = {}
 # File: The existing file. Relative paths are read from the folder of the saved preset.
 path = "mixed_dl_model.pdb"
 # Type: What the file contains; decides which inputs it can feed. Choices: pdb, fasta, secstruct,
-# map, cif, smiles, silent, parm7, rst7, nc, dcd, dist, top, gro, xtc, trafl, image, text, table.
+# map, cif, smiles, silent, parm7, rst7, nc, dcd, state, dist, top, gro, xtc, trafl, image, text,
+# table.
 kind = "pdb"
 
 [[workflow.nodes]]
@@ -549,7 +550,8 @@ files = {}
 # File: The existing file. Relative paths are read from the folder of the saved preset.
 path = "mixed_dl_4A.mrc"
 # Type: What the file contains; decides which inputs it can feed. Choices: pdb, fasta, secstruct,
-# map, cif, smiles, silent, parm7, rst7, nc, dcd, dist, top, gro, xtc, trafl, image, text, table.
+# map, cif, smiles, silent, parm7, rst7, nc, dcd, state, dist, top, gro, xtc, trafl, image, text,
+# table.
 kind = "map"
 
 [[workflow.nodes]]
@@ -662,12 +664,40 @@ buffer = 15.0
 neutralize = true
 # Cation: Monovalent cation for neutralisation and salt. Choices: Na+, K+.
 cation = "Na+"
+# Mg²⁺ given as: Number: the Mg²⁺ ions below. Concentration: the build script solvates the structure
+# once without ions, counts the waters N tleap put into the box and adds round(c × N / 55.4 M) Mg²⁺
+# (55.4 M: the water molarity OpenMM's Modeller and the OpenMM step use, ≈ water at 20 °C; 55.3 M at
+# 25 °C) in a second tleap run that builds the same box (tleap's solvation has no random element;
+# only the ion positions are random). The waters, counts and concentrations go into the build log.
+# Choices: number, concentration.
+mg_mode = "number"
 # Mg²⁺ ions: Number of Mg²⁺ ions (residue MG) added at random positions.
 mg_count = 4
+# Mg²⁺ concentration: Mg²⁺ (residue MG) per volume of water: round(c × waters / 55.4 M) ions, the
+# waters counted in the box tleap builds. 10 mM is about 4 Mg²⁺ per 24,000 waters.
+mg_conc = 10.0
+# Count the input's Mg²⁺: Off: the concentration counts the Mg²⁺ the build adds (the input's, kept
+# under 'Ions of the input', come on top; the planner and the build log name them). On: the Mg²⁺ the
+# input brings count towards it, and the build adds only the difference.
+mg_conc_input = false
 # Balance Mg²⁺ with Cl⁻: Add two Cl⁻ per Mg²⁺ so the box stays neutral.
 mg_balance = true
-# Extra salt pairs: Additional cation/Cl⁻ pairs (≈ concentration [M] × number of waters / 55.5).
+# Extra salt given as: Number: the cation / Cl⁻ pairs below. Concentration: round(c × waters / 55.4
+# M) pairs, the waters counted as for Mg²⁺ (a second tleap run builds the same box). The
+# neutralising cations are not part of it. Choices: number, concentration.
+salt_mode = "number"
+# Extra salt pairs: Additional cation/Cl⁻ pairs (≈ concentration [M] × number of waters / 55.4; or
+# give the salt as a concentration).
 salt_pairs = 0
+# Extra salt concentration: Cation / Cl⁻ pairs per volume of water: round(c × waters / 55.4 M)
+# pairs, besides the neutralising cations.
+salt_conc = 150.0
+# Ions of the input: Ions already in the input PDB (residues of one metal or halide atom: MG, NA, K,
+# CL ...; e.g. a structure taken from an earlier simulation). Keep (as before): tleap builds them,
+# and the Mg²⁺ and salt of the build come on top (neutralisation counts their charge); crystal-bound
+# Mg²⁺ is sometimes kept on purpose. Remove: the PDB preparation drops them before tleap and lists
+# them in its log. The planner counts them when the input PDB exists. Choices: keep, remove.
+input_ions = "keep"
 # Mg²⁺ Lennard-Jones model: 12-6: the Li & Merz parameters loaded with the water model. 12-6-4 (Li &
 # Merz): loads frcmod.ions234lm_1264_<water> and adds the C4 terms with ParmEd add12_6_4 (Amber
 # only; GROMACS cannot represent C4). microMg / nanoMg (Grotz, Cruz-León & Schwierz): optimised 12-6
@@ -681,6 +711,14 @@ mg_model = "nano"
 # with the optimised Mg²⁺, which is not a published combination and gives much too strong Mg²⁺-Cl⁻
 # contacts.
 mg_cl_pair = true
+# GB radii (PBRadii): The intrinsic radii tleap writes into the topology (RADII, named in
+# RADIUS_SET) for generalized Born implicit solvent; explicit-water runs do not use them. Each GB
+# model was parametrised with one set (Amber manual): mbondi3 for GBn2 (igb=8, with parameters
+# refined for nucleic acids), mbondi2 for OBC (igb=2 / 5), mbondi for HCT (igb=1), bondi for GBn
+# (igb=7). Written as 'set default PBRadii …' before loadpdb. Default: no line, tleap's own default
+# (mbondi; MDATK's leaprc files do not change it). For an implicit-solvent run choose the water
+# model 'none'. Choices: default, mbondi3, mbondi2, mbondi, bondi, amber6.
+pbradii = "default"
 # Extra Mg²⁺ pair types: Atom types from extra residue libraries or parameter files that need Mg²⁺
 # pair terms, each as TYPE:REFERENCE - the published parmBSC0χOL3 type (or CP OP / OR) it is
 # chemically equivalent to, e.g. 'XO:OS XH:OH'. With microMg / nanoMg a solute type without a pair
@@ -740,6 +778,15 @@ lrna_fixes = true
 # (O4') as OS, LH (O2' / terminal OH) as OH; write TYPE:REFERENCE for other types or another twin,
 # e.g. 'LD LH LE LX:OS'.
 lrna_types = "LD LH LE"
+# L names in the topology: Some L-RNA libraries store D names in their units (G5, C ... C3), so
+# tleap labels the L residues with D names: their parameters are L, but every later step that reads
+# the hand from the label (NAMD MDFF, its fitted model, MDATK's analyses) takes them for D. Yes:
+# after tleap and ParmEd a small helper gives every residue that the PDB read by tleap names L and
+# the topology labels otherwise MDATK's L name (LG5, LC, LC3 ...; L-DNA LDA ...): only %FLAG
+# RESIDUE_LABEL changes, never atoms, types or parameters (ParmEd's 'change' cannot set residue
+# labels). In a two-pass build the dry topology too, before ambpdb. Automatic: Yes with your own
+# L-RNA files (the generated libraries write L names already). Choices: auto, yes, no.
+lrna_labels = "auto"
 # Two-pass build: L-RNA naming -> dry tleap -> ParmEd -> ambpdb -> solvated tleap -> ParmEd. The
 # ambpdb PDB keeps the dry topology's residue names (Amber terminal names are re-applied).
 two_pass = false
@@ -838,7 +885,8 @@ ss_k = 200.0
 # L residues: Topology residue numbers of the L residues, e.g. 45-73 - for topologies whose residue
 # names do not tell the hand (an L-RNA library that writes D names). Every other nucleotide is then
 # D, and each residue's sugar geometry must agree, or the run stops. Empty: the hand comes from the
-# residue names (LA, LG5 ...).
+# residue names (LA, LG5 ...). Not needed for a topology of MDATK's Amber build with 'L names in the
+# topology' (Automatic with own L-RNA files), which gives the L residues L names.
 l_residues = ""
 # Sequence: For a typed secondary structure: RNA sequence in topology order, chains separated by
 # spaces.
@@ -910,6 +958,23 @@ env_file = ""
 # a login profile, so source the modules init file first there. Before it runs a script MDATK checks
 # that the step's programs are found after these lines.
 env_setup = ""
+# Cluster profile: Write a cluster job script for the step's separately run script(s), for this
+# cluster profile (RNAdo: menu > Cluster profiles…; kept on this computer, for every project): its
+# header, the queue and a wall time estimated from the stages the job runs, the system's atoms and
+# the seconds/ns of earlier runs on the profile's GPU, plus the profile's cushion. The plan's submit
+# script (<project>_00_submit_<stamp>.sh) submits every step's job from its folder.
+cluster = ""
+# Job header / extra lines: With a cluster profile: lines added after its header (e.g. an account).
+# Without one: the whole header of the job script, written as it is - the scheduler's directives
+# (#SBATCH, #PBS, #BSUB or #$) and the commands that set up the cluster's programs (module load
+# ...); empty: no job script. {project}, {step}, {job_name} and {folder} are replaced, e.g. #SBATCH
+# --output={job_name}.%j.
+job_header = ""
+# Submit command: How the submit script submits the job ({name}: the job name <project>_<NN>,
+# {file}: the job file). Empty: the cluster profile's, else from the header's directives - sbatch
+# --job-name={name} {file} (#SBATCH), qsub -N {name} {file} (#PBS, #$), bsub -J {name} < {file}
+# (#BSUB); bash {file} without any.
+job_submit = ""
 
 # Stages run in order, each from the previous one's coordinates.
 [[workflow.nodes.settings.stages]]
