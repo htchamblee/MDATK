@@ -139,9 +139,12 @@ manual dispatch:
 4. **macos-arm64** (macos-15, beta): build the bundle and its zip, smoke test (`--version`, `demo`,
    `analyze`, `render` with Homebrew's ffmpeg, installed after the build, the GUI and RNAdo).
 5. **release** (tags only): attaches the AppImage, the Windows files, the macOS zip and `SHA256SUMS.txt` to the
-   GitHub release; the notes mark Windows as *beta, untested*. It runs only when all jobs above
-   passed, so a failed build leaves the release without files instead of half-filled: fix the
-   build and publish a new tag.
+   GitHub release; the notes mark Windows as *beta, untested*. It runs only when the Linux and Windows jobs
+   passed, so a failed build there leaves the release without files instead of half-filled: fix the
+   build and publish a new tag. The macOS job (beta) is not required: when it fails, or is cancelled
+   because GitHub had no macOS arm64 runner free, the release goes out without the macOS zip and its
+   notes say so; re-running the run's failed jobs (Actions -> the run -> Re-run failed jobs) adds the
+   zip, the checksums and the macOS notes once the macOS job passes.
 
 Branch and manual runs only upload the files as workflow artifacts. The actions are pinned to commit SHAs
 (versions in the comments); the FFmpeg download is BtbN's current `n8.1` "gpl" build (falls back

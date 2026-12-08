@@ -2,7 +2,8 @@
 #
 # - Push of a tag v* (e.g. v0.0.4.1, also made by publishing a release with a new tag): builds
 #   both, tests them and attaches them to the GitHub release for the tag (created if needed).
-#   Nothing is attached unless every build and test passed.
+#   Nothing is attached unless the Linux and Windows builds and their tests passed; the macOS build (beta)
+#   is attached when it passed, and its failure or a cancelled job (no macOS runner free) leaves it out.
 # - Push to a branch that changes the packaging, or a manual run (Actions -> Release builds ->
 #   Run workflow): builds and tests only; the files are the run's artifacts.
 #
@@ -243,9 +244,14 @@ jobs:
 
   release:
     name: GitHub release
-    # tags only, and only when every build and test passed: no half-empty releases
+    # tags only, and only when the Linux and Windows builds and tests passed. The macOS build (beta) is
+    # waited for but not required: its job can be cancelled without running a step when GitHub has no macOS
+    # arm64 runner free (v0.1.4); re-running the failed jobs of the run adds it to the release afterwards.
     needs: [appimage, rhel9, ubuntu2204, windows, macos-arm64]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && needs.appimage.result == 'success' && needs.rhel9.result == 'success'
+      && needs.ubuntu2204.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -281,14 +287,18 @@ jobs:
             echo "The generated workflow scripts are bash scripts: run them on Linux, a cluster or in WSL."
             echo "Only the automated smoke test (CLI demo, analysis and video on a CI machine) has passed."
             echo
-            echo "**macOS** (Apple Silicon, macOS 15 or newer) - beta: \`MDATK-${version}-darwin-arm64.zip\`"
-            echo '```'
-            echo "xattr -dr com.apple.quarantine MDATK-${version}-darwin-arm64   # once, after unzipping (not notarized)"
-            echo "MDATK-${version}-darwin-arm64/mdatk-gui      # the interface"
-            echo "MDATK-${version}-darwin-arm64/rnado-gui      # RNAdo"
-            echo "MDATK-${version}-darwin-arm64/mdatk --help   # the command line"
-            echo '```'
-            echo "No FFmpeg is bundled: videos use the ffmpeg on PATH (e.g. \`brew install ffmpeg\`). README.txt in the folder."
+            if [ -e "MDATK-${version}-darwin-arm64.zip" ]; then
+              echo "**macOS** (Apple Silicon, macOS 15 or newer) - beta: \`MDATK-${version}-darwin-arm64.zip\`"
+              echo '```'
+              echo "xattr -dr com.apple.quarantine MDATK-${version}-darwin-arm64   # once, after unzipping (not notarized)"
+              echo "MDATK-${version}-darwin-arm64/mdatk-gui      # the interface"
+              echo "MDATK-${version}-darwin-arm64/rnado-gui      # RNAdo"
+              echo "MDATK-${version}-darwin-arm64/mdatk --help   # the command line"
+              echo '```'
+              echo "No FFmpeg is bundled: videos use the ffmpeg on PATH (e.g. \`brew install ffmpeg\`). README.txt in the folder."
+            else
+              echo "**macOS** (Apple Silicon) - beta: not in this release yet (the macOS build did not finish)."
+            fi
             echo
             echo "Licences: MDATK is GPL v3. The builds include third-party software (Python, GTK 3,"
             echo "NumPy, SciPy, Matplotlib, MDAnalysis, Barnaba, a GPL build of FFmpeg ...); their"
