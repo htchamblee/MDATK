@@ -51,7 +51,7 @@ class InputFileTool(Tool):
         path = (s.get("path") or "").strip()
         if not path:
             return [Issue("error", "choose the file", ("path",))]
-        if not os.path.exists(os.path.abspath(os.path.expanduser(path))):
+        if not os.path.isfile(os.path.abspath(os.path.expanduser(path))):  # a folder is no file (MDATK-BUG-139)
             return [Issue("warning", f"file not found (yet): {path}", ("path",))]
         return []
 

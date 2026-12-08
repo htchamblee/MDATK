@@ -90,7 +90,7 @@ def group_selection(group: Any) -> str:
 
 def _hex_rgb(color: str) -> Tuple[float, float, float]:
     c = (color or "#888888").lstrip("#")
-    if len(c) != 6:
+    if not re.fullmatch(r"[0-9A-Fa-f]{6}", c):  # '#zz0000' (a hand-edited file) too: grey (MDATK-BUG-124)
         return (0.5, 0.5, 0.5)
     return tuple(int(c[k:k + 2], 16) / 255.0 for k in (0, 2, 4))  # type: ignore[return-value]
 

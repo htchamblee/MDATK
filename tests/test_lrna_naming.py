@@ -263,10 +263,17 @@ def _ligand_builds(tmp_path):
              "helix+search-path": {"extra_libs": "ligand_in_search_path.lib"},
              "pdb": {"extra_libs": "ligand.lib"}}
     out = {}
+    import shutil
+
     cwd = os.getcwd()
-    os.chdir(tmp_path)  # where the planner finds ligand.lib
+    os.chdir(tmp_path)  # (a3b572c found ligand.lib here; MDATK-BUG-135: now in the step folder, where tleap reads it)
     try:
         for case, settings in cases.items():
+            folder = tmp_path / case / "02_amber-build"
+            folder.mkdir(parents=True)
+            for name in ("ligand.lib", "ligand.frcmod"):
+                if (tmp_path / name).is_file():
+                    shutil.copy(tmp_path / name, folder / name)
             s = TOOLS["amber-build"].normalise(dict(settings, extra_frcmod="ligand.frcmod"))
             if case == "pdb":
                 nodes = [PlanNode(id="b", tool="amber-build", step=2, settings=s,
@@ -305,10 +312,12 @@ def _ligand_builds(tmp_path):
 # sugar geometry and the ions of a build by concentration; then its comment on the water molarity, 55.4 M as
 # OpenMM's Modeller uses; then mdatk.pdbtools reading residue numbers past 9999 as OpenMM, hybrid-36 and OpenMM's
 # water-box tiles write them); then MDATK-BUG-122: the PDB preparation keeps the first alternate location, removes
-# every water name of mdatk.pdbtools and keeps an Hg ion; the build scripts, leap / ParmEd inputs and messages are
-# those of a3b572c
-_LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "c34fff6d74b5", "parmed.in": "19a1cbd00ec2",
-                "pdbtools.py": "283e0b3e8cac", "prep.py": "b3b56839d640"}
+# every water name of mdatk.pdbtools and keeps an Hg ion; then MDATK-BUG-128: it says "no atoms left" when every
+# atom was removed and names an output it cannot write; and MDATK-BUG-127: the CP helper refuses a parm*.dat
+# without its five blocks with a message.  The build scripts (with the line MDATK-BUG-125 adds taken out by
+# tests/golden.py), leap / ParmEd inputs and messages are those of a3b572c
+_LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "cb08ba226e7b", "parmed.in": "19a1cbd00ec2",
+                "pdbtools.py": "283e0b3e8cac", "prep.py": "a6d8669b3fd1"}
 LIGAND_BUILDS_A3B572C = {
     "helix": dict(_LIGAND_SAME, **{":issues": "6a48b36ce705", "amber-build.sh": "6afa8ca98cf5",
                                    "tleap.leap": "74b75b71fbec"}),

@@ -26,7 +26,7 @@ from ..config import PlanNode  # noqa: E402
 from ..projectfile import logged  # noqa: E402
 from ..workflows import TOOLS, supersede, tools_by_category  # noqa: E402
 from ..workflows.commands import command_lines  # noqa: E402
-from ..workflows.naming import new_stamp  # noqa: E402
+from ..workflows.naming import new_stamp_after  # noqa: E402
 from ..workflows.plan import Plan, generate_step, scratch_node, single_step_plan  # noqa: E402
 from ..workflows.runner import plan_jobs, separate_scripts  # noqa: E402
 from ..workflows.schema import (FILE_KINDS, GeneratedFile, Issue, Option, Section, kind_label,  # noqa: E402
@@ -884,7 +884,7 @@ class WizardWindow(Gtk.Window):
             self._loading = loading
 
     def _new_stamp(self):
-        self.workflow.stamp = new_stamp()
+        self.workflow.stamp = new_stamp_after(self.workflow.stamp)
         self.schedule_refresh()
 
     def _choose_folder(self):

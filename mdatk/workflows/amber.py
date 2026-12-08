@@ -303,9 +303,10 @@ def restraint_pairs(model: rna.RNAModel, s: Dict[str, Any]) -> Tuple[List[Tuple[
         if wob and not s.get("wobble"):
             msg += "; tick 'Restrain G·U wobble pairs' to include G·U"
         issues.append(Issue("info", msg, ("wobble",) if wob else ("dotbracket",)))
-    if not keep:
-        issues.append(Issue("warning", "the secondary structure contains no restrainable base pairs",
-                            ("dotbracket",)))
+    if not keep:  # an error: the step's helper would write an empty DISANG file, which its script refuses
+        text = ("nothing to restrain: the secondary structure has no base pairs" if not skip else
+                "nothing to restrain: the secondary structure contains no restrainable base pairs")
+        issues.append(Issue("error", text, ("dotbracket",)))  # (MDATK-BUG-126: it was a warning)
     r = [s["r1"], s["r2"], s["r3"], s["r4"]]
     if any(r[k] > r[k + 1] for k in range(3)):
         issues.append(Issue("error", "restraint distances must satisfy r1 ≤ r2 ≤ r3 ≤ r4",
@@ -1282,6 +1283,12 @@ class AmberBuildTool(Tool):
             out.append(Issue("info", "the CP library and parameters are generated from AmberTools' RNA.lib and "
                                      "parm10.dat when the script runs (AMBERHOME or tleap on PATH)",
                              ("cp_source",)))
+        if self._cp_frcmod(s) and s["nbfix19"] and s["rna_ff"] != NO_RNA:  # MDATK-BUG-129
+            out.append(Issue("warning", "with an own CP frcmod the NBfix19 pair 'changeLJPair @%HO @%OS' also acts "
+                                        "on the ribose O4' (atom type OS, as O3' and O5'), which the published "
+                                        "pairs (bridging and non-bridging phosphate oxygens, @%OR / @%OP of the CP "
+                                        "library) leave out; the retyped CP library keeps it to O3' / O5'",
+                             ("cp_source", "nbfix19")))
         if self._cp_frcmod(s) and not extra_lines(s["extra_libs"]):
             new_types = _frcmod_new_types(s["cp_frcmod"].strip(), ctx)
             if new_types:
@@ -1886,6 +1893,8 @@ class AmberBuildTool(Tool):
         if (self._cp_lib(s) or gen or (self._solvated(s) and s["water"] == "tip4p2005") or links
                 or self.ldna_generated(s, ctx) or pol_twins):
             sh += ["# AmberTools data folder (from tleap on PATH when AMBERHOME is not set)",
+                   '[ -n "${AMBERHOME:-}" ] || command -v tleap > /dev/null || { echo "ERROR: AmberTools not found: '
+                   'AMBERHOME is not set and tleap is not on PATH; set AMBERHOME or put tleap on PATH" >&2; exit 1; }',
                    'AMBERHOME="${AMBERHOME:-$(dirname "$(dirname "$(readlink -f "$(command -v tleap)")")")}"',
                    '[ -f "$AMBERHOME/dat/leap/lib/RNA.lib" ] || { echo "ERROR: AmberTools data not found under '
                    '$AMBERHOME; set AMBERHOME" >&2; exit 1; }', ""]
@@ -2125,18 +2134,30 @@ RNA_LIB_TYPES = {"C", "C4", "C5", "CA", "CB", "CI", "CP", "CQ", "CS", "CT", "H",
                  "HA", "HO", "N*", "N2", "NA", "NB", "NC", "O", "O2", "OH", "OS", "P"}
 
 
+def _step_file(path: str, ctx) -> str:
+    """Where the step's script finds the file ``path`` named in a setting: an absolute path as it is, a relative
+    one in the step folder (the script runs there: tleap reads it there) - never relative to the folder RNAdo or
+    the command was started in (MDATK-BUG-135).  "" when it is not there."""
+    path = (path or "").strip()
+    if not path:
+        return ""
+    path = os.path.expanduser(path)
+    if os.path.isabs(path):
+        return path if os.path.isfile(path) else ""
+    root = getattr(ctx, "root", "")
+    cand = os.path.join(root, getattr(ctx, "folder", "") or "", path) if root else ""
+    return cand if cand and os.path.isfile(cand) else ""
+
+
 def _lib_paths(paths: List[str], ctx) -> Tuple[List[str], List[str]]:
     """(readable files, entries that could not be read) of library lines."""
     found, unread = [], []
     for path in paths:
-        path = path.strip()
-        here = os.path.join(ctx.root, ctx.folder, path) if getattr(ctx, "root", "") else ""  # script's folder
-        for cand in (path, os.path.join(ctx.folder, path) if getattr(ctx, "folder", "") else "", here):
-            if cand and os.path.isfile(cand):
-                found.append(cand)
-                break
+        cand = _step_file(path, ctx)
+        if cand:
+            found.append(cand)
         else:
-            unread.append(path)
+            unread.append(path.strip())
     return found, unread
 
 
@@ -2185,11 +2206,8 @@ def _lib_types(paths: List[str], ctx) -> List[str]:
     """Atom types used by OFF residue libraries (the readable ones), in order of appearance."""
     found: List[str] = []
     for path in paths:
-        path = path.strip()
-        for cand in (path, os.path.join(ctx.folder, path) if getattr(ctx, "folder", "") else ""):
-            if cand and os.path.isfile(cand):
-                break
-        else:
+        cand = _step_file(path, ctx)
+        if not cand:
             continue
         try:
             with open(cand, encoding="utf-8", errors="replace") as fh:
@@ -2207,12 +2225,8 @@ def _lib_types(paths: List[str], ctx) -> List[str]:
 
 def _frcmod_new_types(path: str, ctx) -> List[str]:
     """Atom types with NONB parameters in a frcmod that RNA.lib does not use ([] if unreadable)."""
-    if not path:
-        return []
-    for cand in (path, os.path.join(ctx.folder, path) if getattr(ctx, "folder", "") else ""):
-        if cand and os.path.isfile(cand):
-            break
-    else:
+    cand = _step_file(path, ctx)
+    if not cand:
         return []
     found, section = [], ""
     try:
@@ -3215,7 +3229,9 @@ class AmberMDTool(Tool):
                 f"Amber {s['amber_version']}; engine {engine}."], separate=separate)
             if engine == "pmemd.cuda" and s["gpu"].strip():
                 lines += [f"export CUDA_VISIBLE_DEVICES={s['gpu'].strip()}", ""]
-            lines += [f'PMEMD="{pmemd}"', f'TOP="{top}"', ""]
+            # a path with $, a backtick, a backslash or " names another file inside double quotes (MDATK-BUG-131)
+            top_value = shell_quote(top) if any(c in top for c in '$`\\"') else f'"{top}"'
+            lines += [f'PMEMD="{pmemd}"', f"TOP={top_value}", ""]
             if s["resume"]:
                 lines += FINISHED_FN
             return lines

@@ -128,6 +128,29 @@ def _stop(proc) -> None:
                 proc.kill()
 
 
+def _group_alive(pgid: int) -> bool:
+    """Whether a process of the process group ``pgid`` still runs.  On Linux from /proc, zombies left out (a
+    container whose first process reaps no orphans keeps them, and they never end); elsewhere by signal 0."""
+    if os.path.isdir("/proc/self"):
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/stat", encoding="ascii", errors="replace") as fh:
+                    stat = fh.read()
+            except OSError:
+                continue
+            fields = stat[stat.rfind(")") + 2:].split()  # after the command name, which may hold spaces
+            if len(fields) > 2 and fields[2] == str(pgid) and fields[0] not in ("Z", "X"):
+                return True
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
 def _signal_group(proc, sig) -> bool:
     """Send ``sig`` to what is left of the script's process group; False when nothing is."""
     try:
@@ -209,7 +232,7 @@ def plan_jobs(plan, node_ids: Optional[Sequence[str]] = None,
     'exit 0' waiting mode).  Steps that use the outputs of an earlier run (``PlanNode.adopted``) have no jobs:
     they are not run again."""
     from ..citations import step_citations
-    from .plan import generate_step
+    from .plan import safe_generate
 
     parents: Dict[str, Set[str]] = {}
     for e in plan.workflow.edges:
@@ -233,7 +256,9 @@ def plan_jobs(plan, node_ids: Optional[Sequence[str]] = None,
         if step.tool is None or not step.tool.generates or not step.ok or step.adopted or nid in blocked:
             continue
         if not step.files:
-            step.files = generate_step(step)
+            safe_generate(step)
+            if not step.ok:  # a generator bug (an error of the step now): nothing of it to run
+                continue
         path = {f.name: os.path.join(plan.root, step.ctx.from_own(f.name)) for f in step.files}
         separate = [path[f.name] for f in step.files if f.role == "run-separate"]
         after = [a for a in chosen if a in ancestors(nid)]
@@ -648,6 +673,13 @@ def run_script(path: str, on_line: LineFn, cancel: Optional[Flag] = None,
             err_reader.join()
         if broken:
             raise broken[0]
+        # a program the script started in the background with its output redirected (nohup pmemd ... &) runs on in
+        # the script's process group: the run, and so the next script, waits for it, and a cancel still ends it
+        # (the watcher); programs that leave the group (setsid, daemons) are not followed (MDATK-BUG-137)
+        if hasattr(os, "killpg") and _group_alive(proc.pid):
+            on_line("Waiting for the programs the script left running to finish (they belong to its run)")
+            while _group_alive(proc.pid):
+                time.sleep(0.2)
     except BaseException as exc:  # Ctrl-C (KeyboardInterrupt) or an error in on_line / on_stderr
         _stop(proc)  # the script has its own session, so it never sees the terminal's SIGINT
         if err_reader is not None:

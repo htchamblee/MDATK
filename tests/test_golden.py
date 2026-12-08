@@ -91,6 +91,17 @@ INTENDED = [
     # 0.1.5 (MDATK-BUG-119): a TIP4P-D build cites the CHARMM22 ions leaprc.water.tip4pd loads (not the
     # Joung-Cheatham / Li-Merz sets) and its check says so; the leap input is unchanged
     (re.compile(r"_amber-build_\d{8}-\d{4}\.sh$|^:issues$"), {"tool:amber-build:water=tip4pd"}),
+    # 0.1.5 (MDATK-BUG-127): the CP helper refuses a parm*.dat without its five blocks with a message (AmberTools'
+    # parm10.dat gives the same files as before)
+    (re.compile(r"_cp-lib_\d{8}-\d{4}\.py$"), None),
+    # 0.1.5 (MDATK-BUG-130): the GROMACS conversion helper gives the install advice when ParmEd is missing
+    (re.compile(r"_convert_\d{8}-\d{4}\.py$"), None),
+    # 0.1.5 (MDATK-BUG-126): a restraint step with nothing to restrain is an error (its script stopped at the empty
+    # DISANG file); the template's placeholder structure has no base pairs, so its files are written by force only
+    (re.compile(r"^:issues$|_00_plan_\d{8}-\d{4}\.md$|_amber-restraints_\d{8}-\d{4}\.sh$|_helix_\d{8}-\d{4}\.py$"),
+     {"template:farfar2-amber"}),
+    # 0.1.5 (MDATK-BUG-129): with an own CP frcmod, a warning that NBfix19's HO-OS pair also reaches the ribose O4'
+    (re.compile(r"^:issues$|_00_plan_\d{8}-\d{4}\.md$"), {"tool:amber-build:cp_source=frcmod"}),
 ]
 
 
