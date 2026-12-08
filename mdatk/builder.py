@@ -19,8 +19,8 @@ Ideal helices (:func:`build_helix`)
     nucleotide 0.3 A too close to C2' (H2'-H6/H8 1.57-1.70 A, MDATK-BUG-115).  The unit has no
     hydrogens; with ``hydrogens=True`` every hydrogen is placed from ideal
     bond geometry (the amino and imino hydrogens too, with the PDB v3 / Amber names).  G-U pairs of
-    an explicit partner get an approximate wobble geometry (both bases turned in their plane about
-    C1', see ``WOBBLE_TURN``); other mismatches keep the Watson-Crick frame and are reported when
+    an explicit partner get a wobble geometry fitted to crystal G-U pairs (each nucleotide turned in
+    its base plane, about its glycosidic bond and about its P-P line, see ``WOBBLE_TURNS``); other mismatches keep the Watson-Crick frame and are reported when
     their bases collide.  An L helix is the mirror image (x -> -x) of the D helix, a left-handed
     duplex of L-nucleotides with L residue names from :mod:`mdatk.pdbtools`.
 
@@ -183,12 +183,18 @@ BOND_H = {"ch": 1.09, "ch2": 1.09, "sp2": 1.08, "nh": 1.01, "nh2": 1.01, "oh": 0
 HO2_TORSION = 180.0  # C3'-C2'-O2'-HO2' (degrees), the hydroxyl hydrogen pointing away from O3'
 METHYL_TORSIONS = {"H71": 180.0, "H72": 60.0, "H73": -60.0}  # C4-C5-C7-H (degrees): staggered thymine methyl
 P_OP3 = 1.48  # Å, P-OP3 of a 5'-phosphate (along the bond to the missing previous O3')
-# G-U wobble in the Watson-Crick helix frame: in-plane turns (degrees, about C1' and the base normal N->C4 x N->C8 /
-# N->C2 x N->C6), the least squares of G O6-U N3 and G N1-U O2 to 2.85 Å with the heavy atoms of both bases kept
-# 0.05 Å outside the model check's clash distance as DNA_WOBBLE_TURN (unconstrained, -14.1 / 12.1 degrees turn the
-# U's C6 onto its own O5', 2.73 Å): G O6-U N3 2.82 Å, G N1-U O2 2.94 Å (on the Arnott fiber monomer: -13.3 / 11.4
-# degrees, 2.82 / 3.09 Å, outside the clash distance unconstrained)
-WOBBLE_TURN = {"G": -11.8, "U": 8.7}
+# G-U wobble in the Watson-Crick helix frame (MDATK-BUG-132).  0.1.4.1 turned both bases in their plane about C1' only
+# (G -11.8, U 8.7 degrees), which turned the U against its own sugar: O4'-C1'-N1 100.4 degrees (crystal 106-109),
+# C6-O5' 2.87 Å and H6-O5' 1.84 Å wherever the pair is.  Now each wobble nucleotide gets three turns (degrees),
+# fitted to the 6 G·U pairs of the 13 crystal structures of the A-RNA unit (MDBridge's tools/derive_arna_unit.py,
+# fit_wobble, MDATK 0.1.3's fit ported): in its plane about C1' (axis: the base normal N->C4 x N->C8 / N->C2 x
+# N->C6), about the glycosidic bond (axis C1'->N9 / N1) and, the whole nucleotide, about its P-P line (axis: its P
+# to the next residue's P), which keeps both O3'-P links.  Result (tests/test_bugreport3_builder.py): G O6-U N3
+# 2.78 Å (crystal 2.80 ± 0.08), G N1-U O2 2.89 Å (2.88 ± 0.08), U C6-O5' 3.05 Å (crystal 3.14-3.31), H6-O5' 2.02 Å,
+# U O4'-C1'-N1 104.5 degrees, and no close contact beside any neighbour, at either end, with or without a
+# 5'-phosphate.
+WOBBLE_TURNS = {"G": (-9.3, -7.8, -1.7), "U": (4.4, -0.1, 2.3)}
+WOBBLE_TURN = {b: t[0] for b, t in WOBBLE_TURNS.items()}  # the in-plane parts (as named before)
 GLYCOSIDIC = {"A": ("N9", "C4", "C8"), "G": ("N9", "C4", "C8"), "C": ("N1", "C2", "C6"),
               "U": ("N1", "C2", "C6"), "T": ("N1", "C2", "C6")}
 COMPLEMENT = {"A": "U", "U": "A", "G": "C", "C": "G"}
@@ -396,6 +402,22 @@ def _turn_base(coords: Dict[str, np.ndarray], base: str, degrees: float, hydroge
     for name in _base_atoms(base, hydrogens, na):
         if name in coords:
             coords[name] = (coords[name] - c1) @ r.T + c1
+
+
+def _wobble_turns(coords: Dict[str, np.ndarray], base: str, hydrogens: bool,
+                  screw: Tuple[float, float] = (TWIST, RISE)) -> None:
+    """The three turns of a G·U wobble nucleotide (``WOBBLE_TURNS``), in place, in the helix frame of level 0."""
+    in_plane, glycosidic, whole = WOBBLE_TURNS[base]
+    _turn_base(coords, base, in_plane, hydrogens)
+    c1 = coords["C1'"]
+    r = _turn_matrix(coords[GLYCOSIDIC[base][0]] - c1, glycosidic)
+    for name in _base_atoms(base, hydrogens):
+        if name in coords:
+            coords[name] = (coords[name] - c1) @ r.T + c1
+    p = coords["P"]
+    r = _turn_matrix(_screw(p, 1, *screw) - p, whole)
+    for name in list(coords):
+        coords[name] = (coords[name] - p) @ r.T + p
 
 
 def _screw(xyz: np.ndarray, level: float, twist: float = TWIST, rise: float = RISE) -> np.ndarray:
@@ -780,8 +802,10 @@ def _strand_residue(base: str, level: int, partner: bool, five: bool, three: boo
     dna = na == "dna"
     screw = (DNA_TWIST, DNA_RISE) if dna else (TWIST, RISE)
     t = template(base, hydrogens, na)
-    if wobble:
-        _turn_base(t, base, (DNA_WOBBLE_TURN if dna else WOBBLE_TURN)[base], hydrogens, na)
+    if wobble and dna:
+        _turn_base(t, base, DNA_WOBBLE_TURN[base], hydrogens, na)
+    elif wobble:
+        _wobble_turns(t, base, hydrogens, screw)
     extra_first: List[Tuple[str, np.ndarray]] = []
     extra_last: List[Tuple[str, np.ndarray]] = []
     if five:
@@ -1013,7 +1037,9 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
             out_notes += _mismatch_notes(s, seq, other, kinds, na)
             if kinds.count("wobble"):
                 out_notes.append(f"{kinds.count('wobble')} G·{'T' if dna else 'U'} pair(s) built with an approximate "
-                                 "wobble geometry (bases turned in their plane about C1'); minimise before production")
+                                 + ("wobble geometry (bases turned in their plane about C1')" if dna else
+                                    "wobble geometry (each nucleotide turned as fitted to crystal G·U pairs)")
+                                 + "; minimise before production")
     if phosphates:
         out_notes.append(f"Phosphates turned {DNA_PHOSPHATE_TURN:g}° about O3'-O5' from the Arnott B-DNA fiber model "
                          f"to clear C2'(i)-OP2(i+1): {c2_op2:.2f} Å, C3'-O3'-P {c3_o3_p:.1f}°, P-O5'-C5' "

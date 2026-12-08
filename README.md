@@ -2021,7 +2021,12 @@ in `…_setup_….out`:
   chirality (y-axis) atom or a y component (the dipole's y, the quadrupole's xy and yz change sign in a mirrored
   local frame), every RNA torsion (also of the stretch- and angle-torsion terms) has a phase of 0 or 180°, and no
   torsion-torsion term involves RNA. The setup and every run check these conditions on the parameters of the L
-  residues present and stop with the reasons if they do not hold (another parameter set). Checked here: a 6-nt
+  residues present and stop with the reasons if they do not hold (another parameter set). Since 0.1.5 the setup also
+  checks it numerically: the chains that hold L nucleotides, built alone in vacuum (with generalized Kirkwood when
+  the step uses it) on the Reference platform, must give the same energy for every force and mirrored forces at the
+  structure and its mirror image (relative 1e-8; logged as *mirror check (numeric)*). That catches a term that
+  depends on the hand whatever its force is called, which the parameter check cannot (it takes four amoeba2018
+  forms by their names, and generalized Kirkwood has scalars only). Checked here: a 6-nt
   strand and its mirror image with L names, through the helper's own system building (no cutoff, mutual
   polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
   kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
@@ -2055,13 +2060,17 @@ in `…_setup_….out`:
   sander comparison). On a GPU platform, *Check the GPU against the CPU* (Engine section, on by default) computes
   the same energies and the forces again with OpenMM's Reference platform (the CPU, double precision; about a
   minute for 10,000 atoms), logs both side by side, and stops the step when a force's energy differs by more than
-  the *Tolerance* (relative, 1e-3; at least 0.01 kcal/mol), or the root-mean-square force difference exceeds it
-  relative to the root-mean-square force. This checks the GPU code of the OpenMM version the cluster has (Grace:
+  the *Tolerance* (relative, 1e-3; at least 0.01 kcal/mol; the total against the Reference total), or the
+  root-mean-square force difference exceeds it relative to the root-mean-square force. Below that it warns (and
+  goes on) when a force's energy differs by more than 1e-5 of it, the root-mean-square force difference by more
+  than 1e-4 of the root-mean-square force, or one atom's force by more than 1e-3 of it: 1e-3 of a water box's
+  electrostatic energy is hundreds of kcal/mol, and one wrong atom hardly moves a root-mean-square value in 80,000
+  atoms. This checks the GPU code of the OpenMM version the cluster has (Grace:
   8.3.1; FASTER: 8.0.0) on the actual system.
 
 | AMOEBA setting | Default | |
 |---|---|---|
-| *Water* | AMOEBA03 | the water of amoeba2018.xml (Ren & Ponder 2003; checked: O R0 3.405 Å, ε 0.110 kcal/mol, H reduction 0.91, O charge −0.51966); *AMOEBA14* (Laury et al. 2015) as an option: the parameters of Tinker's `params/water14.prm`, converted as OpenMM converted AMOEBA03 (the same conversion of amoebabio18's AMOEBA03 lines gives amoeba2018.xml's water to 1e-9; a test checks every value against Laury's Table 1), with a warning: the ions and the nucleic acids were parametrised with AMOEBA03 |
+| *Water* | AMOEBA03 | the water of amoeba2018.xml (Ren & Ponder 2003; checked: O R0 3.405 Å, ε 0.110 kcal/mol, H reduction 0.91, O charge −0.51966); *AMOEBA14* (Laury et al. 2015) as an option: the parameters of Tinker's `params/water14.prm`, converted as OpenMM converted AMOEBA03 (the same conversion of amoebabio18's AMOEBA03 lines gives amoeba2018.xml's water to 1e-9; a test checks every value against Table 1 as transcribed from the paper, its units and quadrupole convention against the paper's Table 2, and its functional form, eqs 2-5, against amoeba2018.xml's global settings), with a warning: the ions and the nucleic acids were parametrised with AMOEBA03 |
 | *Polarisation* | mutual | the induced dipoles iterated until their RMS change falls below *Induced-dipole convergence*, 1e-5 Debye (OpenMM's `mutualInducedTargetEpsilon`; 1e-5 is its default, Tinker's `polar-eps` default is 1e-6); *Extrapolated* (OpenMM's OPT) as an option, with a warning (an approximation of the mutual dipoles) |
 | *Electrostatics cutoff* / *van der Waals cutoff* | 7 Å / 12 Å | PME for the multipoles (*Ewald error tolerance* 1e-4, OpenMM's default for AMOEBA); the buffered 14-7 van der Waals terms tapered over their last 10 % with the long-range correction (Zhang et al. 2018: 7.0 and 12.0 Å) |
 | constraints | none | flexible water, as AMOEBA is parametrised: the stages' *Constrain bonds to hydrogen* and `tol` are not used (a note) |
@@ -3020,8 +3029,10 @@ as in the crystals. Up to 0.1.2 the whole Arnott fibre monomer was used (twist 3
 C6/C8 sat 0.3 Å too close to the C2′ before it. The **L** helix is the exact mirror image (left-handed, L-nucleotides) with the L names of
 the chosen scheme (*Residue names* below; by default 0A/0C/0G/0U, all ATOM, no terminal variants).
 Chains start with a 5'-OH unless `--phosphate5`; `--hydrogens` adds all hydrogens (heavy atoms only by
-default). G·U pairs get an approximate wobble geometry (bases turned in their plane about C1'); other
-mismatches keep the Watson-Crick frame and colliding bases are reported. The helix axis is z, the centre
+default). G·U pairs get a wobble geometry fitted to crystal G·U pairs: each nucleotide turned in its base plane
+about C1', about its glycosidic bond and, whole, about its P–P line (so both O3'–P links stay): G O6–U N3 2.78 Å,
+G N1–U O2 2.89 Å, U C6–O5′ 3.05 Å, no close contact in any neighbourhood (0.1.4.1 turned the bases in their plane
+only, which left the U's H6 1.84 Å from its own O5′); other mismatches keep the Watson-Crick frame and colliding bases are reported. The helix axis is z, the centre
 at the origin.
 
 **B-form DNA.** `--na dna` (*Nucleic acid: DNA (B-form)* in the window and in the planner step) builds
@@ -3045,8 +3056,8 @@ for the A-form RNA), list H2''(i)…OP2(i+1) at 2.11 Å, the fibre model's own H
 and, before a thymine, its methyl 1.94 Å from H2'' and 2.47–2.48 Å from C6 / C8 of the 5' neighbour.
 With `--hydrogens` the 2'-deoxyribose carries H2' and H2'' as IUPAC and Amber's DNA libraries name them
 (H2'' cis to O3' and to H1', 2.27 Å from it; H2' trans to O3') and thymine a staggered methyl (H71–H73
-on C7). G·T pairs of an explicit partner are wobbles, turned in their plane like the G·U ones but kept
-clear of the sugars and the neighbours (G O6–T N3 2.73 Å, G N1–T O2 3.14 Å).
+on C7). G·T pairs of an explicit partner are wobbles, turned in their base plane (as the G·U ones were before
+0.1.5) but kept clear of the sugars and the neighbours (G O6–T N3 2.73 Å, G N1–T O2 3.14 Å).
 
 **Residue names.** `--scheme` (*Residue names*) names every residue for its nucleic acid and hand, with
 the schemes of the [PDB clean-up](#pdb-clean-up); the records are ATOM but for the L residues of `pdb`:

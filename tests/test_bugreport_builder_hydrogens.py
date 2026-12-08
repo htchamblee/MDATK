@@ -164,12 +164,15 @@ def test_template_bases_are_the_arnott_bases_moved_rigidly():
 
 
 def test_wobble_pairs_keep_their_h_bonds():
+    # the three turns fitted to crystal G·U pairs (MDATK-BUG-132): G O6-U N3 2.78 Å (crystal 2.80 ± 0.08), G N1-U O2
+    # 2.89 Å (2.88 ± 0.08)
     g = B.template("G", hydrogens=False)
     u = B.template("U", hydrogens=False)
-    B._turn_base(g, "G", B.WOBBLE_TURN["G"], False)
-    B._turn_base(u, "U", B.WOBBLE_TURN["U"], False)
+    B._wobble_turns(g, "G", False)
+    B._wobble_turns(u, "U", False)
     u = {n: B._dyad(x) for n, x in u.items()}
-    assert 2.8 <= np.linalg.norm(g["O6"] - u["N3"]) <= 2.9 and 2.85 <= np.linalg.norm(g["N1"] - u["O2"]) <= 2.95
+    assert np.linalg.norm(g["O6"] - u["N3"]) == pytest.approx(2.78, abs=0.01)
+    assert np.linalg.norm(g["N1"] - u["O2"]) == pytest.approx(2.89, abs=0.01)
 
 
 def test_core_of_the_other_pairings_is_unchanged():
