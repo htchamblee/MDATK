@@ -95,7 +95,7 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
     prev_num = None
     pending_ter = False
     first_residue = False
-    stats = {"atoms": 0, "hydrogens": 0, "phosphates": 0, "waters": 0, "chains": 0, "altlocs": 0}
+    stats = {"atoms": 0, "hydrogens": 0, "phosphates": 0, "waters": 0, "chains": 0}
     located = set()  # (chain, residue, atom name) of the atoms with an alternate location already kept
     protonated = []  # (chain, residue) of the CH residues
     if drop_virtual:
@@ -114,7 +114,7 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
         if line[16] != " ":  # an alternate location: the first one of the atom is kept (MDATK-BUG-122)
             atom = (line[21:22], line[22:27], line[12:16].strip())
             if atom in located:
-                stats["altlocs"] += 1
+                stats["altlocs"] = stats.get("altlocs", 0) + 1
                 continue
             located.add(atom)
             line = line[:16] + " " + line[17:]

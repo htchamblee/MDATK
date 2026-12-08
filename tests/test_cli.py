@@ -104,8 +104,11 @@ def test_workflow_run_does_not_start_the_steps_after_a_step_with_errors(tmp_path
     assert main(["workflow", "run", "-p", path]) == 1
     err = capsys.readouterr().err
     assert "error: 01 · Custom script has errors and was not run: the script is empty" in err
-    assert "02 · Custom script: not started (it reads from a step with errors)" in err
+    assert "02 · Custom script: not started (it reads from 01 · Custom script, which has errors)" in err
     assert runs[2].read_text() == "ran\n" and runs[3].read_text() == "ran\nran\n"  # the independent step ran
-    # asked for by itself, the reader runs (on the files that are there), as before
-    assert main(["workflow", "run", "-p", path, "--step", "2"]) == 0
-    assert runs[2].read_text() == "ran\nran\n"
+    # asked for by itself, the reader is not run either (MDATK-BUG-120; 0.1.0 ran it on the files that were there)
+    capsys.readouterr()
+    assert main(["workflow", "run", "-p", path, "--step", "2"]) == 1
+    assert "02 · Custom script: not started (it reads from 01 · Custom script, which has errors)" in \
+        capsys.readouterr().err
+    assert runs[2].read_text() == "ran\n"
