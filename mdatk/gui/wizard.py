@@ -184,12 +184,19 @@ class OptionForm(Gtk.Grid):
         try:
             for key, (opt, _w, _l, _g, setter) in self.rows.items():
                 if key in values:
-                    setter(values[key])
+                    try:
+                        setter(values[key])
+                    except (TypeError, ValueError, OverflowError):
+                        pass  # a value the widget cannot show (kept in the step; the planner warns about it)
         finally:
             self._loading = False
 
     def read(self) -> Dict[str, Any]:
         return {key: getter() for key, (_o, _w, _l, getter, _s) in self.rows.items()}
+
+    def read_one(self, key: str) -> Any:
+        """The value of the option ``key`` as its widget shows it."""
+        return self.rows[key][3]()
 
     def update_sensitivity(self, values: Dict[str, Any], hide_keys: Sequence[str] = ()) -> None:
         """Grey out options whose requirements are not met; hide them instead when a
@@ -314,7 +321,8 @@ class RecordEditor(Gtk.Paned):
         if not (0 <= self.current < len(self.records)):
             return
         rec = self.records[self.current]
-        rec.update(self.form.read())
+        if key in self.form.rows:  # only the option edited: the record's other values stay as they are
+            rec[key] = self.form.read_one(key)
         self.form.update_sensitivity(rec, TYPE_KEYS)
         if key in (self.section.item_label, "kind", "integrator"):
             it = self.store.get_iter(Gtk.TreePath(self.current))
@@ -690,7 +698,9 @@ class WizardWindow(Gtk.Window):
         self.node = node
         tool = TOOLS[node.tool]
         self.tool = tool
-        node.settings = tool.normalise(node.settings)
+        # every option filled in, but what this version cannot judge kept: a later MDATK's keys and values
+        # (MDATK-BUG-116)
+        node.settings = tool.stored_settings(node.settings)
         self._loading = True
         try:
             self.title_label.set_markup(f"<big><b>{GLib.markup_escape_text(tool.label)}</b></big>")
@@ -830,8 +840,8 @@ class WizardWindow(Gtk.Window):
         values = dict(self.node.settings)
         for section in self.tool.sections:
             form = self.forms.get(section.key)
-            if isinstance(form, OptionForm):
-                values.update(form.read())
+            if isinstance(form, OptionForm) and key in form.rows:
+                values[key] = form.read_one(key)  # only the option edited: the others stay as stored
         self.node.settings = values
         for section in self.tool.sections:
             form = self.forms.get(section.key)
@@ -1012,7 +1022,8 @@ class WizardWindow(Gtk.Window):
 
     # ----------------------------------------------------------- actions
     def reset_defaults(self) -> None:
-        self.node.settings = self.tool.defaults()
+        # the defaults of every option this version knows; a later MDATK's keys stay
+        self.node.settings = {**self.tool.defaults(), **self.tool.unknown_settings(self.node.settings)}
         self._build_pages()
         self.refresh_now()
 
@@ -1060,7 +1071,11 @@ class WizardWindow(Gtk.Window):
         self.status.set_text(f"Wrote {len(written)} files to "
                              f"{os.path.dirname(written[0]) if written else '-'}")
         self.refresh_now()
-        if run and not report.skipped:
+        blocked = plan.blocked().get(self.node.id) if run and not report.skipped else None
+        if blocked:  # MDATK-BUG-120: it would read whatever an earlier run left in that step's folder
+            self._error("Not started", f"{plan.steps[self.node.id].label} {plan.blocked_note(self.node.id, blocked)}: "
+                        "fix that step first.")
+        elif run and not report.skipped:
             ids = [self.node.id]
             jobs = plan_jobs(plan, ids)
             separate = separate_scripts(plan, ids)

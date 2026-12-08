@@ -737,11 +737,16 @@ class AmberBuildTool(Tool):
                                 "yil": ["yil"], "shaw": ["shaw"]}.get(s["rna_ff"], [])
         if self._solvated(s):
             out.append("water_" + s["water"])
-            if s["neutralize"] or self._adds_salt(s) or (s["mg_balance"] and self._adds_mg(s)):
-                out.append("ions_jc")
-            if self._adds_mg(s) and s["mg_model"] == "126":
-                out.append("ions_lm126")
-            elif s["mg_model"] == "1264":
+            ions = s["neutralize"] or self._adds_salt(s) or (s["mg_balance"] and self._adds_mg(s))
+            if s["water"] == "tip4pd":  # leaprc.water.tip4pd loads CHARMM22's ions (MDATK-BUG-119)
+                if ions or (self._adds_mg(s) and s["mg_model"] == "126"):
+                    out.append("ions_charmm22")
+            else:
+                if ions:
+                    out.append("ions_jc")
+                if self._adds_mg(s) and s["mg_model"] == "126":
+                    out.append("ions_lm126")
+            if s["mg_model"] == "1264":
                 out.append("ions_lm1264")
             elif self._mg_pairs(s):
                 out.append(mg_params.RESOURCES[(s["mg_model"], s["water"])])
@@ -830,6 +835,15 @@ class AmberBuildTool(Tool):
 
     def _check_water(self, s) -> List[Issue]:
         out: List[Issue] = []
+        if s["water"] == "tip4pd":  # MDATK-BUG-119: not the Joung-Cheatham / Li-Merz sets of the other waters
+            ions = s["neutralize"] or self._adds_salt(s) or (s["mg_balance"] and self._adds_mg(s))
+            if ions or (self._adds_mg(s) and s["mg_model"] == "126"):
+                text = ("TIP4P-D: leaprc.water.tip4pd loads the CHARMM22 ion parameters (frcmod.ions_charmm22, "
+                        "Beglov & Roux 1994) for Na⁺, K⁺, Cl⁻ and Mg²⁺, not the Joung-Cheatham / Li-Merz sets")
+                if self._adds_mg(s) and s["mg_model"] == "126":
+                    text += "; Mg²⁺ with the 12-6 model is CHARMM22's (microMg / nanoMg replace it)"
+                out.append(Issue("info", text, ("water", "cation")))
+            return out
         if s["water"] != "tip4p2005":
             return out
         out.append(Issue("info", "TIP4P/2005 (Abascal & Vega 2005): AmberTools has no files for it; the build "

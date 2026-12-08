@@ -499,7 +499,7 @@ def refresh(plan, node_ids: Optional[Sequence[str]] = None, learn: bool = True) 
             out.append(f"{step.label}: not written yet - write the plan (or the step) first")
             continue
         path = os.path.join(plan.root, step.ctx.from_own(job.name))
-        _write_text(path, job.content, True)
+        _write_text(path, job.content, True, plan.root)
         est = job_plan(step.settings, step.ctx, step.tool)
         out.append(f"{step.label}: wrote {os.path.relpath(path, plan.root)}"
                    + (f" ({est.estimate.basis})" if est and est.estimate else ""))
@@ -513,6 +513,6 @@ def refresh(plan, node_ids: Optional[Sequence[str]] = None, learn: bool = True) 
             out.append(f"{os.path.basename(submit_path(plan))} not written: the job file of {', '.join(missing)} "
                        "is not written yet")
         else:
-            _write_text(submit_path(plan), text, True)
+            _write_text(submit_path(plan), text, True, plan.root)
             out.append(f"wrote {os.path.basename(submit_path(plan))}")
     return out

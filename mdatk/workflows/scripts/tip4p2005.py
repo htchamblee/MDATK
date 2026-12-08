@@ -84,13 +84,24 @@ def _sections(text: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
-def _m_site(o: List[float], h1: List[float], h2: List[float]) -> List[float]:
+def _m_site(o: List[float], h1: List[float], h2: List[float], water: int = 1) -> List[float]:
     u1 = [a - b for a, b in zip(h1, o)]
     u2 = [a - b for a, b in zip(h2, o)]
     n1, n2 = math.sqrt(sum(a * a for a in u1)), math.sqrt(sum(a * a for a in u2))
-    bis = [a / n1 + b / n2 for a, b in zip(u1, u2)]
+    bis = [a / n1 + b / n2 for a, b in zip(u1, u2)] if n1 > 0 and n2 > 0 else [0.0, 0.0, 0.0]
     nb = math.sqrt(sum(a * a for a in bis))
+    if not nb > 1e-9:
+        raise ValueError(f"TIP4PEWBOX water {water}: an O-H vector or the H-O-H bisector has zero length, so the "
+                         "M site cannot be placed")
     return [c + D_OM * b / nb for c, b in zip(o, bis)]
+
+
+def _with_charge(line: str, charge: str) -> str:
+    """The atoms-table line with its last word (the charge) replaced; trailing white space kept (a line ending
+    in a space kept TIP4P-Ew's charge before: MDATK-BUG-118)."""
+    stripped = line.rstrip()
+    head = re.sub(r"\S+$", "", stripped)
+    return head + charge + line[len(stripped):]
 
 
 def _single_unit() -> List[str]:
@@ -135,22 +146,36 @@ def off_text(tip4pewbox: str) -> str:
             or secs[0][1][0].strip() != '"TIP4PEWBOX"'):
         raise ValueError("not AmberTools' tip4pewbox.off (expected the single unit TIP4PEWBOX)")
     body = {head.split()[0].rsplit(".", 1)[-1]: lines for head, lines in secs[1:]}
+    for table in ("atoms", "positions"):
+        if table not in body:
+            raise ValueError(f"TIP4PEWBOX has no {table} table")
+        for k, ln in enumerate(body[table], 1):
+            if not ln.strip():
+                raise ValueError(f"TIP4PEWBOX {table} table: line {k} is empty")
     names = [ln.split()[0].strip('"') for ln in body["atoms"]]
     if not names or len(names) % 4 or any(names[i:i + 4] != ["O", "H1", "H2", "EPW"]
                                           for i in range(0, len(names), 4)):
         raise ValueError("unexpected atom order in TIP4PEWBOX (want O, H1, H2, EPW per water)")
-    pos = [[float(v) for v in ln.split()] for ln in body["positions"]]
+    pos = []
+    for k, ln in enumerate(body["positions"], 1):
+        values = ln.split()
+        if len(values) != 3:
+            raise ValueError(f"TIP4PEWBOX positions table: line {k} has {len(values)} numbers, expected x y z")
+        try:
+            pos.append([float(v) for v in values])
+        except ValueError:
+            raise ValueError(f"TIP4PEWBOX positions table: line {k} is not three numbers: {ln.strip()}") from None
     if len(pos) != len(names):
         raise ValueError("TIP4PEWBOX atom and position counts differ")
     for i in range(0, len(pos), 4):
-        pos[i + 3] = _m_site(pos[i], pos[i + 1], pos[i + 2])
+        pos[i + 3] = _m_site(pos[i], pos[i + 1], pos[i + 2], i // 4 + 1)
     charge = {"H1": f"{Q_H:.6f}", "H2": f"{Q_H:.6f}", "EPW": f"{-2.0 * Q_H:.6f}"}
     out = ["!!index array str", f' "{BOX}"', f' "{UNIT}"']
     for head, lines in secs[1:]:
         field = head.split()[0].rsplit(".", 1)[-1]
         out.append(head.replace("!entry.TIP4PEWBOX.", f"!entry.{BOX}.", 1))
         if field == "atoms":
-            lines = [re.sub(r"\S+$", charge.get(nm, "0.0"), ln) for nm, ln in zip(names, lines)]
+            lines = [_with_charge(ln, charge.get(nm, "0.0")) for nm, ln in zip(names, lines)]
         elif field == "positions":
             lines = [f" {x:.6f} {y:.6f} {z:.6f}" for x, y, z in pos]
         out.extend(lines)

@@ -907,6 +907,14 @@ def cmd_workflow_run(args) -> int:
     project = _workflow_project(args)
     plan = Plan(project.workflow, project.workflow_dir, project.groups)
     ids = _step_ids(project.workflow, args.step)
+    if not args.force:  # MDATK-BUG-121: the scripts on disk must be those the settings write now
+        from .workflows.runner import stale_steps
+        stale = stale_steps(plan, ids)
+        if stale:
+            for nid, why in stale.items():
+                print(f"{plan.steps[nid].label}: {why}", file=sys.stderr)
+            print("error: nothing was run (use --force to run the scripts on disk anyway)", file=sys.stderr)
+            return 1
     return _run_plan_scripts(plan, ids, _project_file(args), _parallel(args, project), args.include_separate,
                              _budget(args, project))
 
@@ -1084,27 +1092,22 @@ def _run_plan_scripts(plan, ids, project_path: Optional[str], parallel: int = 1,
     # start the steps that read from it on whatever an earlier run left in its folder
     chosen = [n for n in list(plan.order) + [n for n in plan.steps if n not in plan.order]
               if ids is None or n in ids]
-    broken = [n for n in chosen if plan.steps[n].tool is not None and plan.steps[n].tool.generates
-              and not plan.steps[n].ok and not plan.steps[n].adopted]
-    if broken:
-        readers: dict = {}
-        for e in plan.workflow.edges:
-            readers.setdefault(e.source, set()).add(e.target)
-        after, todo = set(), list(broken)
-        while todo:
-            for nid in readers.get(todo.pop(), ()):
-                if nid not in after:
-                    after.add(nid)
-                    todo.append(nid)
+    # a step reading from a step with errors is not started either, whether that step is selected or not
+    # (MDATK-BUG-120: a run of a selection used to start it)
+    errored = set(plan.broken())
+    blocked = plan.blocked()
+    broken = [n for n in chosen if n in errored]
+    stopped = [n for n in chosen if n in blocked and n not in errored and plan.steps[n].tool is not None
+               and plan.steps[n].tool.generates and not plan.steps[n].adopted]
+    if broken or stopped:
         for nid in broken:
             why = "; ".join(i.message for i in plan.steps[nid].issues if i.level == "error")
             print(f"error: {plan.steps[nid].label} has errors and was not run: {why}", file=sys.stderr)
-        for nid in chosen:
-            step = plan.steps[nid]
-            if nid in after and nid not in broken and step.tool is not None and step.tool.generates \
-                    and not step.adopted:
-                print(f"{step.label}: not started (it reads from a step with errors)", file=sys.stderr)
-        ids = [n for n in chosen if n not in broken and n not in after]
+        for nid in stopped:
+            print(f"{plan.steps[nid].label}: not started (it {plan.blocked_note(nid, blocked[nid])})",
+                  file=sys.stderr)
+        broken = broken + stopped  # the run ends with status 1
+        ids = [n for n in chosen if n not in broken]
     jobs = plan_jobs(plan, ids, include_separate)
     if not jobs:
         if broken:
@@ -1548,6 +1551,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also run the scripts marked 'run separately' (e.g. production runs meant for a "
                         "cluster), each after its step's main script, which then runs again for the rest of the "
                         "step, and before the steps that read from it")
+    w.add_argument("--force", action="store_true",
+                   help="run the scripts on disk even when the plan's settings have changed since they were "
+                        "written (without it nothing runs then: write the plan first)")
     w.set_defaults(func=cmd_workflow_run)
     w = wsub.add_parser("jobs", help="write the cluster job files and the submit script again (nothing else: no "
                                      "run moves), with the atoms of the systems built so far, after learning "

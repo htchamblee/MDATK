@@ -22,6 +22,7 @@ another step), the check says so before the step is written over them.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as _dt
 import heapq
@@ -606,6 +607,10 @@ class Plan:
 
         if not self.root:
             raise ValueError("no plan folder set")
+        if master and node_ids is None:  # the plan's own files: refused before anything is written
+            for name in ("sh", "md"):
+                check_no_link(self.root, os.path.join(self.root, file_name(self.project, 0, "plan", self.stamp, name)))
+            check_no_link(self.root, cluster.submit_path(self))
         report = WriteReport(self.root)
         targets = [n for n in self.order if node_ids is None or n in node_ids]
         report.kept = {n: self.steps[n].adopted for n in targets if self.steps[n].adopted}
@@ -633,6 +638,12 @@ class Plan:
                 report.skipped[nid] = ("its run completed after the question which runs move aside, so it "
                                        "was neither moved nor written; write the step again")
                 continue
+            ctx = self.steps[nid].ctx
+            linked = next((link for link in (link_on_way(self.root, os.path.join(self.root, ctx.from_own(f.name)))
+                                             for f in files) if link), None)
+            if linked is not None:  # checked before its earlier run moves: that would follow the link too
+                report.skipped[nid] = f"refusing to write through a symbolic link: {linked}"
+                continue
             moved = move_aside(self, nid, when, project_path, discard=discard) if move else None
             if moved is not None:
                 report.superseded[nid] = moved
@@ -644,10 +655,9 @@ class Plan:
                     report.skipped[nid] = (f"its completed run could not be moved aside, so the step was not "
                                            f"written: {moved.error}")
                     continue
-            ctx = self.steps[nid].ctx
             for f in files:
                 path = os.path.join(self.root, ctx.from_own(f.name))
-                _write_text(path, f.content, f.executable)
+                _write_text(path, f.content, f.executable, self.root)
                 report.written.append(path)
             if files:
                 into.append(nid)
@@ -655,16 +665,79 @@ class Plan:
             self.workflow.stamp = self.stamp
         if master and node_ids is None:
             report.master = os.path.join(self.root, file_name(self.project, 0, "plan", self.stamp, "sh"))
-            _write_text(report.master, self.master_script(), True)
+            _write_text(report.master, self.master_script(), True, self.root)
             report.summary = os.path.join(self.root, file_name(self.project, 0, "plan", self.stamp, "md"))
-            _write_text(report.summary, self.summary_text(), False)
+            _write_text(report.summary, self.summary_text(), False, self.root)
             report.written += [report.master, report.summary]
             submit = cluster.submit_script(self)
             if submit is not None:
-                _write_text(cluster.submit_path(self), submit, True)
+                _write_text(cluster.submit_path(self), submit, True, self.root)
                 report.written.append(cluster.submit_path(self))
         report.manifest, report.identity, report.records_error = write_records(self, into, when)
         return report
+
+    def settings_digest(self, nid: str, _memo: Optional[Dict[str, str]] = None) -> str:
+        """A fingerprint of what the step's files are written from: its type, its settings as the plan reads
+        them, its hand-picked files, the paths its inputs come from, the project name, stamp and (for steps that
+        use them) the residue groups, and the fingerprints of the steps it reads from.  ``MDATK_step.toml``
+        records it when the files are written; ``workflow run`` compares (MDATK-BUG-121: after a change of
+        settings without a write, the old scripts ran under the new step's title).  Files on disk do not enter
+        it, so a step whose inputs have appeared since keeps its fingerprint."""
+        import hashlib
+        import json
+
+        memo = {} if _memo is None else _memo
+        if nid in memo:
+            return memo[nid]
+        memo[nid] = ""  # a cycle (the planner refuses them) ends here
+        step = self.steps[nid]
+        node = step.node
+
+        def plain(value):
+            return dataclasses.asdict(value) if dataclasses.is_dataclass(value) else str(value)
+
+        data = {"tool": node.tool, "settings": step.settings, "files": dict(node.files or {}),
+                "inputs": {port: list(v.paths) for port, v in sorted((step.ctx.inputs if step.ctx else {}).items())},
+                "project": self.project, "stamp": self.stamp,
+                "sources": sorted(self.settings_digest(e.source, memo) for e in self.workflow.edges
+                                  if e.target == nid and e.source in self.steps)}
+        if step.tool is not None and type(step.tool).__module__.rsplit(".", 1)[-1] in _GROUP_MODULES:
+            data["groups"] = list(self.groups or [])
+        text = json.dumps(data, sort_keys=True, default=plain, ensure_ascii=True)
+        memo[nid] = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        return memo[nid]
+
+    def broken(self) -> List[str]:
+        """The steps with errors (plan order): they have no script to run (steps that use an earlier run's
+        outputs aside: they are not run again)."""
+        return [n for n in self.order if self.steps[n].tool is not None and self.steps[n].tool.generates
+                and not self.steps[n].ok and not self.steps[n].adopted]
+
+    def blocked(self) -> Dict[str, List[str]]:
+        """The steps that read, directly or through other steps, from a step with errors: node id -> those
+        steps (plan order).  They are not run - by the master script, ``workflow run`` (also of a selection
+        without the broken step) or the planner - since they would read whatever an earlier run left in the
+        broken step's folder, or nothing (MDATK-BUG-120)."""
+        readers: Dict[str, List[str]] = {}
+        for e in self.workflow.edges:
+            readers.setdefault(e.source, []).append(e.target)
+        out: Dict[str, List[str]] = {}
+        for b in self.broken():
+            seen, todo = set(), list(readers.get(b, ()))
+            while todo:
+                nid = todo.pop()
+                if nid in seen or nid == b:
+                    continue
+                seen.add(nid)
+                out.setdefault(nid, []).append(b)
+                todo += readers.get(nid, ())
+        return out
+
+    def blocked_note(self, nid: str, sources: Sequence[str]) -> str:
+        """``<label>`` / ``<label> and <label>``, which has / have errors."""
+        names = [self.steps[b].label for b in sources]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return f"reads from {joined}, which {'has' if len(names) == 1 else 'have'} errors"
 
     def master_script(self) -> str:
         lines = ["#!/bin/bash",
@@ -673,6 +746,7 @@ class Plan:
                  "# Runs the main script of every step in plan order.  Scripts marked 'run separately'",
                  "# (e.g. production runs for a cluster) are listed but not started.",
                  "", "set -eo pipefail", 'cd "$(dirname "$0")"', ""]
+        blocked = self.blocked()
         for nid in self.order:
             step = self.steps[nid]
             if step.tool is None or not step.tool.generates:
@@ -685,6 +759,9 @@ class Plan:
                 step.files = generate_step(step)
             if not step.ok:
                 lines.append("#   (not written: the step has errors)")
+            elif nid in blocked:  # its scripts are written, but would read what the broken step's folder holds
+                lines += [f"#   (not run: {self.blocked_note(nid, blocked[nid])})", ""]
+                continue
             for f in step.files:
                 rel = step.ctx.from_own(f.name)
                 if f.role == "run":
@@ -770,14 +847,61 @@ def generate_step(step: ResolvedStep) -> List[GeneratedFile]:
     return out
 
 
-def _write_text(path: str, text: str, executable: bool) -> None:
+# the modules of the step types whose files depend on the project's residue groups (their settings fingerprint
+# takes the groups in; other steps' fingerprints do not change when a group does)
+_GROUP_MODULES = frozenset({"ensemblestep", "farfar2", "framestep", "interfacestep", "modelcheck", "vmd"})
+
+
+class LinkError(OSError):
+    """A plan file would be written through a symbolic link (or a Windows junction)."""
+
+
+def link_on_way(root: str, path: str) -> Optional[str]:
+    """The first symbolic link (or junction) among the folders between the plan folder ``root`` and ``path``
+    and ``path`` itself (None: none).  The plan folder itself may be a link: the user chose it."""
+    root_abs = os.path.abspath(root)
+    rel = os.path.relpath(os.path.abspath(path), root_abs)
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return None  # not under the plan folder (a caller's own path): nothing between to check
+    here = root_abs
+    for part in rel.split(os.sep):
+        here = os.path.join(here, part)
+        if os.path.islink(here) or (hasattr(os.path, "isjunction") and os.path.isjunction(here)):
+            return here
+    return None
+
+
+def check_no_link(root: Optional[str], path: str) -> None:
+    """Raise LinkError when writing ``path`` would follow a link inside the plan folder ``root``: a plan folder
+    unpacked from someone else's archive could point a step file or folder anywhere (MDATK-BUG-117)."""
+    link = link_on_way(root, path) if root else None
+    if link is not None:
+        raise LinkError(f"refusing to write through a symbolic link: {link}")
+
+
+def _write_text(path: str, text: str, executable: bool, root: Optional[str] = None) -> None:
+    """Write a plan file: never through a link inside the plan folder ``root`` (check_no_link), through a
+    temporary file of a fresh name created exclusively (a link planted under that name is not followed), moved
+    over ``path`` in one step (retried while Windows reports the file busy; no temporary file left behind)."""
+    import secrets
+
+    from ..projectfile import replace_file
+
+    check_no_link(root, path)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text if text.endswith("\n") else text + "\n")
-    if executable:
-        os.chmod(tmp, 0o755)
-    os.replace(tmp, path)
+    tmp = f"{path}.{secrets.token_hex(4)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text if text.endswith("\n") else text + "\n")
+        if executable:
+            os.chmod(tmp, 0o755)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+    replace_file(tmp, path)
 
 
 # ---------------------------------------------------------------------------

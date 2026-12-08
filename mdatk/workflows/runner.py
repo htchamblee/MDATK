@@ -175,9 +175,35 @@ class ScriptResult:
     message: str = ""  # why it failed (exit status, script missing, bash missing) or what it waits for
 
 
+def stale_steps(plan, node_ids: Optional[Sequence[str]] = None) -> Dict[str, str]:
+    """The steps of ``node_ids`` (all when None) whose scripts on disk are not the ones their settings write
+    now: node id -> why (MDATK-BUG-121).  A step whose main script is missing is not written yet; one whose
+    folder's ``MDATK_step.toml`` records other settings (:meth:`Plan.settings_digest`) was written with them.
+    Records of MDATK 0.1.4.1 and before have no fingerprint: those steps are taken as they are.  Steps that are
+    not run (errors, reading from a step with errors, using an earlier run's outputs) are not listed."""
+    from .manifest import read_identity
+
+    out: Dict[str, str] = {}
+    memo: Dict[str, str] = {}
+    for job in plan_jobs(plan, node_ids):
+        nid = job.node_id
+        if nid in out:
+            continue
+        step = plan.steps[nid]
+        if not os.path.isfile(job.path):
+            out[nid] = "its files are not written yet; write the plan first"
+            continue
+        record = read_identity(os.path.join(plan.root, step.ctx.folder)) if step.ctx.folder else None
+        written = (record or {}).get("settings")
+        if written and written != plan.settings_digest(nid, memo):
+            out[nid] = "its files on disk were written with other settings; write the plan first"
+    return out
+
+
 def plan_jobs(plan, node_ids: Optional[Sequence[str]] = None,
               include_separate: bool = False) -> List[ScriptJob]:
-    """The main scripts of the plan's steps, in plan order (written or not); with ``include_separate``
+    """The main scripts of the plan's steps, in plan order (written or not; not those of steps with errors or of
+    the steps reading from one, :meth:`Plan.blocked`); with ``include_separate``
     each step's scripts marked 'run separately' follow its main scripts, and then its main scripts once more
     (``ScriptJob.again``: the stages after the separate ones, the dry copies made at the end, the end of the
     'exit 0' waiting mode).  Steps that use the outputs of an earlier run (``PlanNode.adopted``) have no jobs:
@@ -200,10 +226,11 @@ def plan_jobs(plan, node_ids: Optional[Sequence[str]] = None,
         return seen
 
     chosen = [n for n in plan.order if node_ids is None or n in node_ids]
+    blocked = plan.blocked()  # reading from a step with errors (selected or not): not run (MDATK-BUG-120)
     jobs: List[ScriptJob] = []
     for nid in chosen:
         step = plan.steps[nid]
-        if step.tool is None or not step.tool.generates or not step.ok or step.adopted:
+        if step.tool is None or not step.tool.generates or not step.ok or step.adopted or nid in blocked:
             continue
         if not step.files:
             step.files = generate_step(step)

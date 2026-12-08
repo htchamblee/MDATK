@@ -700,6 +700,22 @@ REFERENCE_DATA = [
         ),
     },
     {
+        "key": 'beglov1994',
+        "text": 'Beglov D., Roux B. J. Chem. Phys. 1994, 100, 9050-9063. doi:10.1063/1.466711',
+        "bibtex": (
+            '@article{beglov1994,\n  author = {Beglov, D. and Roux, B.},\n  title = {{Finite representation '
+            'of an infinite bulk system: Solvent boundary potential for computer simulations}},\n  journal = '
+            '{The Journal of Chemical Physics},\n  year = {1994},\n  volume = {100},\n  number = {12},\n  '
+            'pages = {9050--9063},\n  doi = {10.1063/1.466711}\n}'
+        ),
+        "doi": '10.1063/1.466711',
+        "url": '',
+        "verified": (
+            'crossref:https://api.crossref.org/works/10.1063/1.466711; AmberTools 26 dat/leap/parm/'
+            'frcmod.ions_charmm22 header (authors, journal, volume, pages, year)'
+        ),
+    },
+    {
         "key": 'li2013',
         "text": (
             'Li P., Roberts B. P., Chakravorty D. K., Merz K. M. J. Chem. Theory Comput. 2013, 9, '
@@ -1942,6 +1958,12 @@ RESOURCE_DATA = [
         "name": 'Joung-Cheatham monovalent ions',
         "keys": ['joung2008'],
         "note": '',
+    },
+    {
+        "id": 'ions_charmm22',
+        "name": 'CHARMM22 ions (Na⁺, K⁺, Cl⁻, Mg²⁺) of TIP4P-D',
+        "keys": ['beglov1994'],
+        "note": 'leaprc.water.tip4pd loads frcmod.ions_charmm22 (AmberTools 26).',
     },
     {
         "id": 'ions_lm126',

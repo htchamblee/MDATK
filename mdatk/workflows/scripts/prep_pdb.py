@@ -5,7 +5,8 @@ nucleotides without a phosphate, a TER record between chains, and residue
 names it knows.  This keeps the first MODEL only, drops hydrogens, the
 phosphate atoms of every chain's first nucleotide and (optionally) waters and
 Rosetta's virtual residues, and writes TER records at chain changes and
-residue-number gaps.  A residue made of phosphate atoms alone (a chimera's
+residue-number gaps.  Of atoms in alternate locations the first location ("", A or 1) is kept,
+its column 17 blanked (tleap would read every location as one more atom).  A residue made of phosphate atoms alone (a chimera's
 PO2 bridge, a phosphate ion) is kept: tleap then names it instead of
 building the strands it joined as unconnected ones.  Ions (residues of a
 single metal or halide atom: MG, NA, K, CL ...) are kept and listed, or
@@ -17,7 +18,8 @@ from __future__ import annotations
 import sys
 
 PHOSPHATE = {"P", "OP1", "OP2", "OP3", "O1P", "O2P", "O3P"}
-WATERS = {"HOH", "WAT", "H2O", "TIP", "TIP3", "SOL", "DOD"}
+# every water name of mdatk.pdbtools' list (SPC, OPC, T3P ... were passed on as solute: MDATK-BUG-122)
+WATERS = {"HOH", "WAT", "H2O", "DOD", "SOL", "TIP", "TIP3", "TIP4", "TIP5", "T3P", "T4P", "T4E", "SPC", "OPC"}
 # Rosetta's virtual residues (VRT: the root of a density-scored fold tree, atoms ORIG / X / Y; XXX): tleap has
 # no unit for them, cannot type their atoms and fails to save the topology
 VIRTUAL = {"VRT", "XXX"}
@@ -33,7 +35,8 @@ ION_ELEMENTS = {"LI", "NA", "K", "RB", "CS", "MG", "CA", "SR", "BA", "MN", "FE",
                 "PB", "AG", "AU", "PT", "TL", "AL", "CR", "V", "F", "CL", "BR", "I", "BE", "LA", "LU", "EU", "GD",
                 "TB", "YB", "SM", "IR", "OS", "RU", "RH", "PD", "Y", "SN"}
 ION_NAMES = {"MG": "Mg2+", "NA": "Na+", "K": "K+", "CL": "Cl-", "CA": "Ca2+", "ZN": "Zn2+", "MN": "Mn2+",
-             "LI": "Li+", "RB": "Rb+", "CS": "Cs+", "SR": "Sr2+", "BA": "Ba2+", "F": "F-", "BR": "Br-", "I": "I-"}
+             "LI": "Li+", "RB": "Rb+", "CS": "Cs+", "SR": "Sr2+", "BA": "Ba2+", "F": "F-", "BR": "Br-", "I": "I-",
+             "HG": "Hg2+"}
 
 
 def is_hydrogen(line):
@@ -92,7 +95,8 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
     prev_num = None
     pending_ter = False
     first_residue = False
-    stats = {"atoms": 0, "hydrogens": 0, "phosphates": 0, "waters": 0, "chains": 0}
+    stats = {"atoms": 0, "hydrogens": 0, "phosphates": 0, "waters": 0, "chains": 0, "altlocs": 0}
+    located = set()  # (chain, residue, atom name) of the atoms with an alternate location already kept
     protonated = []  # (chain, residue) of the CH residues
     if drop_virtual:
         stats["virtual"] = 0
@@ -107,6 +111,13 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
         if rec not in ("ATOM  ", "HETATM"):
             continue
         line = line.ljust(54)
+        if line[16] != " ":  # an alternate location: the first one of the atom is kept (MDATK-BUG-122)
+            atom = (line[21:22], line[22:27], line[12:16].strip())
+            if atom in located:
+                stats["altlocs"] += 1
+                continue
+            located.add(atom)
+            line = line[:16] + " " + line[17:]
         resname = line[17:20].strip()
         if strip_water and resname.upper() in WATERS:
             stats["waters"] += 1
@@ -137,7 +148,7 @@ def prepare(lines, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, 
             first_residue = new_chain
             pending_ter = False
             prev_key, prev_chain, prev_num = key, chain, num
-        if strip_h and is_hydrogen(line):
+        if strip_h and not ion and is_hydrogen(line):  # an ion (HG: mercury) is no hydrogen
             stats["hydrogens"] += 1
             continue
         name = line[12:16].strip()
@@ -186,7 +197,8 @@ def main(argv, strip_h=True, strip_5p=True, gap_ter=True, strip_water=True, rena
     print(f"{argv[1]}: {stats['atoms']} atoms in {stats['chains']} chain(s); removed "
           f"{stats['hydrogens']} hydrogens, {stats['phosphates']} 5'-phosphate atoms, "
           f"{stats['waters']} water atoms"
-          + (f", {stats['virtual']} atoms of Rosetta virtual residues" if stats.get("virtual") else ""),
+          + (f", {stats['virtual']} atoms of Rosetta virtual residues" if stats.get("virtual") else "")
+          + (f", {stats['altlocs']} alternate-location atoms" if stats.get("altlocs") else ""),
           file=sys.stderr)
     if stats.get("ions_removed"):
         print(f"removed the ions of the input: {ion_summary(stats['ions_removed'])} (the build adds its own)",

@@ -75,6 +75,9 @@ _IDENTITY_DOCS = {
     "label": "The step's title as RNAdo shows it: number, title and folder tag.",
     "folder_tag": "The step's folder tag (\"\": none).",
     "stamp": "Time stamp in the names of the files written (\"\": a plan without time stamps).",
+    "settings": "Fingerprint of the settings the files were written with (the step's, its inputs', the steps' "
+                "it reads from): 'mdatk workflow run' refuses the step's scripts once the plan's settings "
+                "differ, until the plan is written again.",
 }
 
 
@@ -159,7 +162,7 @@ def identity_text(plan, node_id: str, when: Optional[_dt.datetime] = None) -> st
     data = {"format": IDENTITY_FORMAT, "mdatk_version": __version__, "written": when, "project": plan.project,
             "step": node.step, "folder": step.ctx.folder, "node": node.id, "tool": node.tool,
             "title": node.title, "label": step.label, "folder_tag": node_folder_tag(node),
-            "stamp": plan.stamp}
+            "stamp": plan.stamp, "settings": plan.settings_digest(node_id)}
     header = [f"This folder holds the files of step {one_line(step.label)} of plan {plan.project}, written by "
               f"{PROJECT_ABBREV} {__version__}.",
               "Step numbers change when a plan is renumbered, and a plan made again from scratch numbers its",
@@ -189,16 +192,12 @@ def would_write(plan) -> List[str]:
     return out
 
 
-def _write_record(path: str, text: str, errors: List[str]) -> bool:
-    """Write one record; on an error leave no ``.tmp`` file behind and add the error to ``errors``."""
+def _write_record(path: str, text: str, errors: List[str], root: str) -> bool:
+    """Write one record (no temporary file is left behind on an error); add an error to ``errors``."""
     try:
-        _write_text(path, text, False)
+        _write_text(path, text, False, root)
         return True
     except OSError as exc:
-        try:
-            os.remove(path + ".tmp")
-        except OSError:
-            pass
         errors.append(f"{path}: {exc.strerror or exc}")
         return False
 
@@ -217,12 +216,12 @@ def write_records(plan, written: Sequence[str],
         if step is None or step.ctx is None or not step.ctx.folder:
             continue  # without step folders the steps share the plan folder: MANIFEST tells them apart
         path = os.path.join(plan.root, step.ctx.folder, IDENTITY)
-        if _write_record(path, identity_text(plan, nid, when), errors):
+        if _write_record(path, identity_text(plan, nid, when), errors, plan.root):
             identity[nid] = path
     manifest = ""
     if not plan.standalone and os.path.isdir(plan.root):
         path = os.path.join(plan.root, MANIFEST)
-        if _write_record(path, manifest_text(plan, written), errors):  # the steps just written hold their files
+        if _write_record(path, manifest_text(plan, written), errors, plan.root):  # the steps just written hold their files
             manifest = path
     return manifest, identity, "; ".join(errors)
 
