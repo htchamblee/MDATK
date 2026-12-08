@@ -263,10 +263,17 @@ def _ligand_builds(tmp_path):
              "helix+search-path": {"extra_libs": "ligand_in_search_path.lib"},
              "pdb": {"extra_libs": "ligand.lib"}}
     out = {}
+    import shutil
+
     cwd = os.getcwd()
-    os.chdir(tmp_path)  # where the planner finds ligand.lib
+    os.chdir(tmp_path)  # (a3b572c found ligand.lib here; MDATK-BUG-135: now in the step folder, where tleap reads it)
     try:
         for case, settings in cases.items():
+            folder = tmp_path / case / "02_amber-build"
+            folder.mkdir(parents=True)
+            for name in ("ligand.lib", "ligand.frcmod"):
+                if (tmp_path / name).is_file():
+                    shutil.copy(tmp_path / name, folder / name)
             s = TOOLS["amber-build"].normalise(dict(settings, extra_frcmod="ligand.frcmod"))
             if case == "pdb":
                 nodes = [PlanNode(id="b", tool="amber-build", step=2, settings=s,
@@ -305,22 +312,27 @@ def _ligand_builds(tmp_path):
 # sugar geometry and the ions of a build by concentration; then its comment on the water molarity, 55.4 M as
 # OpenMM's Modeller uses; then mdatk.pdbtools reading residue numbers past 9999 as OpenMM, hybrid-36 and OpenMM's
 # water-box tiles write them); then MDATK-BUG-122: the PDB preparation keeps the first alternate location, removes
-# every water name of mdatk.pdbtools and keeps an Hg ion; the build scripts, leap / ParmEd inputs and messages are
-# those of a3b572c
-_LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "c34fff6d74b5", "parmed.in": "19a1cbd00ec2",
-                "pdbtools.py": "283e0b3e8cac", "prep.py": "b3b56839d640"}
+# every water name of mdatk.pdbtools and keeps an Hg ion; then MDATK-BUG-128: it says "no atoms left" when every
+# atom was removed and names an output it cannot write; and MDATK-BUG-127: the CP helper refuses a parm*.dat
+# without its five blocks with a message.  The build scripts (with the line MDATK-BUG-125 adds taken out by
+# tests/golden.py), leap / ParmEd inputs and messages are those of a3b572c
+_LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "cb08ba226e7b", "parmed.in": "19a1cbd00ec2",
+                "pdbtools.py": "283e0b3e8cac", "prep.py": "a6d8669b3fd1"}
+# 0.1.5: a D build declares no L-RNA atom types and writes no NBfix19 / 0BPh pairs for them (0.1.4.1 wrote LD LH LE
+# and their pairs into every build); the leap and ParmEd inputs differ from a3b572c's by exactly those removed
+# lines ('addAtomTypes { { "LD" ... } }', the '# L-RNA pairs' comment and 'changeLJPair @%HO / H5 / H4 @%LD ...')
 LIGAND_BUILDS_A3B572C = {
     "helix": dict(_LIGAND_SAME, **{":issues": "6a48b36ce705", "amber-build.sh": "6afa8ca98cf5",
-                                   "tleap.leap": "74b75b71fbec"}),
+                                   "tleap.leap": "26bb886808c5", "parmed.in": "643d420ca924"}),
     "helix+loadOff": dict(_LIGAND_SAME, **{":issues": "6a48b36ce705", "amber-build.sh": "6afa8ca98cf5",
-                                           "tleap.leap": "74b75b71fbec"}),
+                                           "tleap.leap": "26bb886808c5", "parmed.in": "643d420ca924"}),
     "helix+search-path": dict(_LIGAND_SAME, **{":issues": "6a48b36ce705", "amber-build.sh": "6afa8ca98cf5",
-                                               "tleap.leap": "5c62d9c662d1"}),
+                                               "tleap.leap": "2da102da6461", "parmed.in": "643d420ca924"}),
     "helix+two-pass": dict(_LIGAND_SAME, **{":issues": "8eb64693976a", "amber-build.sh": "d1c1a4672069",
-                                            "parmed-dry.in": "799b12365b85", "tleap-dry.leap": "611f4f7b8728",
-                                            "tleap.leap": "0f40eced67cc"}),
+                                            "parmed-dry.in": "a89a47c4257e", "tleap-dry.leap": "470ff99cb3be",
+                                            "tleap.leap": "8942c6f41923", "parmed.in": "643d420ca924"}),
     "pdb": dict(_LIGAND_SAME, **{":issues": "2b870372eedb", "amber-build.sh": "b8afaad5201c",
-                                 "tleap.leap": "74b75b71fbec"}),
+                                 "tleap.leap": "26bb886808c5", "parmed.in": "643d420ca924"}),
 }
 
 

@@ -9,14 +9,16 @@ run.  Defaults follow a working cryo-EM-guided protocol (50 000 cycles,
 
 from __future__ import annotations
 
+import contextlib
 import inspect
+import os
 import posixpath
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import PROJECT_ABBREV, __version__, ensemble, modelcheck, pdbtools
 from . import rna
-from .base import (PortValue, StepContext, Tool, env_section, extra_flags, fortran_float,
+from .base import (PortValue, StepContext, Tool, absolute_path, env_section, extra_flags, fortran_float,
                    require_file, script_header, shell_quote)
 from .budget import Resources
 from .naming import file_name
@@ -244,13 +246,32 @@ class FarfarTool(Tool):
                              "plan folder) and every SCORE term by name.")]
 
     # ------------------------------------------------------------ model
-    def model(self, s) -> Tuple[Optional[rna.RNAModel], List[Issue]]:
+    @staticmethod
+    def _own_file(path: str, ctx) -> str:
+        """Where rna_denovo finds a file named in the settings: an absolute path as it is, a relative one in the
+        step folder (the flags give it relative to there); "" when the planner cannot place it - never the folder
+        RNAdo or the command was started in (MDATK-BUG-135)."""
+        path = os.path.expanduser((path or "").strip())
+        if not path:
+            return ""
+        if os.path.isabs(path):
+            return path
+        root = getattr(ctx, "root", "") if ctx is not None else ""
+        return os.path.join(root, ctx.folder or "", path) if root else ""
+
+    def model(self, s, ctx=None) -> Tuple[Optional[rna.RNAModel], List[Issue]]:
         if not s["make_inputs"]:
             path = s["fasta_file"].strip()
             ss = s["secstruct_file"].strip()
-            try:
-                seq = open(path).read() if path else ""
-                db = open(ss).read() if ss else ""
+            try:  # a file the planner cannot place is unreadable: no model
+                seq_path = self._own_file(path, ctx) if path else ""
+                ss_path = self._own_file(ss, ctx) if ss else ""
+                if (path and not seq_path) or (ss and not ss_path):
+                    return None, []
+                with open(seq_path) if seq_path else contextlib.nullcontext(None) as fh:
+                    seq = fh.read() if fh else ""
+                with open(ss_path) if ss_path else contextlib.nullcontext(None) as fh:
+                    db = fh.read() if fh else ""
                 return rna.build_model(seq, db), []
             except (OSError, ValueError):
                 return None, []
@@ -263,7 +284,7 @@ class FarfarTool(Tool):
     def check(self, s, ctx):
         out: List[Issue] = []
         if s["make_inputs"]:
-            model, issues = self.model(s)
+            model, issues = self.model(s, ctx)
             out += issues
             if model is not None:
                 if not model.chains:
@@ -298,7 +319,7 @@ class FarfarTool(Tool):
             out.append(Issue("warning", "-input_res is set but no fixed-helix PDB (-s) is connected",
                              ("input_res", "input_res_mode")))
         if s["input_res_mode"] == "stems":
-            model, _ = self.model(s)
+            model, _ = self.model(s, ctx)
             if model is None or not model.pairs:
                 out.append(Issue("error", "'All helix residues' needs a secondary structure",
                                  ("input_res_mode",)))
@@ -328,10 +349,9 @@ class FarfarTool(Tool):
             return ctx.name(self.tag, "fasta"), ctx.name(self.tag, "secstruct")
         return s["fasta_file"].strip(), s["secstruct_file"].strip()
 
-    @staticmethod
-    def existing_fasta(s) -> str:
+    def existing_fasta(self, s, ctx=None) -> str:
         """The text of the existing FASTA file the step uses ('' when it writes its own, or cannot read it)."""
-        path = s["fasta_file"].strip()
+        path = self._own_file(s["fasta_file"], ctx)
         if s["make_inputs"] or not path:
             return ""
         try:
@@ -342,9 +362,9 @@ class FarfarTool(Tool):
 
     def output_values(self, s, ctx):
         fasta, ss = self._inputs(s, ctx)
-        model, _ = self.model(s)
+        model, _ = self.model(s, ctx)
         data = {"rna_model": model} if model is not None else {}
-        text = self.existing_fasta(s)
+        text = self.existing_fasta(s, ctx)
         if text:  # its chain:range tags number the decoys; the model numbers the chains on from 1
             data["fasta_text"] = text
         # the weight of the fit to the map while sampling (models drawn towards one placement in the map)
@@ -370,7 +390,7 @@ class FarfarTool(Tool):
         if not ctx.has("structure"):
             return ""
         if s["input_res_mode"] == "stems":
-            model, _ = self.model(s)
+            model, _ = self.model(s, ctx)
             return model.ranges([r for p in model.pairs for r in p]) if model is not None else ""
         return s["input_res"].strip()
 
@@ -388,7 +408,7 @@ class FarfarTool(Tool):
                              min(s["extract_parallel"], s["runs"]) if s["extract_decoys"] else 1))
 
     def describe(self, s):
-        model, _ = self.model(s)
+        model, _ = self.model(s)  # (an absolute file only: the box has no plan folder to place a relative one)
         size = f"{model.length} nt, " if model and model.chains else ""
         return f"{size}{s['runs']} runs × {s['nstruct']} models"
 
@@ -399,7 +419,7 @@ class FarfarTool(Tool):
     def _flags(self, s, ctx: StepContext, up: str) -> List[str]:
         """Flags shared by all runs; ``up`` is the path from a run folder to the step folder."""
         def rel(path: str) -> str:
-            if not path or path.startswith("/"):
+            if not path or absolute_path(path):  # a drive path too: no ../../D:/ (MDATK-BUG-138)
                 return path
             return posixpath.normpath(posixpath.join(up, path)) if up else path
 
@@ -435,7 +455,7 @@ class FarfarTool(Tool):
         if ctx.has("structure"):
             flags.append(f"-s {rel(ctx.inp('structure'))}")
             if s["input_res_mode"] == "stems":
-                model, _ = self.model(s)
+                model, _ = self.model(s, ctx)
                 if model is not None:
                     flags.append(f"-input_res {model.ranges([r for p in model.pairs for r in p])}")
             elif s["input_res"].strip():
@@ -461,7 +481,7 @@ class FarfarTool(Tool):
     # ------------------------------------------------------------ files
     def generate(self, s, ctx):
         files: List[GeneratedFile] = []
-        model, _ = self.model(s)
+        model, _ = self.model(s, ctx)
         name = (s["fasta_name"] or ctx.project).strip()
         if s["make_inputs"] and model is not None:
             files.append(GeneratedFile(ctx.name(self.tag, "fasta"), rna.fasta_text(model, name), "input",

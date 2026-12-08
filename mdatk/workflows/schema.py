@@ -15,6 +15,7 @@ section key.
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -88,6 +89,8 @@ class Option:
                 number = float(value)
             except (TypeError, ValueError):
                 raise ValueError(f"{self.key}: expected a number, got {value!r}") from None
+            if not math.isfinite(number):  # nan / inf / 1e400: no step can use them (MDATK-BUG-123)
+                raise ValueError(f"{self.key}: expected a finite number, got {value!r}")
             if self.kind == "int":
                 if number != int(number):
                     raise ValueError(f"{self.key}: expected an integer, got {value!r}")

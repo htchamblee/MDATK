@@ -32,7 +32,7 @@ from ..projectfile import logged  # noqa: E402
 from ..workflows import TOOLS, runstate, supersede, tools_by_category  # noqa: E402
 from ..workflows.budget import (ALL_CORES, MAX_GPUS_LISTED, Budget, Resources, auto_cores,  # noqa: E402
                                 detected_gpus)
-from ..workflows.naming import folder_tag_problem, new_stamp  # noqa: E402
+from ..workflows.naming import folder_tag_problem, new_stamp_after  # noqa: E402
 from ..workflows.plan import (TEMPLATES, Plan, add_node, analysis_inputs, apply_template,  # noqa: E402
                               connect, next_step, node_folder_tag, remove_node, step_title)
 from ..workflows.runner import plan_jobs, separate_scripts  # noqa: E402
@@ -1815,7 +1815,7 @@ class PlannerPanel(Gtk.Box):
             self.changed()
 
     def new_stamp(self) -> None:
-        self.workflow.stamp = new_stamp()
+        self.workflow.stamp = new_stamp_after(self.workflow.stamp)
         self.changed()
 
     def choose_folder(self) -> None:

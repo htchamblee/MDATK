@@ -42,6 +42,18 @@ def new_stamp(now: Optional[_dt.datetime] = None) -> str:
     return (now or _dt.datetime.now()).strftime(STAMP_FORMAT)
 
 
+def new_stamp_after(current: str, now: Optional[_dt.datetime] = None) -> str:
+    """A stamp other than ``current`` for *New stamp*: the stamp of now, or the minute after ``current`` when now's
+    is not later (a second click within the same minute, a clock set back), so files written before keep their
+    names (MDATK-BUG-136: the current stamp came back)."""
+    stamp = new_stamp(now)
+    try:
+        before = _dt.datetime.strptime(current or "", STAMP_FORMAT)
+    except ValueError:
+        return stamp
+    return stamp if stamp > current else (before + _dt.timedelta(minutes=1)).strftime(STAMP_FORMAT)
+
+
 def sanitize_project(name: str) -> str:
     name = _PROJECT_BAD.sub("-", (name or "").strip()).strip("-._")
     return name or "project"

@@ -12,13 +12,24 @@ import re
 import sys
 
 
+# the wwPDB CCD's N3-protonated cytidine (C+ of the structure builder's G·C+ Hoogsteen pairs), a nucleotide too
+# (mdatk.pdbtools.PROTONATED_C; tests/test_bugreport3_messages.py checks this function against
+# mdatk.pdbtools.parse_residue_name, the names MDATK reads as nucleotides)
+PROTONATED_C = "CH"
+
+
 def is_nucleic(resname):
-    core = resname.strip().upper().rstrip("0123456789")
+    name = resname.strip().upper()
+    if name.rstrip("0123456789") == PROTONATED_C:
+        return True
+    core = name
+    if len(core) > 1 and core[-1] in "35":  # terminal variants (A5, DG3, 0A5 ...): not the 0 of the CCD names
+        core = core[:-1]
     if core.endswith("N") and len(core) > 1:
         core = core[:-1]
-    if len(core) > 2 and core.startswith("LD"):  # L-DNA: LDA LDC LDG LDT (the units of MDATK's L-DNA library)
+    if len(core) > 2 and core[:2] in ("LD", "0D"):  # L-DNA: LDA ... (MDATK's library), 0DA ... (the CCD's)
         core = core[2:]
-    elif len(core) > 1 and core[0] in "RDL":
+    elif len(core) > 1 and core[0] in "RDL0":  # 0A 0C 0G 0U: the CCD's L-ribonucleotides
         core = core[1:]
     return core in ("A", "C", "G", "U", "T")
 

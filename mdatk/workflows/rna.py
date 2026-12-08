@@ -56,7 +56,10 @@ class RNAModel:
         return len(self.sequence)
 
     def base(self, resnum: int) -> str:
-        return self.sequence[resnum - 1]
+        seq = self.sequence
+        if not 1 <= resnum <= len(seq):  # 0 gave the last base, -1 the one before (MDATK-BUG-134)
+            raise ValueError(f"residue {resnum} is not in the sequence ({len(seq)} residues)")
+        return seq[resnum - 1]
 
     def pair_type(self, i: int, j: int) -> str:
         return self.base(i) + self.base(j)
@@ -95,6 +98,10 @@ def _runs(values: Sequence[int]) -> List[Tuple[int, int]]:
 
 
 _CHAIN_PREFIX = re.compile(r"^\s*([A-Za-z0-9])\s*:\s*(.*)$")
+
+
+# chain ids given in turn: A-Z, then a-z and 0-9 (a 63rd chain is refused)
+CHAIN_IDS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 
 def parse_sequence(text: str, first_chain: str = "A") -> List[Chain]:
@@ -145,19 +152,23 @@ def parse_sequence(text: str, first_chain: str = "A") -> List[Chain]:
                         pieces.append((None, tok))
     chains: List[Chain] = []
     used = set()
-    next_id = ord(first_chain.upper()) if first_chain else ord("A")
+    ids = CHAIN_IDS[CHAIN_IDS.index(first_chain.upper()):] if first_chain and first_chain.upper() in CHAIN_IDS \
+        else CHAIN_IDS
     start = 1
     for cid, seq in pieces:
-        seq = re.sub(r"[\s&+,]+", "", seq).upper().replace("T", "U")
+        seq = re.sub(r"[\s&+,]+", "", seq)
+        # ASCII upper case only: 'ß'.upper() is 'SS' and 'é' became 'É', so the message named another character
+        seq = "".join(c.upper() if "a" <= c <= "z" else c for c in seq).replace("T", "U")
         bad = sorted(set(seq) - set(BASES))
         if bad:
             raise ValueError(f"sequence contains characters other than A, C, G, U: {''.join(bad)}")
         if not seq:
             continue
         if cid is None:
-            while chr(next_id) in used:
-                next_id += 1
-            cid = chr(next_id)
+            free = [c for c in ids if c not in used]
+            if not free:  # past Z came '[' (MDATK-BUG-134)
+                raise ValueError(f"too many chains: at most {len(CHAIN_IDS)} (chain ids A-Z, a-z, 0-9)")
+            cid = free[0]
         if cid in used:
             raise ValueError(f"chain {cid} is defined twice")
         used.add(cid)
