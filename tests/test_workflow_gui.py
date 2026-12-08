@@ -555,6 +555,13 @@ def test_planner_check_previous_runs_adopt_and_run_selected(main, tmp_path):
     b, md = nodes["amber-build"], nodes["amber-md"]
     b.files["structure"] = str(tmp_path / "model.pdb")
     nodes["amber-restraints"].settings.update(sequence="GGGCAC GUGCCC", dotbracket="(((((( ))))))")
+    # the build's outputs below are placeholders, which the restraint step's topology check refuses: the MD
+    # step does without its DISANG file, or it would not run (it reads from a step with errors: MDATK-BUG-120)
+    wf = main.project.workflow
+    wf.edges = [e for e in wf.edges if not (e.target == md.id and e.source == nodes["amber-restraints"].id)]
+    md.settings = TOOLS["amber-md"].normalise(md.settings)
+    for st in md.settings["stages"]:
+        st["distres"] = False
     main.project.workflow.stamp = old
     pl.changed()
     for path in runstate.expected(pl.plan, b.id, old):  # the build has run

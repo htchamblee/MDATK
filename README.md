@@ -1196,7 +1196,8 @@ says so), the step its `MDATK_step.toml` names instead (`n4 'production model12'
 2026-11-07 21:21)`), `unknown (no MDATK_step.toml)` or `-`. Each step
 folder a write puts files into gets `MDATK_step.toml`, a commented TOML file with the step's node id,
 type, title, label, folder tag, number and folder, the plan's project name and time stamp, the MDATK
-version and the time of writing. It does not belong to the step's runs: it stays in the folder when a
+version, the time of writing and a fingerprint of the settings the files were written with (`settings`, which
+`workflow run` compares). It does not belong to the step's runs: it stays in the folder when a
 completed run moves aside, and the run's `manifest.toml` keeps what it said (`[written_by]`), so a tree
 written before the plan changed still says which step each folder and each moved run was. The stand-alone
 wizard (`workflow generate`) leaves `MANIFEST` alone, and a plan without step folders gets no
@@ -1340,7 +1341,11 @@ off: writing then replaces the scripts, and the next run the outputs, as before 
 line `workflow write` (also with `--run`) and `workflow generate` print the runs they moved on standard
 error and under `superseded` in their JSON (`deleted` true for a deleted run); `workflow write
 --delete-old-runs` deletes those runs instead of moving them; `workflow run` only runs scripts already
-written, so it moves nothing:
+written, so it moves nothing. It runs them only when they are the ones the plan's settings write now: a step
+whose settings (or those of a step it reads from) changed since its files were written, or whose files are
+not written yet, stops the run before anything starts ("write the plan first"; `--force` runs the scripts
+on disk anyway). Steps that read, directly or through others, from a step with errors are not run either,
+also when only they are selected, and the master script lists them as not run:
 
 ```bash
 mdatk workflow write -p plan.mdatk.toml --dry-run   # what would be written, and which runs would move
@@ -2609,6 +2614,7 @@ mdatk workflow write -p plan.mdatk.toml --step 03_amber-md_model12   # one step,
 mdatk workflow run -p plan.mdatk.toml [--step 3] [--parallel 2]  # run the written main scripts (logged)
 mdatk workflow run -p plan.mdatk.toml --cores 16 --gpus 2   # within 16 CPU cores and 2 GPUs
 mdatk workflow run -p plan.mdatk.toml --include-separate  # ... and the scripts marked 'run separately'
+mdatk workflow run -p plan.mdatk.toml --force    # ... even when the settings changed since the scripts were written
 mdatk workflow status -p plan.mdatk.toml [--adopt|--forget]  # earlier runs of the steps (see above)
 mdatk workflow manifest -p plan.mdatk.toml [--tree DIR]  # which step folder holds which step's files
 mdatk workflow manifest -p plan.mdatk.toml --table   # the MANIFEST a write of every step leaves

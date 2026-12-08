@@ -188,6 +188,8 @@ class Tool:
     inputs: List[Port] = []
     outputs: List[Port] = []
     path_settings: Tuple[str, ...] = ()  # settings that hold paths relative to the project file
+    # keys of an older MDATK that this step's normalise reads and replaces by today's: never kept as unknown
+    legacy_keys: Tuple[str, ...] = ()
 
     # ----------------------------------------------------------- schema
     def all_options(self) -> Iterator[Tuple[Section, Option]]:
@@ -258,6 +260,51 @@ class Tool:
         if unknown:
             log.warning("%s: ignoring unknown settings %s", self.name, ", ".join(unknown))
         return out
+
+    def stored_settings(self, settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """What a step keeps of its ``settings`` when they are opened for editing (the script wizard): every
+        option complete (:meth:`normalise`), but nothing lost that this version cannot judge (MDATK-BUG-116) -
+        keys it does not know (a later MDATK's), also in stage records, stay after the known ones, and a
+        value it refuses (a choice of a later MDATK, a hand-edited number) stays as it was: the planner warns
+        and uses the default, the file keeps it until the user changes that option.  Keys an older MDATK used
+        that :meth:`normalise` turns into today's (``legacy_keys``) are not kept: they would be read again."""
+        raw = dict(settings or {})
+        issues: List[Issue] = []
+        out = self.normalise(raw, issues)
+        repeat = {sec.key: sec for sec in self.sections if sec.repeat}
+        for key, value in raw.items():
+            if key not in out and key not in self.legacy_keys:
+                out[key] = copy.deepcopy(value)  # a later MDATK's option
+        for sec in repeat.values():
+            records = raw.get(sec.key)
+            if not isinstance(records, list) or not isinstance(out.get(sec.key), list):
+                continue
+            dicts = [rec for rec in records if isinstance(rec, dict)]
+            if len(dicts) != len(out[sec.key]):
+                continue
+            known = {o.key for o in sec.options}
+            for rec, clean in zip(dicts, out[sec.key]):
+                for key, value in rec.items():
+                    if key not in known:
+                        clean[key] = copy.deepcopy(value)
+        for issue in issues:
+            for key in issue.keys:
+                parts = key.split(".")
+                if len(parts) == 1 and parts[0] in raw and parts[0] not in repeat:
+                    out[parts[0]] = copy.deepcopy(raw[parts[0]])  # refused: kept as written
+                elif len(parts) == 3 and parts[0] in repeat and parts[1].isdigit() \
+                        and isinstance(raw.get(parts[0]), list) and isinstance(out.get(parts[0]), list):
+                    records, k = raw[parts[0]], int(parts[1])
+                    if k < len(records) and isinstance(records[k], dict) and parts[2] in records[k]:
+                        j = sum(isinstance(rec, dict) for rec in records[:k])  # its place among the kept records
+                        if j < len(out[parts[0]]):
+                            out[parts[0]][j][parts[2]] = copy.deepcopy(records[k][parts[2]])
+        return out
+
+    def unknown_settings(self, settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """The top-level keys of ``settings`` this version does not know (kept through *Defaults*)."""
+        known = set(self.defaults()) | set(self.legacy_keys)
+        return {k: copy.deepcopy(v) for k, v in (settings or {}).items() if k not in known}
 
     @staticmethod
     def _bad(issues, key, message):

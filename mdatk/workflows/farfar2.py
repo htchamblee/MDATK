@@ -701,6 +701,8 @@ class FarfarModelsTool(Tool):
     def describe(self, s):
         return (f"rna_cluster {s['radius']:g} Å, " if s["cluster"] else "by score, ") + f"top {s['n_models']}"
 
+    legacy_keys = ("filter_term", "filter_max")
+
     def normalise(self, settings, issues=None):
         # the single score filter of 0.0.12 development builds (filter_term <= filter_max) is a limit now
         settings = dict(settings or {})

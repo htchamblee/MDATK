@@ -1931,6 +1931,11 @@ class PlannerPanel(Gtk.Box):
             self.set_status(msg + "; MANIFEST / MDATK_step.toml not written (see the output)", error=True)
         if run:
             ok_ids = [n for n in (node_ids if node_ids is not None else plan.order) if n not in report.skipped]
+            blocked = plan.blocked()
+            for nid in ok_ids:  # plan_jobs leaves them out: they would read the broken step's old files
+                if nid in blocked:
+                    self.host.append_log(f"Planner: {plan.steps[nid].label}: not started (it "
+                                         f"{plan.blocked_note(nid, blocked[nid])})")
             jobs = plan_jobs(plan, ok_ids)
             if not jobs and report.kept:
                 self.set_status(msg + "; nothing else to run")

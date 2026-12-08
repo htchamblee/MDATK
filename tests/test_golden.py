@@ -81,6 +81,16 @@ INTENDED = [
     # L-DNA residues LDA LDC LDG LDT for nucleic acid too: an L-DNA strand got no restraints. Every name it
     # recognised before is recognised as before, so the restraints of RNA and D-DNA are unchanged
     (re.compile(r"(^|/)\d+_gromacs/[^/]*_posre_\d{8}-\d{4}\.py$"), None),
+    # 0.1.5 (MDATK-BUG-120): the master script lists a step that reads from a step with errors as not run instead
+    # of running it on what an earlier run left; the templates' dummy inputs give their first steps errors
+    (re.compile(r"_00_plan_\d{8}-\d{4}\.sh$"),
+     {"template:amber", "template:builder-amber", "template:farfar2-amber"}),
+    # 0.1.5 (MDATK-BUG-118): the TIP4P/2005 helper sets the charges whatever an atoms line's trailing white space,
+    # and refuses broken TIP4P-Ew boxes with messages (AmberTools' own box gives the same files as before)
+    (re.compile(r"(^|/)\d+_amber-build/[^/]*_tip4p2005_\d{8}-\d{4}\.py$"), None),
+    # 0.1.5 (MDATK-BUG-119): a TIP4P-D build cites the CHARMM22 ions leaprc.water.tip4pd loads (not the
+    # Joung-Cheatham / Li-Merz sets) and its check says so; the leap input is unchanged
+    (re.compile(r"_amber-build_\d{8}-\d{4}\.sh$|^:issues$"), {"tool:amber-build:water=tip4pd"}),
 ]
 
 

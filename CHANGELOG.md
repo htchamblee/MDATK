@@ -5,12 +5,47 @@ All releases of MDATK, newest first. The dates are those of the version commits.
 the step types of 0.0.7 write with the 0.0.7 output; the intended changes are listed in the test and in
 the notes below.
 
-- [0.1.4.1](#0141-2026-12-08) · [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
+- [0.1.5](#015-unreleased) · [0.1.4.1](#0141-2026-12-08) · [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
   [0.0.8](#008-2026-10-29) · [0.0.7](#007-2026-10-25) · [0.0.6](#006-2026-10-25) ·
   [0.0.5.1](#0051-2026-10-25) · [0.0.5](#005-2026-10-25) · [0.0.4.1](#0041-2026-10-22) ·
   [0.0.4](#004-2026-10-21) · [0.0.3d](#003d-2026-10-20) · [0.0.3c](#003c-2026-10-18) ·
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
+
+## 0.1.5 (unreleased)
+
+### Bug report on 0.1.4.1 (addendum 3), part 1: MDATK-BUG-116 to 122
+
+- **The script wizard keeps what this version does not know (116).** Opening a step no longer replaces its
+  settings with the normalised copy: keys of a later MDATK (also in stage records) stay after the known ones,
+  a value this version refuses (a later water model, a hand-edited number) stays as written (the planner
+  warns and plans with the default), only the option the user edits is stored, and *Defaults* keeps the
+  unknown keys. Keys of an older MDATK that a step reads into today's options (FARFAR2's single score
+  filter) are not kept twice.
+- **Plan writes never follow a symbolic link inside the plan folder (117).** A step whose file or folder is
+  a link is skipped ("refusing to write through a symbolic link: …", checked before its earlier run moves
+  aside); a link at the plan's master script, summary or submit script stops the write before anything is
+  written; temporary files get fresh names, created exclusively, and none is left behind. The plan folder
+  itself may be a link.
+- **TIP4P/2005 (118):** the charges are set whatever an atoms line's trailing white space (such a line kept
+  TIP4P-Ew's); a TIP4P-Ew box without an atoms table, with an empty line, a position line of two numbers or
+  a water whose M site cannot be placed gives a message instead of a traceback. AmberTools' own box gives
+  the same files as before.
+- **TIP4P-D cites its ions (119).** `leaprc.water.tip4pd` loads CHARMM22's Na⁺, K⁺, Cl⁻ and Mg²⁺
+  (`frcmod.ions_charmm22`, checked in AmberTools 26): TIP4P-D builds cite Beglov & Roux 1994 instead of the
+  Joung-Cheatham / Li-Merz sets, and the step's check says so.
+- **Steps reading from a step with errors are not run (120)** by the master script (`(not run: reads from …,
+  which has errors)`), `workflow run` with a selection that leaves the broken step out, the planner's *Write
+  & run* or the wizard (`Plan.blocked`).
+- **`workflow run` refuses scripts written with other settings (121).** Each write records a fingerprint of
+  the step's settings, hand-picked files, input paths and the fingerprints of the steps it reads from in its
+  `MDATK_step.toml` (`settings`); a run whose steps' settings changed since, or whose scripts are not written
+  yet, runs nothing ("write the plan first"; `--force` runs the scripts on disk). Files that appear on disk
+  (an earlier step's outputs) do not change a fingerprint; folders written by 0.1.4.1 and before have none
+  and run as before.
+- **The Amber build's PDB preparation (122)** keeps the first alternate location of an atom (column 17
+  blanked; tleap built both), removes every water name MDATK knows (SPC, OPC, T3P, TIP4 …, passed on as
+  solute) and keeps an Hg ion whose element column is blank (dropped as a hydrogen while reported as kept).
 
 ## 0.1.4.1 (2026-12-08)
 
