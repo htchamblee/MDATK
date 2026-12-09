@@ -348,6 +348,35 @@ def test_parameters_that_are_not_mirror_symmetric_are_refused(strands):
     assert H.check_mirror(system, pdb.topology, [dict(r, hand="D") for r in residues]) == 0
 
 
+def test_the_numeric_mirror_check_catches_what_names_and_scalars_cannot(strands, monkeypatch, capsys):
+    """MDATK-BUG-140: the parameter check trusts four amoeba2018 forces by name and cannot test generalized Kirkwood;
+    the numeric check at setup compares the energy of every force and the forces of the L chains and their mirror
+    image.  It passes on amoeba2018 (also with generalized Kirkwood) and stops a pi-torsion made odd under its own
+    name, which the parameter check lets through."""
+    pdb, _atoms, residues, _links = H.load_structure(strands["Lduplex"], strands["Lduplex"])
+    n, worst = H.mirror_energy_check(amoeba_cfg(), pdb.topology, pdb.positions, residues, None)
+    assert n == pdb.topology.getNumAtoms() and worst < 1e-10, worst
+    assert "mirror check (numeric):" in capsys.readouterr().out
+    n, worst = H.mirror_energy_check(amoeba_cfg(solvent="gk", induced_eps=1e-5), pdb.topology, pdb.positions,
+                                     residues, None)
+    assert worst < 1e-10 and "and generalized Kirkwood" in capsys.readouterr().out
+    real = H.amoeba_system
+
+    def odd_pi_torsion(cfg, topology):
+        ff, system = real(cfg, topology)
+        for force in system.getForces():
+            if H.amoeba_force_name(force) == "AmoebaPiTorsionForce":
+                assert "sin(phi)^2" in force.getEnergyFunction()
+                force.setEnergyFunction(force.getEnergyFunction().replace("sin(phi)^2", "sin(phi)", 1))
+        return ff, system
+
+    monkeypatch.setattr(H, "amoeba_system", odd_pi_torsion)
+    _ff, system = H.amoeba_system(amoeba_cfg(), pdb.topology)
+    assert H.mirror_problems(system, H.l_atoms(pdb.topology, residues)) == []  # the name is amoeba2018's
+    with pytest.raises(H.RunError, match=r"do not have the same energies by force.*AmoebaPiTorsionForce"):
+        H.mirror_energy_check(amoeba_cfg(), pdb.topology, pdb.positions, residues, None)
+
+
 def test_the_reference_check_compares_a_platform_with_the_cpu_reference(strands, capsys):
     """The setup's check on a GPU: the energies by force and the forces against OpenMM's Reference platform.
     Here the CPU platform stands in for the GPU: it agrees; a system that differs (one torsion changed, as wrong
@@ -383,6 +412,47 @@ def test_the_reference_check_compares_a_platform_with_the_cpu_reference(strands,
     with pytest.raises(H.RunError, match=r"differ from the Reference platform.s by more than 0.001") as err:
         H.reference_check(system, groups, context(wrong), xyz, box, 1e-3, None)
     assert "PeriodicTorsionForce" in str(err.value) and "forces" in str(err.value)
+
+
+def test_the_reference_check_warns_below_its_tolerance(strands, capsys):
+    """MDATK-BUG-141: below the stop (1e-3), the check warns when a group's energy differs by more than 1e-5 of it, the
+    root-mean-square force difference exceeds 1e-4 of the RMS force, or one atom's force differs by more than 1e-3 of
+    the RMS force (logged, never checked before); the total is compared with the Reference total itself."""
+    pdb, _atoms, _residues, _links = H.load_structure(strands["D"], strands["D"])
+    _ff, system = H.amoeba_system(amoeba_cfg(), pdb.topology)
+    groups = H.force_groups(system)
+    xyz = [tuple(10.0 * c for c in p) for p in pdb.positions.value_in_unit(unit.nanometer)]
+
+    def context(sys_):
+        ctx = openmm.Context(sys_, openmm.VerletIntegrator(0.001), openmm.Platform.getPlatformByName("CPU"))
+        ctx.setPositions(H._vec_nm(xyz))
+        return ctx
+
+    def copy():
+        return openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(system))
+
+    H.reference_check(system, groups, context(system), xyz, None, 1e-3, None)
+    out = capsys.readouterr().out
+    assert "WARNING" not in out and "reference check: passed (" in out
+    # one torsion 2 % off: its group's energy 8e-4 of it, inside the stop
+    wrong = copy()
+    torsions = next(f for f in wrong.getForces() if isinstance(f, openmm.PeriodicTorsionForce))
+    *atoms, n, phase, k = torsions.getTorsionParameters(0)
+    torsions.setTorsionParameters(0, *atoms, n, phase, k * 1.02)
+    H.reference_check(system, groups, context(wrong), xyz, None, 1e-3, None)
+    out = capsys.readouterr().out
+    assert "reference check: WARNING: PeriodicTorsionForce differs by" in out and "passed with 1 warning(s)" in out
+    # one atom's force 0.1 kcal/mol/A off and no energy changed: the worst atom and the RMS difference
+    wrong = copy()
+    pull = openmm.CustomExternalForce("k*(x-x0)")
+    pull.addGlobalParameter("k", 0.1 * 41.84)  # kJ/mol/nm
+    pull.addPerParticleParameter("x0")
+    pull.addParticle(7, [xyz[7][0] / 10.0])
+    wrong.addForce(pull)
+    H.reference_check(system, groups, context(wrong), xyz, None, 1e-3, None)
+    out = capsys.readouterr().out
+    assert "WARNING: one atom's force differs by 1.000e-01 kcal/mol/A" in out
+    assert "WARNING: the root-mean-square force difference is" in out
 
 
 def test_the_mirror_check_knows_the_force_names_of_openmm_8_3(strands):

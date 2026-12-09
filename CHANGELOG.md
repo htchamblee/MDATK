@@ -97,6 +97,32 @@ the notes below.
 - **ASCII-only checks (139):** RNAMake base pairs take ASCII digits only, SimRNA restraint keywords ASCII upper
   case (`ſlope` passed); a folder named as an existing file gets "file not found (yet)".
 
+### Bug report on 0.1.4.1 (addendum 3), part 3: MDATK-BUG-132, 140 to 142
+
+- **G·U wobble pairs of the structure builder (132).** Each wobble nucleotide gets three turns fitted to crystal G·U
+  pairs (in its base plane about C1', about its glycosidic bond, and the whole nucleotide about its P–P line, which
+  keeps both O3'–P links): G O6–U N3 2.78 Å (crystal 2.80 ± 0.08), G N1–U O2 2.89 Å (2.88 ± 0.08), U C6–O5′ 3.05 Å,
+  H6–O5′ 2.02 Å, U O4′–C1′–N1 104.5°. The in-plane turns alone left the U's H6 1.84 Å from its own O5′ (C6 2.87 Å,
+  O4′–C1′–N1 100.4°) wherever the pair was; MDATK's model check now finds no close contact in any neighbourhood
+  (both pair orientations, in the helix and at either end, every Watson–Crick neighbour, with and without a
+  5′-phosphate). G·T wobbles of B-DNA keep their in-plane turns.
+- **AMOEBA L-RNA mirror check (140).** Besides the parameter check, the setup checks it numerically: the chains with
+  L nucleotides, alone in vacuum (generalized Kirkwood with implicit solvent) on the Reference platform, give the
+  same energy for every force and mirrored forces at the structure and its mirror image (relative 1e-8). A force
+  whose form depends on the hand is caught whatever its name (the parameter check takes four amoeba2018 forms by
+  name), and generalized Kirkwood is tested (the parameter check could not fail there; its claim is gone).
+- **The GPU / CPU reference check (141)** compares the total with the Reference total (not with the sum of the
+  groups' sizes) and warns, below its 1e-3 stop, when a force's energy differs by more than 1e-5 of it, the
+  root-mean-square force difference by more than 1e-4 of the RMS force, or one atom's force by more than 1e-3 of the
+  RMS force (logged before, never checked).
+- **AMOEBA14 water against the paper (142).** The test's reference is now Laury et al. 2015's Table 1 as transcribed
+  from the paper (it was the prm's numbers again); every AMOEBA14 value of the embedded `water14.prm` lines equals it.
+  The conventions are checked against the paper too: Table 1's AMOEBA03 multipoles reproduce Table 2's AMOEBA03
+  dipole and quadrupole only as traceless Buckingham quadrupoles in e bohr² (the third OpenMM takes is its own
+  convention, as amoeba2018.xml's AMOEBA03 water shows), and the paper's functional form (eqs 2–5) is
+  amoeba2018.xml's global settings. (Table 2's AMOEBA14 column is not traceless, a misprint, and is not used.)
+
+
 ## 0.1.4.1 (2026-12-08)
 
 Packaging only; MDATK itself is the same as 0.1.4 (0.1.4 got no release files).

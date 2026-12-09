@@ -1076,11 +1076,21 @@ def group_energies(context, groups):
     return out
 
 
+# the warning tier of the reference check (MDATK-BUG-141): below the stop (``tol``, 1e-3 by default, which catches
+# broken kernels and drivers but lets a subtle error through: 1e-3 of a water box's electrostatic energy is hundreds
+# of kcal/mol, and one atom's force 5 kcal/mol/A off in 84,000 atoms moves the root-mean-square difference by 1e-3 of
+# a 20 kcal/mol/A RMS force), differences that a correct mixed-precision GPU should not show are reported
+REFERENCE_WARN = {"energy": 1e-5, "rms": 1e-4, "atom": 1e-3}
+
+
 def reference_check(system, groups, context, xyz, box, tol, log):
     """Compares the energy of every force group, the total and the forces of ``context`` (the run platform, e.g.
     the GPU) with those of OpenMM's Reference platform (the CPU, double precision) for the same system and
     coordinates; logs both and stops when they differ by more than ``tol`` (relative; at least 0.01 kcal/mol for
-    an energy; the forces: root-mean-square difference over root-mean-square force)."""
+    an energy, the total against the Reference total; the forces: root-mean-square difference over root-mean-square
+    force).  Below that, warns (REFERENCE_WARN) when a group's energy differs by more than 1e-5 of it, the RMS force
+    difference by more than 1e-4 of the RMS force, or the worst atom's force difference by more than 1e-3 of the
+    RMS force (MDATK-BUG-141: that atom was logged, never checked)."""
     mm, _app, unit = _openmm()
     np = _numpy()
     started = time.time()
@@ -1095,17 +1105,18 @@ def reference_check(system, groups, context, xyz, box, tol, log):
     name = context.getPlatform().getName()
     log_line(log, f"{TAG} reference check: {name} against Reference (CPU, double precision), relative tolerance "
                   f"{tol:g} (kcal/mol):")
-    bad = []
+    bad, warn = [], []
     for (label, e), (_label, r) in zip(run_e, ref_e):
         diff = e - r
         log_line(log, f"{TAG} check {label}: {name} {e:.4f}, Reference {r:.4f}, difference {diff:+.4f}")
         if not abs(diff) <= max(0.01, tol * abs(r)):
             bad.append(label)
+        elif not abs(diff) <= max(0.01, REFERENCE_WARN["energy"] * abs(r)):
+            warn.append(f"{label} differs by {abs(diff) / abs(r):.1e} of its energy")
     total_run, total_ref = sum(e for _l, e in run_e), sum(r for _l, r in ref_e)
-    scale = sum(abs(r) for _l, r in ref_e)
     log_line(log, f"{TAG} check total: {name} {total_run:.4f}, Reference {total_ref:.4f}, difference "
                   f"{total_run - total_ref:+.4f}")
-    if not abs(total_run - total_ref) <= max(0.01, tol * scale):
+    if not abs(total_run - total_ref) <= max(0.01, tol * abs(total_ref)):  # (not the groups' sum of sizes: 141)
         bad.append("total")
     rms_ref = float(np.sqrt((f_ref ** 2).sum(1).mean()))
     rms_diff = float(np.sqrt(((f_run - f_ref) ** 2).sum(1).mean()))
@@ -1115,11 +1126,21 @@ def reference_check(system, groups, context, xyz, box, tol, log):
                   f"root-mean-square force {rms_ref:.3f}), largest {worst:.3e}")
     if not (math.isfinite(rel) and rel <= tol):
         bad.append("forces")
+    else:
+        if rel > REFERENCE_WARN["rms"]:
+            warn.append(f"the root-mean-square force difference is {rel:.1e} of the root-mean-square force")
+        if rms_ref > 0 and worst > REFERENCE_WARN["atom"] * rms_ref:
+            warn.append(f"one atom's force differs by {worst:.3e} kcal/mol/A, {worst / rms_ref:.1e} of the "
+                        "root-mean-square force")
     if bad:
         raise RunError(f"the {name} platform's {', '.join(bad)} differ from the Reference platform's by more than "
                        f"{tol:g} (see the check lines of the setup log): OpenMM's {name} code may be wrong for "
                        "this system with this OpenMM version; try another OpenMM build, or precision double")
-    log_line(log, f"{TAG} reference check: passed ({time.time() - started:.0f} s)")
+    for text in warn:  # below the stop: reported, the run goes on
+        log_line(log, f"{TAG} reference check: WARNING: {text} (more than a correct {name} platform should give; "
+                      "the step stops above the tolerance)")
+    log_line(log, f"{TAG} reference check: passed" + (f" with {len(warn)} warning(s)" if warn else "")
+             + f" ({time.time() - started:.0f} s)")
 
 
 def hydrogen_masses(prmtop, system):
@@ -1760,10 +1781,12 @@ GROUP_LABELS = {G_VALENCE: "AMOEBA valence terms", G_VDW: "AmoebaVdwForce", G_MU
                 G_POSRES: "PositionalRestraints", G_DISTRES: "DistanceRestraints", G_WCA: "AmoebaWcaDispersionForce"}
 SLOW_GROUPS = (G_MULTIPOLE, G_VDW, G_WCA)
 BOHR_NM = 0.052917720859  # the Bohr radius OpenMM's Tinker conversion used for amoeba2018.xml (CODATA 2006)
-# AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): Tinker's
-# params/water14.prm (TinkerTools/tinker, release branch), the parameter lines as written there.  Its global
-# settings (bond / angle anharmonicity, BUFFERED-14-7 vdW with CUBIC-MEAN / HHG, radius type R-MIN, radius size
-# DIAMETER, the scale factors) are amoebabio18's, so only the water's own parameters change (set_water)
+# AMOEBA14 water (Laury, Wang, Pande, Head-Gordon and Ponder, J. Phys. Chem. B 2015, 119, 9423): the published
+# parameters of the paper's Table 1, in the format of Tinker's params/water14.prm (TinkerTools/tinker, release branch),
+# whose lines these are.  tests/test_openmm_amoeba.py checks every number against Table 1 as transcribed from the
+# paper, the units and the quadrupole convention (traceless Buckingham, e bohr^2) against its Table 2, and the
+# functional form of its eqs 2-5 against amoeba2018.xml's global settings (bond / angle anharmonicity, BUFFERED-14-7
+# vdW, radius type R-MIN, radius size DIAMETER: amoebabio18's), so only the water's own parameters change (set_water)
 WATER14_PRM = """\
 atom          1    1    O     "AMOEBA Water O"               8    15.995    2
 atom          2    2    H     "AMOEBA Water H"               1     1.008    1
@@ -1954,17 +1977,15 @@ def _even_phase(phase):
 
 
 def mirror_problems(system, atoms):
-    """Why the energy of the ``atoms``' terms in ``system`` could change when they are mirrored ([] when it
-    cannot): a multipole with a chirality (y-axis) atom or y components (the dipole's y, the quadrupole's xy and
+    """Why the energy of the ``atoms``' terms in ``system`` could change when they are mirrored ([] when nothing here
+    says so): a multipole with a chirality (y-axis) atom or y components (the dipole's y, the quadrupole's xy and
     yz change sign in a mirrored local frame), a torsion (also a stretch- or angle-torsion term) with a phase
     other than 0 or 180 degrees, a torsion-torsion grid term, or a force of a kind not known here.  Bonds, angles,
-    Urey-Bradley, in-plane and out-of-plane bending, pi-torsions (sin^2), stretch-bend and van der Waals terms
-    depend on distances and angles only.  So do the implicit-solvent terms of amoeba2018_gk.xml: generalized
-    Kirkwood gives every atom scalars only (charge, radius, descreening scale, descreening radius, neck factor) and
-    its energy comes from the Born radii (distances) and the multipoles and induced dipoles in the global frame,
-    whose mirror images the multipole check above guarantees; the WCA dispersion and the cavity term take radii and
-    well depths (scalars) and distances.  A mirrored structure therefore has the same generalized Kirkwood energy and
-    mirrored forces (tests/test_openmm_amoeba_run.py checks it)."""
+    Urey-Bradley and van der Waals terms depend on distances and angles only; in-plane and out-of-plane bending,
+    pi-torsions (sin^2) and stretch-bend are taken by their names (EVEN_COMPOUND: amoeba2018's forms), and the
+    implicit-solvent forces of amoeba2018_gk.xml take scalars per atom.  What a name or a scalar cannot show - a
+    force-field file that changed one of those forms under the same name - the numeric check at setup does
+    (mirror_energy_check: the structure and its mirror image, energies by force and forces; MDATK-BUG-140)."""
     mm, _app, _unit = _openmm()
     atoms = set(atoms)
     out = []
@@ -1979,11 +2000,8 @@ def mirror_problems(system, atoms):
     for force in system.getForces():
         kind, name = type(force).__name__, force.getName()
         if isinstance(force, mm.AmoebaGeneralizedKirkwoodForce):
-            # the per-particle parameters must be scalars (a vector or tensor would carry a frame and a hand)
-            bad = [k for k in sorted(atoms)[:1] if any(isinstance(_value(x), (list, tuple))
-                                                       for x in force.getParticleParameters(k))]
-            if bad:
-                out.append("generalized Kirkwood parameters that are not scalars")
+            # its per-particle parameters are scalars by OpenMM's API, so nothing here can test it: the numeric
+            # check (mirror_energy_check) does (MDATK-BUG-140)
             continue
         if isinstance(force, symmetric) or "Barostat" in kind:
             continue
@@ -2363,6 +2381,70 @@ def check_mirror(system, topology, residues):
     return sum(1 for info in residues if info["nucleotide"] and info["hand"] == "L")
 
 
+MIRROR_TOL = 1e-8  # relative: energies by force, and forces against the largest force (MDATK-BUG-140)
+
+
+def mirror_energy_check(cfg, topology, positions, residues, log=None):
+    """The numeric half of the mirror check (MDATK-BUG-140): the chains that hold L nucleotides, built alone in vacuum
+    (generalized Kirkwood with the step's implicit solvent) with the step's force field on the Reference platform,
+    give the same energy for every force, and mirrored forces, at the structure and at its mirror image (x -> -x).
+    That holds whatever a force is named or computes, where the parameter check (mirror_problems) trusts some forces
+    by name and cannot test the scalars of generalized Kirkwood.  Raises RunError naming what differs; returns
+    (atoms checked, largest relative difference)."""
+    mm, app, unit = _openmm()
+    import numpy as np
+
+    rs = list(topology.residues())
+    chains = {rs[k].chain.index for k, info in enumerate(residues)
+              if info["nucleotide"] and info["hand"] == "L" and k < len(rs)}
+    if not chains:
+        return 0, 0.0
+    modeller = app.Modeller(topology, positions)
+    modeller.delete([r for r in modeller.topology.residues() if r.chain.index not in chains])
+    sub = modeller.topology
+    sub.setPeriodicBoxVectors(None)
+    a = cfg["amoeba"]  # (the step's polarisation: the structure and its mirror image take the same iterations)
+    _ff, system = amoeba_system(cfg, sub)
+    names = []
+    for k, force in enumerate(system.getForces()):
+        force.setForceGroup(k % 32)
+        names.append(amoeba_force_name(force) or type(force).__name__)
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    xyz = np.array(modeller.positions.value_in_unit(unit.nanometer))
+    flip = np.array([-1.0, 1.0, 1.0])
+
+    def evaluate(coords):
+        ctx.setPositions(coords)
+        energies = [ctx.getState(getEnergy=True, groups={k}).getPotentialEnergy().value_in_unit(
+            unit.kilojoule_per_mole) for k in range(min(len(names), 32))]
+        forces = ctx.getState(getForces=True).getForces(asNumpy=True).value_in_unit(
+            unit.kilojoule_per_mole / unit.nanometer)
+        return energies, np.array(forces)
+
+    e1, f1 = evaluate(xyz)
+    e2, f2 = evaluate(xyz * flip)
+    worst, bad = 0.0, []
+    for name, x, y in zip(names, e1, e2):
+        rel = abs(x - y) / max(1.0, abs(x))
+        worst = max(worst, rel)
+        if rel > MIRROR_TOL:
+            bad.append(f"{name} {x:.6f} / {y:.6f} kJ/mol")
+    scale = max(1.0, float(np.abs(f1).max()))
+    frel = float(np.abs(f2 - f1 * flip).max()) / scale
+    worst = max(worst, frel)
+    if frel > MIRROR_TOL:
+        bad.append(f"forces (largest difference {frel:.2e} of the largest force)")
+    if bad:
+        raise RunError("the L nucleotides take the parameters of the D templates, but their structure and its mirror "
+                       "image do not have the same energies by force and mirrored forces (the parameters depend on "
+                       "the hand): " + "; ".join(bad) + ". L residues are refused with this parameter set")
+    log_line(log, f"{TAG} mirror check (numeric): {sub.getNumAtoms()} atoms of the chains with L nucleotides, in "
+                  f"vacuum{' and generalized Kirkwood' if gk_solvent(a) else ''}: the structure and its mirror image "
+                  f"have the same energy for each of the {len(names)} forces and mirrored forces (largest relative "
+                  f"difference {worst:.1e})")
+    return sub.getNumAtoms(), worst
+
+
 def amoeba_groups(system, slow_together=False):
     """Force groups of an AMOEBA system (valence 0, van der Waals 1, multipoles 2, restraints 3 / 4, the WCA
     dispersion of generalized Kirkwood 5; generalized Kirkwood itself goes with the multipoles, whose kernel
@@ -2568,8 +2650,8 @@ def _setup(cfg, a, log):
     n_l = check_mirror(system, topology, residues)
     if n_l:
         log_line(log, f"{TAG} mirror check: passed for {n_l} L nucleotides (no chirality atoms or y components in "
-                      "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms"
-                      + ("; generalized Kirkwood and WCA dispersion take scalars per atom" if gk else "") + ")")
+                      "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms)")
+        mirror_energy_check(cfg, pdb.topology, pdb.positions, residues, log)
     charge = 0.0
     for force in system.getForces():
         if isinstance(force, mm.AmoebaMultipoleForce):

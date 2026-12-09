@@ -404,10 +404,12 @@ def _wobble_fit(na, contacts=False):
 
 
 def test_g_t_wobble_turns_are_derived_as_the_g_u_turns():
-    # the least squares of WOBBLE_TURN, kept outside the clash distance, reproduces it; on the crystal-derived
-    # A-form unit (MDATK-BUG-115) the fit on its own turns the U's C6 onto its own O5' (on the Arnott fiber it did not)
+    # the least squares of 0.1.4.1's G·U in-plane turns (-11.8 / 8.7), kept outside the clash distance, reproduces
+    # them; on the crystal-derived A-form unit (MDATK-BUG-115) the fit on its own turns the U's C6 onto its own O5'
+    # (on the Arnott fiber it did not).  The A-form builds use the three turns fitted to crystal G·U pairs since 0.1.5
+    # (WOBBLE_TURNS, MDATK-BUG-132: in-plane turns alone left the U's H6 against its own O5'); the B-form keeps this fit
     turns, hb, worst = _wobble_fit("rna", contacts=True)
-    assert turns.tolist() == [B.WOBBLE_TURN["G"], B.WOBBLE_TURN["U"]] and worst < -0.04
+    assert turns.tolist() == [-11.8, 8.7] and worst < -0.04
     assert hb == pytest.approx([2.82, 2.94], abs=0.01) and _wobble_fit("rna")[2] > 0
     # on the B-form the same fit turns the T onto its own sugar and its 5' neighbour
     turns, hb, worst = _wobble_fit("dna")
