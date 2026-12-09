@@ -444,8 +444,10 @@ def test_an_l_strand_in_generalized_kirkwood_runs_every_stage_kind(tmp_path, str
     assert "amoeba2018.xml + amoeba2018_gk.xml (generalized Kirkwood implicit solvent" in setup
     assert "box: none (generalized Kirkwood implicit solvent, no cutoff)" in setup
     assert ("mirror check: passed for 2 L nucleotides (no chirality atoms or y components in their multipoles, "
-            "torsion phases 0 / 180 degrees, no torsion-torsion terms; generalized Kirkwood and WCA dispersion take "
-            "scalars per atom)") in setup
+            "torsion phases 0 / 180 degrees, no torsion-torsion terms)") in setup
+    # generalized Kirkwood is checked numerically (MDATK-BUG-140: the parameter check could not test it)
+    assert "mirror check (numeric): " in setup and "in vacuum and generalized Kirkwood: the structure and its mirror " \
+        "image have the same energy for each of the" in setup
     assert "energy AmoebaMultipoleForce + AmoebaGeneralizedKirkwoodForce:" in setup and "solvated" not in setup
     for tag in ("min1", "heat", "prod-001", "prod-002"):
         text = log_of(folder, tag)
