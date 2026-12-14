@@ -609,6 +609,25 @@ def cmd_ensemble(args) -> int:
     return code
 
 
+def cmd_mirror_compare(args) -> int:
+    """'mdatk mirror-compare' (mdatk.mirrorcompare)."""
+    from . import mirrorcompare
+    from .projectfile import logged
+    with logged(_project_file(args), "mirror-compare", "D against mapped L (sign rules)") as entry:
+        entry.command = " ".join(sys.argv[1:]) if sys.argv[1:2] == ["mirror-compare"] else ""
+        try:
+            code, result = mirrorcompare.run(args)
+        except mirrorcompare.MirrorCompareError as exc:
+            entry.status, entry.summary = "failed", str(exc)
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        entry.files = list(result["files"])
+        entry.summary = str(result["summary"])
+        if code:
+            entry.status = "failed"
+    return code
+
+
 def cmd_map(args) -> int:
     """'mdatk map score' (mdatk.mapscore)."""
     from . import mapscore
@@ -1471,6 +1490,13 @@ def build_parser() -> argparse.ArgumentParser:
     for c in ensemble_commands(esub):
         c.set_defaults(func=cmd_ensemble)
     p.set_defaults(func=lambda a, _p=p: (_p.print_help(), 2)[1])
+
+    from .mirrorcompare import add_arguments as mirror_compare_arguments
+    p = sub.add_parser("mirror-compare", help="the same nucleic acid simulated as D and as L: torsions of the L runs "
+                                              "mapped onto D (sign rules), compared within the replica scatter")
+    mirror_compare_arguments(p)
+    p.add_argument("--project", "-p", "--params", dest="params", help="project file whose step log records the run")
+    p.set_defaults(func=cmd_mirror_compare)
 
     from .mapscore import add_commands as map_commands
     p = sub.add_parser("map", help="map-model scores per residue (MDATK correlation or ChimeraX Q-score) and "

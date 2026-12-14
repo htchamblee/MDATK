@@ -123,7 +123,7 @@ def test_an_l_strand_runs_every_stage_kind_and_keeps_its_names_and_hands(tmp_pat
               md("heat", tempi=0.0, temp0=300.0, ramp=True, ramp_steps=4),
               md("eq", ensemble="npt", posres=True, posres_wt=1.0, mcbarint=2, tempi=0.0),
               md("prod", ensemble="npt", production=True, segments=2, mcbarint=2)]
-    plan, folder = write_plan(tmp_path, {"structure": strands["L"]}, stages)
+    plan, folder = write_plan(tmp_path, {"structure": strands["L"]}, stages, mirror_system=True)
     main = folder / f"amo_02_openmm-md_{STAMP}.sh"
     first = bash(main)
     assert first.returncode == WAITING_STATUS, first.stdout[-3000:] + first.stderr[-3000:]
@@ -132,6 +132,8 @@ def test_an_l_strand_runs_every_stage_kind_and_keeps_its_names_and_hands(tmp_pat
     setup = open(name(folder, "setup", "out")).read()
     assert "nucleotides 2 (0 D, 2 L)" in setup and "solvated: octahedron box, 5 A from the solute" in setup
     assert "mirror check: passed for 2 L nucleotides" in setup and "net charge: +0.0000 e" in setup
+    assert "mirror check (whole system):" in setup and "reflected x -> -x with the box" in setup
+    assert "AmoebaVdwForce, a function of distances only, differs by" in setup
     assert "MDATK-OpenMM energy AmoebaMultipoleForce:" in setup and setup.rstrip().endswith(H.FINISHED)
     for tag in ("min1", "heat", "eq", "prod-001", "prod-002"):
         text = log_of(folder, tag)
@@ -375,6 +377,35 @@ def test_the_numeric_mirror_check_catches_what_names_and_scalars_cannot(strands,
     assert H.mirror_problems(system, H.l_atoms(pdb.topology, residues)) == []  # the name is amoeba2018's
     with pytest.raises(H.RunError, match=r"do not have the same energies by force.*AmoebaPiTorsionForce"):
         H.mirror_energy_check(amoeba_cfg(), pdb.topology, pdb.positions, residues, None)
+
+
+@pytest.mark.parametrize("shape", ["cube", "octahedron"])
+def test_the_whole_system_mirror_check(strands, monkeypatch, capsys, shape):
+    """'Mirror check of the whole system': the solvated L duplex reflected x -> -x with its box has the same energy
+    for every force (PME multipoles, polarisation through the water) and mirrored forces, in a cube and in a
+    truncated octahedron; the van der Waals energy is logged apart; a pi-torsion made odd stops it (and the system
+    itself is not changed)."""
+    pdb, _atoms, _residues, _links = H.load_structure(strands["Lduplex"], strands["Lduplex"])
+    m = app.Modeller(pdb.topology, pdb.positions)
+    H.add_solvent(m, app.ForceField(H.AMOEBA_FORCEFIELD), dict(model="tip3p", padding=1.0 * unit.nanometer,
+                                                                 boxShape=shape), None)
+    cfg = amoeba_cfg()
+    cfg["amoeba"].update(vdw_cutoff=8.0)
+    _ff, system = H.amoeba_system(cfg, m.topology)
+    groups = [f.getForceGroup() for f in system.getForces()]
+    xyz = [tuple(10.0 * c for c in p) for p in m.positions.value_in_unit(unit.nanometer)]
+    box = H.lengths_angles([tuple(10.0 * c for c in v) for v in
+                            m.topology.getPeriodicBoxVectors().value_in_unit(unit.nanometer)])
+    worst = H.system_mirror_check(system, xyz, box, None)
+    assert worst < 1e-9, worst
+    out = capsys.readouterr().out
+    assert "mirror check (whole system):" in out and "AmoebaVdwForce, a function of distances only" in out
+    assert [f.getForceGroup() for f in system.getForces()] == groups  # (it works on a copy)
+    for force in system.getForces():
+        if H.amoeba_force_name(force) == "AmoebaPiTorsionForce":
+            force.setEnergyFunction(force.getEnergyFunction().replace("sin(phi)^2", "sin(phi)", 1))
+    with pytest.raises(H.RunError, match=r"whole system and its mirror image \(x -> -x.*AmoebaPiTorsionForce"):
+        H.system_mirror_check(system, xyz, box, None)
 
 
 def test_the_reference_check_compares_a_platform_with_the_cpu_reference(strands, capsys):

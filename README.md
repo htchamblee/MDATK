@@ -2035,6 +2035,20 @@ in `…_setup_….out`:
   polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
   kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
   assignment) after minimisation and MD.
+
+  <a id="mirror-check-system"></a>*Mirror check of the whole system* (off by default; explicit solvent) adds the
+  check of the solvated system the run uses: PME multipoles, polarisation through water and ions, the periodic
+  box. The setup reflects every atom x → −x and the box with it (a stays along x, b and c get their x components
+  negated, which is still OpenMM's reduced form). It stops unless every force that can tell hands apart has the
+  same energy and mirrored forces, to 1e-8 relative on the Reference platform. That takes about a minute per
+  10,000 atoms. A 19,896-atom L duplex in a truncated octahedron agreed to 9.2e-12 (forces 3e-15).
+
+  The van der Waals energy is logged but left out of the verdict. It is a function of distances only, so it
+  cannot tell hands apart, and OpenMM's AMOEBA van der Waals (8.6.1, Reference and CPU) is not exact in a small
+  triclinic box. In a 1,300-atom truncated octahedron with an 8 Å cutoff (9.2 Å half width), the original,
+  inverted and reflected systems differ from the 2 × 2 × 2 supercell's energy per cell by 0.015, 0.11 and
+  0.027 kJ/mol out of 10,006 (about 1e-5). The three supercells agree to 1e-10. With MDATK's defaults (13 Å
+  padding, 12 Å cutoff) the box is far larger than that.
 - **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
   the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
   OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a
@@ -2751,6 +2765,30 @@ of the atoms, so the model stays in place; a space group then becomes P 1.
 
 Every mirrored sugar is measured again and must have the other hand. The planner's *PDB hygiene* step does
 the same with *Mirror image* ([below](#pdb-hygiene-for-the-next-step)).
+
+<a id="mirror-compare"></a>`mdatk mirror-compare` compares the same nucleic acid simulated as D and as L. A
+force field that treats both hands alike gives an L ensemble that is the mirror image of the D one. The L runs
+are mapped onto D by the sign rules of Bao, Xu & Huang (J. Chem. Theory Comput. 2026): every torsion negated,
+so the pseudorotation phase comes out as P + 180°. Then α, β, γ, δ, ε, ζ, χ and P are compared with D.
+
+- **Verdict:** for each torsion, pooled over the nucleotides, the Jensen–Shannon divergence between D and mapped
+  L (base 2, 10° bins) must be no larger than the largest divergence between two replicas of one hand.
+- **Report:** the divergences, the circular means, and the C3′-endo / C2′-endo fractions.
+- **Hands:** every residue's hand is measured at C4′, and a residue of the other hand than its run is named.
+- **Replicas:** each `-d` / `-l` value is a list of trajectories (commas or new lines, as a custom script step's
+  `$MDATK_IN_…` variables hold them). Its files are grouped by folder: one folder is one replica, and the
+  segments of a production run are joined in the order given.
+- **Topology:** `--d-top` / `--l-top`, else the OpenMM AMOEBA step's `*_system_*.pdb` next to each trajectory,
+  else the folder's one Amber topology.
+- **Backbone links:** residues are linked through α, ε and ζ only where O3′ and the next P are bonded, so
+  strands numbered on without chain ids are not joined.
+- **Exit status:** 0 when every torsion is within the scatter, 1 otherwise. Needs MDAnalysis.
+
+```bash
+mdatk mirror-compare -d "D-rep*/*_prod_*.dcd" -l L-rep1/a.dcd,L-rep1/b.dcd -l L-rep2/a.dcd \
+    --start 100 -o mirror_compare.txt --table mirror_compare.csv   # patterns are expanded, sorted
+mdatk mirror-compare -d "$MDATK_IN_D_TRAJ" -l "$MDATK_IN_L_TRAJ" -o report.txt   # in a custom script step
+```
 
 Add `-p project.mdatk.toml` to record the clean-up in the project's step log. The same module is
 copied into Amber build steps, so generated scripts need only `python3`.
@@ -3955,6 +3993,8 @@ mdatk workflow generate user-script -i NAME=PATH --set source=file --set script_
     --set 'outputs=[...]' --set 'arguments=...'      a custom script step (see Custom scripts)
 mdatk workflow restraints --top PARM7 --sequence SEQ --dotbracket DB [--wobble] -o OUT.dist
 mdatk pdb check|clean|to-lrna|mirror|annotate|qc   (see PDB clean-up and Model checks)
+mdatk mirror-compare -d TRAJS [-d ...] -l TRAJS [-l ...] [--d-top F] [--l-top F] [--start N] [--step N]
+    [-o REPORT] [--table CSV]   D runs against mapped L runs (see Mirror images)
 mdatk pdb check|clean|to-lrna|mirror|annotate|interface   (see PDB clean-up, Decoy interfaces)
 mdatk decoys census|clusters|support   interfaces of an ensemble of models (see Decoy interfaces)
 mdatk build helix|chimera|mutate|fit   (see Structure builder, D/L chimeras)
