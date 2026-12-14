@@ -1527,6 +1527,39 @@ sander give a D-DNA duplex and its mirror image the same energy term by term. At
 torsions across the link take the types of the residue that owns each oxygen (ζ through the D residue's
 O3′ keeps the D phase), as the L-RNA library does.
 
+<a id="mirror-benchmark"></a>**An independent benchmark.** Bao, Xu & Huang, "Into the Mirror: Assessing Force Field
+Compatibility across Nucleic Acid Chirality", J. Chem. Theory Comput. 2026, doi:10.1021/acs.jctc.6c01864 (with
+its Supporting Information and the data on Zenodo, doi:10.5281/zenodo.22313716), tested mirror-image nucleic acids
+with CHARMM36, OL3, OL3_L (Dudek & Trylska's L-RNA set, with mirrored phases), OL21 and OL24.
+
+- **Energy.** Its Table S2 lists the torsion terms whose phase is not 0° or 180°, those that give an L molecule
+  another energy than its D mirror image:
+  - CHARMM36: β only;
+  - OL3: α, γ, χ;
+  - OL21: α, β, γ, ε, ζ, χ;
+  - OL24: OL21's and δ, τ1.
+
+  For 2–4 bp, the mirror-image energy is off by up to 0.2 (CHARMM36, RNA), 3.8 (OL3), 1.4 (OL21) and 29.5
+  kcal/mol (OL24) (Tables S3, S4). Negating those phases, as OL3_L does and as the paper did by hand for OL24,
+  restores the D energy exactly. MDATK's twin types cover every term of Table S2 for the force fields it builds:
+  - L-RNA: α, γ through O5′, χ through O4′.
+  - L-DNA: β, γ through O5′; ε, ζ, δ through O3′; χ and τ1 through O4′.
+- **L-RNA.** For an L-RNA duplex, OL3 and OL3_L sample the same ensemble, close to the experimental survey: the
+  mirrored phases barely change RNA structure. MDATK's generated L-RNA library is OL3_L applied to the force field
+  in use.
+- **L-DNA.** The paper's L-DNA was simulated with the unflipped OL21 and OL24 (mirrored OL24 only as a
+  single-point check). Their broader, multimodal torsion distributions and OL24's A- and Z-DNA problems were
+  obtained with that setup, and the paper links them to those terms. MDATK's mirrored L-DNA instead behaves
+  exactly as the same force field does for D-DNA: equivalent, and as accurate as the force field is for D-DNA.
+  The paper did not simulate that combination.
+- **D/L junctions** stay the open point. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the unflipped force
+  fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the NMR χ. MDATK's
+  junction convention (above) has not been compared with experiment yet:
+  [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md) is the plan, with the paper's DL7 systems as the baseline, and
+  [validation/dl7](validation/dl7/README.md) the project that runs it. Its first check has passed: DL7 built with
+  MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol (OL21 and OL24),
+  where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
+
 The twins also get their D types' Mg²⁺ terms: the microMg / nanoMg pair terms (LS as OS, LT as OH), and,
 for the 12-6-4 model, a polarizability table `lj_1264_pol_mdatk.dat` with a line per twin type (ParmEd's
 `add12_6_4` stops on an atom type its table lacks; the same table now carries the L-RNA types LD / LH / LE
@@ -2025,7 +2058,9 @@ in `…_setup_….out`:
   chirality (y-axis) atom or a y component (the dipole's y, the quadrupole's xy and yz change sign in a mirrored
   local frame), every RNA torsion (also of the stretch- and angle-torsion terms) has a phase of 0 or 180°, and no
   torsion-torsion term involves RNA. The setup and every run check these conditions on the parameters of the L
-  residues present and stop with the reasons if they do not hold (another parameter set). Since 0.1.5 the setup also
+  residues present and stop with the reasons if they do not hold (another parameter set). (Bao, Xu & Huang 2026,
+  [above](#mirror-benchmark), note that mirror consistency has been left out of most polarizable force fields;
+  for amoeba2018's nucleic acids these checks show it holds exactly.) Since 0.1.5 the setup also
   checks it numerically: the chains that hold L nucleotides, built alone in vacuum (with generalized Kirkwood when
   the step uses it) on the Reference platform, must give the same energy for every force and mirrored forces at the
   structure and its mirror image (relative 1e-8; logged as *mirror check (numeric)*). That catches a term that
@@ -2051,6 +2086,10 @@ in `…_setup_….out`:
   from the 2 × 2 × 2 supercell's energy per cell by 0.015, 0.11 and 0.027 kJ/mol out of 10,006 (about 1e-5). The
   three supercells agree to 1e-10. With MDATK's defaults (13 Å padding, 12 Å cutoff) the box is far larger than
   that, and GPU runs do not use this code.
+
+  Two ready plans in [validation/amoeba_mirror](validation/amoeba_mirror/README.md) go further: the whole
+  solvated periodic system against its mirror image, and the same duplex run as D and as L (three replicas each),
+  compared after the paper's sign rules.
 - **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
   the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
   OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a
