@@ -1555,7 +1555,10 @@ with CHARMM36, OL3, OL3_L (Dudek & Trylska's L-RNA set, with mirrored phases), O
 - **D/L junctions** stay the open point. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the unflipped force
   fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the NMR χ. MDATK's
   junction convention (above) has not been compared with experiment yet:
-  [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md) is the plan, with the paper's DL7 systems as the baseline.
+  [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md) is the plan, with the paper's DL7 systems as the baseline, and
+  [validation/dl7](validation/dl7/README.md) the project that runs it. Its first check has passed: DL7 built with
+  MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol (OL21 and OL24),
+  where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
 
 The twins also get their D types' Mg²⁺ terms: the microMg / nanoMg pair terms (LS as OS, LT as OH), and,
 for the 12-6-4 model, a polarizability table `lj_1264_pol_mdatk.dat` with a line per twin type (ParmEd's

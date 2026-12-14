@@ -36,6 +36,11 @@ the notes below.
   its mirror image (1e-8 relative on the Reference platform), and the same duplex as D and as L (three replicas
   each) compared after the sign rules of Bao, Xu & Huang 2026. The DL7 validation plan for L-DNA junctions
   (`docs/VALIDATION_DL7.md`) and the paper's results in the README's L-RNA / L-DNA notes.
+- **DL7 validation project** (`validation/dl7`): MDATK's mirrored L-DNA and D/L junction convention (OL21, OL24)
+  against the paper's unflipped systems, three 1 µs replicas each. Before the MD, the mirror checks: the build and
+  the build of its mirror image agree term by term (0.006 kcal/mol). The analysis compares every arm with DL7's 23
+  NOE bounds and the NMR χ and puckers, read off the paper's SI figures (vector drawing, three panels identical).
+  It names H2′ / H2″ by position in every arm: the paper's topology gives the L-thymidine's the opposite names.
 
 ## 0.1.5 (2026-12-09)
 

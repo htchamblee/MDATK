@@ -1,6 +1,7 @@
 # Validation plan: an L-thymidine in a D-DNA duplex (DL7)
 
-**Status:** planned, not run. **Written:** 2026-12-14, for MDATK 0.1.5.
+**Status:** ready to run: the project is [validation/dl7](../validation/dl7/README.md), and its mirror checks have
+passed (no MD yet). **Written:** 2026-12-14, for MDATK 0.1.5.
 
 ## Why this test
 
@@ -73,10 +74,17 @@ Checked on `ol21/mini.pdb`:
   D-DNA in their topology (OS for O5′, O4′, O3′).
 - MDATK's chirality assignment (`pdbtools.assign_chirality`) reads residue 4 as L and the other 13 as D.
 
-**Not in the archive: the NOE bounds.** They come from Blommers et al. 1994: the restraint table, the NOESY-derived
-bounds (the paper says DL7's were fitted from the relaxation matrix of NOESY intensities), the NMR χ of t4 and the
-puckers. The paper's Table S5 gives C12's 78 % C2′-endo and t4's 100 %. **The 1994 paper, or its tables, is the
-one input still to obtain.**
+**The NMR data.** They are not in the archive, but the paper plots them:
+
+- **NOE bounds.** SI Figures S12 and S13 show DL7's 23 NOE pairs with their bounds as grey bars: G3–t4, t4–G5,
+  t4–A11 and C10–A11–C12. The figures are vector drawings, so `validation/dl7/extract_noe_bounds.py` reads the bars'
+  end points, calibrates each panel on its tick lines and rounds to 0.01 Å. The three DL7 panels (CHARMM36, OL21,
+  OL24), drawn at two scales, give identical bounds. The result is `validation/dl7/dl7_noe_bounds.csv`.
+- **t4 χ.** Figure S14's dashed lines give the NMR range: 150.0–183.0° for t4, 238.0–244.0° for G3 and G5.
+- **Puckers.** Table S5: t4 100 % C2′-endo, C12 78 %.
+
+These are Blommers et al.'s values as the 2026 paper plots them; the 1994 restraint table itself has not been
+consulted.
 
 ## Arms
 
@@ -113,19 +121,26 @@ L residues, 1 D residue and the junctions the other way round; tleap names and p
 - **For contrast:** run the same check on the paper's C topologies. Expect a gap, of the order of their Tables
   S3/S4 (OL21: about 1 kcal/mol for 2–4 bp).
 
+**Result (2026-12-14, AmberTools 24, MDATK's generated scripts).** Arms A and B pass: every term within 0.0064
+kcal/mol (OL21) and 0.0059 (OL24); DIHED differs by 0.001. That is the rounding of hydrogens tleap rebuilds on
+heavy atoms written to three decimals. The paper's systems, mirrored in their own topology, differ only in DIHED:
++6.06 kcal/mol (OL21) and +53.43 (OL24), every other term to 0.0001. This is the whole duplex mirrored (13 D-typed
+residues become L), hence larger than the paper's 2–4 bp numbers.
+
 ## Protocol
 
 As the paper's, on MDATK's *Amber · MD stages* (pmemd.cuda), with the settings each stage exposes:
 
-| Stage (MDATK template) | What | Settings |
+| Stage (in the project) | What | Settings |
 |---|---|---|
-| min1, min2 | minimisation, heavy atoms restrained, then released | as the templates |
-| heat | 200 ps NVT, Langevin γ = 1 ps⁻¹, 298 K, dt 1 fs, solute heavy atoms restrained 10 kcal/mol/Å² | `thermostat` langevin, `gamma_ln` 1, `temp0` 298, `dt` 0.001, `posres` on, `posres_wt` 10 |
-| eq-free (NVT) | 400 ps NVT, dt 2 fs, restraints removed | `ensemble` nvt, `dt` 0.002, `shake` on (bonds to H) |
-| eq-free (NPT) | 10 ns NPT, Monte Carlo barostat, 1 atm | `ensemble` npt, `barostat` mc, `pres0` 1 |
-| prod | 3 × 1 µs NPT, frames every 40 ps (25,000 per replica) | `ntwx` 20000 at 2 fs; `segments` for the queue |
+| min1, min2 | minimisation, solute heavy atoms restrained (`:1-14&!@H=`, 10 kcal/mol/Å²), then released | `maxcyc` 5000 |
+| heat | 200 ps NVT, Langevin γ = 1 ps⁻¹, 0 → 298 K over 100 ps, dt 1 fs, solute heavy atoms restrained | `dt` 0.001, `ramp` on, `posres` on, `posres_wt` 10 |
+| eq-nvt | 400 ps NVT, dt 2 fs, restraints removed | `ensemble` nvt, `dt` 0.002, `shake` on (bonds to H) |
+| eq-npt | 10 ns NPT, Monte Carlo barostat, 1 atm | `ensemble` npt, `barostat` mc, `pres0` 1 |
+| prod | 1 µs NPT per replica, frames every 40 ps (25,000), in 10 segments of 100 ns | `ntwx` 20000 at 2 fs |
 
-`temp0` (300 K), `cut` (10 Å) and `ntwx` (500) differ from the templates' defaults; set them in every stage.
+Every stage has `temp0` 298, `cut` 12 and the terminal-pair restraints; heat, eq-nvt and eq-npt have their own
+seeds per replica, the production none (a fixed seed would repeat in every segment).
 
 - **Cutoff:** 12 Å (`cut` 12). The paper used LJ-PME for the Lennard-Jones terms. MDATK's stages expose no LJ-PME
   setting, so the runs use Amber's long-range dispersion correction. That is the same in all four arms; it
@@ -142,8 +157,8 @@ As the paper's, on MDATK's *Amber · MD stages* (pmemd.cuda), with the settings 
 
 ## Analysis
 
-MDATK has no torsion, pucker or NOE analysis of its own. Use cpptraj (`multidihedral`, `pucker`, `distance`) or
-MDAnalysis on the dried production trajectories, with the conventions of the paper's SI (proof of the sign rules):
+`validation/dl7/dl7_analysis.py` (the project's last step, MDAnalysis) does this for every arm, pooled and per
+replica, with the conventions of the paper's SI (proof of the sign rules):
 
 - **Torsions of an L residue** are the negated D torsions (φ′ = −φ). Report t4's raw values and compare with the
   NMR structure's t4, not with a D reference.
@@ -153,12 +168,19 @@ MDAnalysis on the dried production trajectories, with the conventions of the pap
   - the fraction of snapshots within the bounds;
   - the RMS violation (their Fig. 4);
   - separately, the NOEs involving t4, G3, G5, A11 and C12, where the arms differ.
-  - Methyl protons (H71–H73 of thymines) as a sum over the three.
-- **Proton names in an L residue:** before comparing, check that the NMR paper's H2′ / H2″ (and H5′ / H5″) of t4
-  name the same protons as the topology's.
-  - MDATK names them by their side: H2″ cis to O3′, as the mirrored templates give.
-  - The paper's topology took its hydrogens from REDUCE, as DT.
-  - A swapped pair would move t4's sugar NOEs by up to about 1.7 Å.
+  - Methyl protons (H71–H73 of thymines): the r⁻⁶ mean of the three in each frame (`--group sum` for the sum;
+    the paper does not say which).
+- **Proton names in an L residue.** Checked on the paper's structure and MDATK's build of it (superposed on the
+  heavy atoms, RMSD 0.0005 Å):
+  - MDATK names t4's C2′ hydrogens by their position: H2″ cis to O3′ (dihedral H–C2′–C3′–O3′ −8°), as in every D
+    residue of both structures (−2 to −40°).
+  - The paper's t4 has the opposite names: its H2″ is trans to O3′ (+152°), its H2′ cis (+28°). Its H5′ / H5″
+    agree with MDATK's.
+  - The NOE bounds fit the position-based names better on the paper's own structure. G3H1′–t4H2′ (2.85–3.96 Å)
+    and G3H1′–t4H2″ (3.95–5.49 Å) measure 2.70 and 3.69 Å: 0.15 and 0.26 Å below their bounds. Under the paper's
+    names they measure 3.69 Å (inside) and 2.70 Å (1.25 Å below).
+  - The analysis therefore names H2′ / H2″ by position in every arm and reports where it swapped a topology's
+    names; `--h2-names topology` keeps them (to reproduce the paper's own numbers).
 - **Also report:**
   - t4's χ distribution against the NMR value (the paper's Fig. S14 left);
   - G3 and G5 χ (Fig. S14 right);
@@ -183,11 +205,11 @@ satisfaction is less telling than the difference between arms.
 
 ## Steps
 
-1. Obtain Blommers et al. 1994's NOE table, t4 torsions and puckers. Transcribe the bounds into a CSV (proton 1,
-   proton 2, lower, upper) with the paper's page and table, as for other reference data in MDATK.
-2. Download Zenodo record 22349124's `heterochiral_helix.zip` and check its sha256 against the one above.
-3. Build arms A and B in RNAdo (or `mdatk workflow` with a project file), and run the mirror check of the real
-   system; stop if it fails.
+1. ~~The NMR data~~: `validation/dl7/dl7_noe_bounds.csv`, from the paper's SI figures (above).
+2. `python3 validation/dl7/fetch_dl7.py`: the Zenodo archive, checked by sha256, into `validation/dl7/data/`.
+3. Open `validation/dl7/dl7_validation.mdatk.toml`; set the steps' environments and the MD steps' cluster
+   profile. ~~The mirror checks~~ have passed in development; they run again first.
 4. Run the four arms × 3 replicas (minimisation through production).
-5. Analyse as above; first C against the paper, then A / B against C and against the NMR data.
+5. The analysis step: first C against the paper (with `--h2-names topology` too), then A / B against C and the
+   NMR data.
 6. Write the result into this file and the README's L-DNA section.
