@@ -5,12 +5,33 @@ All releases of MDATK, newest first. The dates are those of the version commits.
 the step types of 0.0.7 write with the 0.0.7 output; the intended changes are listed in the test and in
 the notes below.
 
-- [0.1.5](#015-2026-12-09) · [0.1.4.1](#0141-2026-12-08) · [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
+- [Unreleased](#unreleased) · [0.1.5](#015-2026-12-09) · [0.1.4.1](#0141-2026-12-08) · [0.1.4](#014-2026-12-08) · [0.1.3](#013-2026-11-28) · [0.1.2](#012-2026-11-27) · [0.1.1](#011-2026-11-25) · [0.1.0](#010-2026-11-20) · [0.0.19](#0019-2026-11-13) · [0.0.18](#0018-2026-11-11) · [0.0.17](#0017-2026-11-11) · [0.0.16](#0016-2026-11-11) · [0.0.15](#0015-2026-11-11) · [0.0.14](#0014-2026-11-09) · [0.0.13](#0013-2026-11-07) · [0.0.12](#0012-2026-11-02) · [0.0.11](#0011-2026-10-31) · [0.0.10](#0010-2026-10-30) ·
   [0.0.8](#008-2026-10-29) · [0.0.7](#007-2026-10-25) · [0.0.6](#006-2026-10-25) ·
   [0.0.5.1](#0051-2026-10-25) · [0.0.5](#005-2026-10-25) · [0.0.4.1](#0041-2026-10-22) ·
   [0.0.4](#004-2026-10-21) · [0.0.3d](#003d-2026-10-20) · [0.0.3c](#003c-2026-10-18) ·
   [0.0.3b](#003b-2026-10-18) · [0.0.3a](#003a-2026-10-18) · [0.0.2c](#002c-2026-10-16) ·
   [0.0.2b](#002b-2026-10-15) · [0.0.2a](#002a-2026-10-15) · [0.0.1](#001-2026-10-12)
+
+## Unreleased
+
+- **Mirror images (`mdatk pdb mirror`, and *Mirror image* in the PDB hygiene step).** Writes the enantiomer of
+  a structure: an L aptamer from a D structure or back, a D-protein target, the L twin of a system. By default
+  every atom is inverted through the origin, which keeps a unit cell or periodic box exactly; `--plane x`
+  reflects x → −x, as the structure builder mirrors its L helices (a D helix so mirrored is the builder's L
+  helix atom for atom). Nucleotides get the other hand's names in the input's own scheme (or `--scheme`), amino
+  acids the CCD's D components (DAL …, which the PDB tools now read as polymer residues), atom names stay.
+  CRYST1 gets the space group's enantiomorph (or P 1 where that cannot be said, with a warning). MTRIX, BIOMT,
+  SMTRY, ANISOU, SEQRES and LINK records follow. Every sugar is measured again. The hygiene step tells the
+  steps after it the new hands.
+- **Mirror check of the whole system** (OpenMM step, AMOEBA in explicit solvent; off by default): the setup
+  reflects the solvated system with its box and stops unless every force that can tell hands apart agrees to 1e-8
+  on the Reference platform. The van der Waals energy is logged apart: OpenMM's Reference neighbour list misses
+  pairs in some triclinic boxes whose cutoff comes close to half their width
+  ([openmm/openmm#5612](https://github.com/openmm/openmm/issues/5612)), and AMOEBA's van der Waals goes through it
+  on the Reference and CPU platforms (about 1e-5 of it, checked against a 2 × 2 × 2 supercell).
+- **`mdatk mirror-compare`**: D runs against L runs mapped by the sign rules (torsions negated, P + 180°),
+  α … ζ, χ and P within the scatter between replicas; replicas by folder, segments joined, the hand of every
+  residue measured.
 
 ## 0.1.5 (2026-12-09)
 

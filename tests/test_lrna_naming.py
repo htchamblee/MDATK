@@ -314,10 +314,11 @@ def _ligand_builds(tmp_path):
 # water-box tiles write them); then MDATK-BUG-122: the PDB preparation keeps the first alternate location, removes
 # every water name of mdatk.pdbtools and keeps an Hg ion; then MDATK-BUG-128: it says "no atoms left" when every
 # atom was removed and names an output it cannot write; and MDATK-BUG-127: the CP helper refuses a parm*.dat
-# without its five blocks with a message.  The build scripts (with the line MDATK-BUG-125 adds taken out by
-# tests/golden.py), leap / ParmEd inputs and messages are those of a3b572c
+# without its five blocks with a message; then mdatk.pdbtools alone: mirror images (mirror_structure, mirror, the
+# 'mirror' command) and the CCD's D-amino acids read as polymer residues.  The build scripts (with the line
+# MDATK-BUG-125 adds taken out by tests/golden.py), leap / ParmEd inputs and messages are those of a3b572c
 _LIGAND_SAME = {"check.py": "1b1c666e2a2f", "cp-lib.py": "cb08ba226e7b", "parmed.in": "19a1cbd00ec2",
-                "pdbtools.py": "283e0b3e8cac", "prep.py": "a6d8669b3fd1"}
+                "pdbtools.py": "6e870b85825e", "prep.py": "a6d8669b3fd1"}
 # 0.1.5: a D build declares no L-RNA atom types and writes no NBfix19 / 0BPh pairs for them (0.1.4.1 wrote LD LH LE
 # and their pairs into every build); the leap and ParmEd inputs differ from a3b572c's by exactly those removed
 # lines ('addAtomTypes { { "LD" ... } }', the '# L-RNA pairs' comment and 'changeLJPair @%HO / H5 / H4 @%LD ...')

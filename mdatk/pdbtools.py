@@ -107,6 +107,10 @@ _AMINO = {"ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q"
 # Amber protonation / disulfide variants: one-letter codes only, they are not standard PDB names
 _AMINO_VARIANTS = {"HID": "H", "HIE": "H", "HIP": "H", "CYX": "C", "CYM": "C", "ASH": "D", "GLH": "E",
                    "LYN": "K"}
+# The wwPDB CCD's D-amino acids: D code -> L code (glycine has no hand; their atoms have the L ones' names)
+D_AMINO = {"DAL": "ALA", "DAR": "ARG", "DSG": "ASN", "DAS": "ASP", "DCY": "CYS", "DGN": "GLN", "DGL": "GLU",
+           "DHI": "HIS", "DIL": "ILE", "DLE": "LEU", "DLY": "LYS", "MED": "MET", "DPN": "PHE", "DPR": "PRO",
+           "DSN": "SER", "DTH": "THR", "DTR": "TRP", "DTY": "TYR", "DVA": "VAL"}
 _STANDARD_NAMES = frozenset(_AMINO) | {"A", "C", "G", "U", "I", "N", "DA", "DC", "DG", "DT", "DI", "DN",
                                        "UNK"}
 _WATER = frozenset({"HOH", "WAT", "H2O", "DOD", "SOL", "TIP", "TIP3", "TIP4", "TIP5", "T3P", "T4P", "T4E",
@@ -336,7 +340,8 @@ def _nucleotide(res: Residue) -> Optional[ResidueName]:
 
 
 def _is_polymer(res: Residue) -> bool:
-    return _nucleotide(res) is not None or res.name.upper() in _AMINO or res.name.upper() in _AMINO_VARIANTS
+    name = res.name.upper()
+    return _nucleotide(res) is not None or name in _AMINO or name in _AMINO_VARIANTS or name in D_AMINO
 
 
 def _is_solvent(res: Residue) -> bool:
@@ -349,7 +354,8 @@ def _code(res: Residue) -> str:
     nt = _nucleotide(res)
     if nt:
         return nt.base
-    return _AMINO.get(res.name.upper()) or _AMINO_VARIANTS.get(res.name.upper()) or "X"
+    name = res.name.upper()
+    return _AMINO.get(name) or _AMINO_VARIANTS.get(name) or _AMINO.get(D_AMINO.get(name, "")) or "X"
 
 
 def _chirality(res: Residue) -> Optional[str]:
@@ -1575,6 +1581,283 @@ def to_lrna(source, ranges, scheme: str = "amber", strip_conect: bool = True,
     return CleanResult(write_pdb(s, strip_conect=strip_conect), notes + link_notes, None, s)
 
 
+# --- mirror image ---------------------------------------------------------------------------------------
+
+_L_TO_D_AMINO = {v: k for k, v in D_AMINO.items()}
+MIRROR_PLANES = ("x", "y", "z")
+# The enantiomorphic pairs of space groups (the Sohncke groups that come in pairs): inverting the coordinates of a
+# crystal in one gives the crystal in the other, same cell, same setting and origin
+_ENANTIOMORPH_PAIRS = (("P 31", "P 32"), ("P 31 1 2", "P 32 1 2"), ("P 31 2 1", "P 32 2 1"), ("P 41", "P 43"),
+                       ("P 41 2 2", "P 43 2 2"), ("P 41 21 2", "P 43 21 2"), ("P 61", "P 65"), ("P 62", "P 64"),
+                       ("P 61 2 2", "P 65 2 2"), ("P 62 2 2", "P 64 2 2"), ("P 41 3 2", "P 43 3 2"))
+_ENANTIOMORPHS = {one.replace(" ", ""): other for pair in _ENANTIOMORPH_PAIRS
+                  for one, other in (pair, pair[::-1])}
+# Sohncke groups that are their own enantiomorph only with another origin (Bernardinelli & Flack, Acta Cryst. A
+# 1985): the inverted crystal is not described by the symbol with the standard origin
+_ORIGIN_SHIFT = frozenset({"I41", "I4122", "F4132"})
+
+
+def mirror_scheme(structure: Structure) -> str:
+    """The scheme of a structure's nucleotide names, for names of the other hand in the same scheme: amber when
+    a name is Amber's (LA, LDA ..., or a D name with a terminal variant: A5, DA3 ...), ccd for the CCD names with
+    terminal variants (0A5, 0A3), else rosetta: the plain names (A, DA; 0A, 0DA) without terminal variants that
+    the structure builder writes by default."""
+    names = [r.name.strip().upper() for r in structure.residues() if _nucleotide(r) is not None]
+    if any(n.startswith("L") or re.fullmatch(r"[RD]?[ACGTU][53N]", n) for n in names):
+        return "amber"
+    if any(re.fullmatch(r"0[ACGU][53N]", n) for n in names):
+        return "ccd"
+    return "rosetta"
+
+
+def _mirror_resname(name: str, scheme: str) -> str:
+    """The mirror name of a residue name alone (SEQRES): nucleotides by their name's hand (no terminal variant),
+    amino acids by the CCD's D components; anything else unchanged."""
+    n = name.strip().upper()
+    if n in _L_TO_D_AMINO or n in D_AMINO:
+        return _L_TO_D_AMINO.get(n) or D_AMINO[n]
+    info = parse_residue_name(n)
+    if info is None or n == PROTONATED_C:
+        return name
+    return scheme_name(info.base, "L" if info.chirality == "D" else "D", "", scheme, info.sugar)
+
+
+def _cell_line(line: str, plane: Optional[str], centre: bool, notes: List[str]) -> str:
+    """CRYST1 of the mirror image: inversion keeps the cell (every lattice is centrosymmetric) and takes the
+    enantiomorph of the space group; a reflection through the plane x = 0 (y = 0, z = 0) gives the same lengths
+    and the angles (alpha, 180 - beta, 180 - gamma) ((180 - alpha, beta, 180 - gamma), (180 - alpha, 180 - beta,
+    gamma)) in the PDB's orthogonal frame (a along x, b in the xy plane), and P 1.  Through the centre of the
+    atoms, the cell's origin moves: P 1 as well."""
+    try:
+        a, b, c = (float(line[k:k + 9]) for k in (6, 15, 24))
+        alpha, beta, gamma = (float(line[k:k + 7]) for k in (33, 40, 47))
+    except ValueError:
+        notes.append("WARNING: unreadable CRYST1 record dropped")
+        return ""
+    group = line[55:66].strip() or "P 1"
+    z = line[66:70]
+    key = group.replace(" ", "").upper()
+    if plane is not None:
+        alpha, beta, gamma = {"x": (alpha, 180.0 - beta, 180.0 - gamma), "y": (180.0 - alpha, beta, 180.0 - gamma),
+                              "z": (180.0 - alpha, 180.0 - beta, gamma)}[plane]
+    if key == "P1":
+        new = group
+    elif centre:
+        new = "P 1"
+        notes.append(f"WARNING: CRYST1: mirrored through the centre of the atoms, the crystal's origin moves and "
+                     f"the space group {group} no longer fits: written as P 1; mirror through the origin to keep it")
+    elif plane is not None:
+        new = "P 1"
+        notes.append(f"WARNING: CRYST1: the space group {group} is not carried over by a reflection through a "
+                     "coordinate plane (its operators would need another setting): written as P 1 with the mirrored "
+                     "cell; mirror by inversion (the default) to keep the crystal's symmetry")
+    elif key in _ORIGIN_SHIFT:
+        new = "P 1"
+        notes.append(f"WARNING: CRYST1: {group} is its own enantiomorph only with its origin moved, which the "
+                     "symbol cannot say: written as P 1 (the symmetry operators of REMARK 290, if any, are "
+                     "inverted with the coordinates)")
+    elif key in _ENANTIOMORPHS:
+        new = _ENANTIOMORPHS[key]
+        notes.append(f"CRYST1: space group {group} -> {new} (its enantiomorph)")
+    else:
+        new = group
+    out = f"CRYST1{a:9.3f}{b:9.3f}{c:9.3f}{alpha:7.2f}{beta:7.2f}{gamma:7.2f} {new:<11}{z}"
+    if plane is not None and out[33:54] != line[33:54]:
+        notes.append(f"CRYST1: cell angles {line[33:54].split()} -> {out[33:54].split()} (the mirrored lattice in "
+                     "the PDB's orthogonal frame)")
+    return out
+
+
+_OPERATOR_RE = re.compile(r"^(MTRIX[123]|REMARK 350 +BIOMT[123]|REMARK 290 +SMTRY[123])")
+
+
+def _operator_line(line: str, flip: Sequence[float]) -> str:
+    """A row of a symmetry / NCS / assembly operator (MTRIXn, REMARK 350 BIOMTn, REMARK 290 SMTRYn) for the
+    mirrored coordinates: M' = F M F, t' = F t with F = diag(flip) (inversion: M unchanged, t negated)."""
+    m = _OPERATOR_RE.match(line)
+    row = int(m.group(1)[-1]) - 1
+    found = list(re.finditer(r"-?\d+\.\d+", line[m.end():]))
+    if len(found) < 4:
+        return line
+    numbers = found[-4:]  # the last four: the row of M and t (the operator's serial is an integer before them)
+    off = m.end()
+    out = line
+    for k, mt in reversed(list(enumerate(numbers))):
+        col = k if k < 3 else row
+        sign = flip[row] * (flip[col] if k < 3 else 1.0)
+        if sign < 0:
+            text = mt.group(0)
+            value = -float(text) + 0.0
+            decimals = len(text.split(".")[1])
+            new = f"{value:.{decimals}f}"
+            if new.lstrip("-") == f"{0:.{decimals}f}":
+                new = f"{0:.{decimals}f}"
+            new = new.rjust(len(text)) if len(new) <= len(text) else new
+            start, end = off + mt.start(), off + mt.end()
+            if len(new) > len(text):  # a sign more: take a blank before the number when there is one
+                if start > 0 and out[start - 1] == " ":
+                    start -= 1
+                else:
+                    raise PDBError(f"cannot mirror the operator line {line.strip()!r}")
+            out = out[:start] + new.rjust(end - start) + out[end:]
+    return out
+
+
+def _mirror_header(structure: Structure, plane: Optional[str], centre: bool, flip: Sequence[float],
+                   scheme: str, notes: List[str]) -> None:
+    header = []
+    dropped = Counter()
+    for line in structure.header:
+        if line.startswith("CRYST1"):
+            new = _cell_line(line, plane, centre, notes)
+            if new:
+                header.append(new)
+        elif line.startswith(("SCALE", "ORIGX")):
+            dropped[line[:5]] += 1  # derived from the cell (a reader computes them again)
+        elif _OPERATOR_RE.match(line):
+            header.append(_operator_line(line, flip))
+        elif line.startswith("REMARK 950"):
+            dropped["REMARK 950"] += 1
+        elif line.startswith("SEQRES"):
+            names = line[19:].split()
+            body = " ".join(f"{_mirror_resname(n, scheme):>3}" for n in names)
+            header.append(line[:19] + body)
+        else:
+            header.append(line)
+    structure.header = header
+    if dropped:
+        why = (["SCALEn / ORIGXn follow from CRYST1"] if dropped.keys() - {"REMARK 950"} else []) + (
+            ["REMARK 950 annotations name the old residues"] if "REMARK 950" in dropped else [])
+        notes.append("Dropped " + ", ".join(f"{n} {k}" for k, n in sorted(dropped.items()))
+                     + f" records ({'; '.join(why)})")
+    if any(_OPERATOR_RE.match(ln) for ln in header):
+        notes.append("Symmetry / NCS / assembly operators (MTRIXn, BIOMTn, SMTRYn) mirrored with the coordinates")
+
+
+def mirror_structure(structure: Structure, plane: Optional[str] = None, centre: bool = False,
+                     scheme: Optional[str] = None) -> List[str]:
+    """Turn a structure into its mirror image (in place): every atom inverted through the origin (x, y, z ->
+    -x, -y, -z), or reflected through the coordinate plane ``plane`` ('x': x -> -x, MDATK's structure builder's
+    convention; 'y', 'z').  Both give the same enantiomer (inversion is the reflection and a 180-degree turn about
+    that axis); inversion keeps the unit cell or periodic box exactly.  ``centre``: through the centre of the
+    atoms instead of the origin (the model stays where it is; the cell's origin then moves, so a crystal's space
+    group no longer fits).
+
+    Names follow the hands: every nucleotide gets the other hand's name - in ``scheme`` when given, else in the
+    input's own (:func:`mirror_scheme`: A5 -> LA5, LA -> A, 0A5 -> A, A / DA -> 0A / 0DA), terminal variants by the
+    segment ends (:func:`convert_names`); amino acids get the CCD's D components (ALA <-> DAL ...; glycine has no
+    hand).  Atom names stay: an L residue is the mirror image of the D residue (OP1 / OP2 and the C5' hydrogens
+    included), as the structure builder writes it.  Waters and ions have no hand.  Any other residue keeps its name and is listed
+    (a chiral ligand or modified residue becomes its enantiomer, another compound).  ANISOU tensors, CRYST1 (the
+    space group's enantiomorph), MTRIXn, BIOMTn, SMTRYn and SEQRES follow; SCALEn / ORIGXn and MDATK's REMARK 950
+    annotations are dropped."""
+    if plane is not None and plane not in MIRROR_PLANES:
+        raise PDBError(f"unknown mirror plane {plane!r} (choose from {', '.join(MIRROR_PLANES)})")
+    if scheme is not None and scheme not in SCHEMES:
+        raise PDBError(f"unknown residue name scheme {scheme!r} (choose from {', '.join(SCHEMES)})")
+    notes: List[str] = []
+    atoms = [a for r in structure.residues() for a in r.atoms]
+    if not atoms:
+        raise PDBError("no atoms to mirror")
+    flip = (-1.0, -1.0, -1.0) if plane is None else tuple(-1.0 if ax == plane else 1.0 for ax in MIRROR_PLANES)
+    xyz = [a.xyz for a in atoms]
+    mid = [sum(p[k] for p in xyz) / len(xyz) for k in range(3)] if centre else [0.0, 0.0, 0.0]
+    # the hands before: measured, else from the name
+    notes += [n for n in assign_chirality(structure, detect=True) if n.startswith("WARNING") or "undetermined" in n]
+    before = {id(r): r.chirality for r in structure.residues() if r.chirality}
+    for atom, p in zip(atoms, xyz):
+        new = []
+        for k in range(3):
+            v = 2.0 * mid[k] - p[k] if flip[k] < 0 else p[k]
+            v = round(v, 3) + 0.0
+            text = f"{v:8.3f}"
+            if len(text) > 8:
+                raise PDBError(f"the mirrored coordinate {v:.3f} does not fit the PDB columns (-999.999 to "
+                               "9999.999): mirror through the centre of the atoms")
+            new.append(text)
+        atom.tail = atom.tail[:3] + "".join(new) + atom.tail[27:]
+        if atom.anisou:  # U is a second-rank tensor: a reflection negates the elements that mix its axis
+            u = atom.anisou.ljust(53)
+            fields = [u[1 + 7 * k:8 + 7 * k] for k in range(6)]  # U11 U22 U33 U12 U13 U23
+            for k, (i, j) in enumerate(((0, 1), (0, 2), (1, 2)), start=3):
+                if flip[i] * flip[j] < 0 and fields[k].strip():
+                    fields[k] = f"{-int(fields[k]):7d}"
+            atom.anisou = u[0] + "".join(fields) + u[43:]
+    # names: nucleotides by their new hand, in the scheme asked for or their own
+    scheme = scheme or mirror_scheme(structure)
+    flipped = Counter()
+    members = []
+    for res in structure.residues():
+        if id(res) not in before or _nucleotide(res) is None:
+            continue
+        res.chirality = "L" if before[id(res)] == "D" else "D"
+        flipped[(before[id(res)], res.chirality)] += 1
+        members.append(res)
+    if members:
+        notes += [n for n in convert_names(structure, scheme, only=[(r.chain, r.resseq, r.resseq) for r in members],
+                                           terminals=True, dna=True) if not n.startswith("Residue names already")]
+    amino = Counter()
+    variants: List[Residue] = []
+    other: List[Residue] = []
+    for res in structure.residues():
+        name = res.name.strip().upper()
+        if _nucleotide(res) is not None or name == "GLY":
+            continue
+        if name in _L_TO_D_AMINO:
+            res.name = _L_TO_D_AMINO[name]
+            amino["L -> D"] += 1
+        elif name in D_AMINO:
+            res.name = D_AMINO[name]
+            amino["D -> L"] += 1
+        elif name in _AMINO_VARIANTS:
+            variants.append(res)
+        elif not (name in _WATER or name in VIRTUAL_RESIDUES or len(res.atoms) == 1 or _phosphate_only(res)):
+            other.append(res)  # (waters, single-atom ions and phosphates have no hand)
+    _mirror_header(structure, plane, centre, flip, scheme, notes)
+    if plane is None:
+        how = "inversion through " + ("the centre of the atoms ({:.3f}, {:.3f}, {:.3f})".format(*mid) if centre
+                                      else "the origin")
+    else:
+        how = f"reflection through the plane {plane} = {mid[MIRROR_PLANES.index(plane)]:.3f}"
+    counts = [f"{n} nucleotide(s) {a} -> {b}" for (a, b), n in sorted(flipped.items())]
+    counts += [f"{n} amino acid(s) {k}" for k, n in sorted(amino.items())]
+    notes.insert(0, f"Mirror image ({how}) of {len(atoms)} atoms: " + (", ".join(counts) or "no residue with a hand "
+                                                                        "recognised by its name"))
+    if variants:
+        notes.append(f"WARNING: {len(variants)} Amber protonation variant(s) ({ranges_text(variants)}: "
+                     f"{', '.join(sorted({r.name for r in variants}))}) keep their names, which say L: the CCD has no "
+                     "D form of them; rename them (DHI, DCY ...) or let the force field's step protonate the D "
+                     "residues")
+    if other:
+        notes.append(f"WARNING: {len(other)} other residue(s) keep their names ({_listing([r.label for r in other])}): "
+                     "a chiral one is now its enantiomer, another compound")
+    # the measured hands must have flipped (inversion and reflection both invert every chiral volume)
+    wrong = [r.label for r in structure.residues() if id(r) in before and _nucleotide(r) is not None
+             and sugar_chirality(r.coords(), _nucleotide(r).base)[0] not in (None, r.chirality)]
+    if wrong:  # cannot happen: the volumes change sign; a guard against an edit of the code above
+        raise PDBError("the mirrored sugars do not have the other hand: " + _listing(wrong))
+    return notes
+
+
+def mirror(source, plane: Optional[str] = None, centre: bool = False, scheme: Optional[str] = None,
+           strip_conect: bool = True) -> "CleanResult":
+    """The mirror image of a PDB (text or path; first model): :func:`mirror_structure`, with LINK records
+    following the renamed residues (:func:`follow_links`; their distances do not change)."""
+    s = read_pdb(source)
+    notes = list(s.notes)
+    with follow_links(s) as link_notes:
+        notes += mirror_structure(s, plane=plane, centre=centre, scheme=scheme)
+    notes += link_notes
+    if s.conect:
+        if strip_conect:
+            notes.append(f"Stripped {len(s.conect)} CONECT records")
+        elif _serials_repeat(s):
+            notes.append(f"WARNING: dropped {len(s.conect)} CONECT records: the input's atom serials repeat")
+        else:
+            notes.append("Kept CONECT records (remapped to the new atom serials; bonds do not change)")
+    return CleanResult(write_pdb(s, strip_conect=strip_conect), notes, None, s)
+
+
 def set_records(structure: Structure, policy: str) -> List[str]:
     """Apply a record policy: 'keep', 'rosetta' (polymer residues as ATOM), 'pdb' (non-standard HETATM) or
     'atom' (every record ATOM, for programs that skip HETATM residues as ligands)."""
@@ -1987,7 +2270,8 @@ def fasta(structure: Structure, title: str = "structure") -> str:
     for chain, residues in _sequence_chains(structure).items():
         nts = [r for r in residues if _nucleotide(r)]
         sugars = {_nucleotide(r).sugar for r in nts}
-        n_amino = sum(r.name.upper() in _AMINO or r.name.upper() in _AMINO_VARIANTS for r in residues)
+        n_amino = sum(r.name.upper() in _AMINO or r.name.upper() in _AMINO_VARIANTS or r.name.upper() in D_AMINO
+                      for r in residues)
         if nts and not n_amino:
             kind = "RNA" if sugars == {"rna"} else "DNA" if sugars == {"dna"} else "nucleic acid"
         else:
@@ -2176,7 +2460,8 @@ def clean_options(args) -> Dict[str, object]:
 
 
 def add_commands(sub) -> list:
-    """Register 'clean', 'check' and 'to-lrna' on an argparse sub-parser collection (returns the parsers)."""
+    """Register 'clean', 'check', 'to-lrna' and 'mirror' on an argparse sub-parser collection (returns the
+    parsers)."""
     c = sub.add_parser("clean", help="repair, rename, re-chain, renumber and rewrite a PDB file")
     _clean_arguments(c)
     k = sub.add_parser("check", help="report chains, sequences, residue names and sugar chirality")
@@ -2196,11 +2481,24 @@ def add_commands(sub) -> list:
     t.add_argument("--no-terminal-names", action="store_true", help="plain LG/LA/LC/LU at chain ends, like "
                    "to_lrna.sh")
     t.add_argument("--output", "-o", help="output PDB (default: stdout)")
-    return [c, k, t]
+    m = sub.add_parser("mirror", help="the mirror image (the enantiomer): coordinates inverted, nucleotides and "
+                                      "amino acids renamed for their new hand, CRYST1 / operators / ANISOU / SEQRES "
+                                      "/ LINK following")
+    m.add_argument("input", help="PDB file")
+    m.add_argument("--output", "-o", help="output PDB (default: stdout)")
+    m.add_argument("--plane", choices=MIRROR_PLANES, help="reflect through this coordinate plane instead of inverting "
+                   "through the origin (x: x -> -x, the structure builder's L helices); the same enantiomer, turned; "
+                   "a crystal's space group then becomes P 1")
+    m.add_argument("--centre", "--center", action="store_true", help="through the centre of the atoms instead of the "
+                   "origin (the model stays in place; a crystal's space group then becomes P 1)")
+    m.add_argument("--scheme", choices=SCHEMES, help="names of the mirrored nucleotides (default: the input's own "
+                   "scheme: Amber names stay Amber, plain names plain)")
+    m.add_argument("--keep-conect", action="store_true", help="keep CONECT records (the bonds do not change)")
+    return [c, k, t, m]
 
 
 def run(args, stdout=None, stderr=None) -> Tuple[int, Dict[str, object]]:
-    """Execute a parsed 'clean' / 'check' / 'to-lrna' command; returns (exit status, result)."""
+    """Execute a parsed 'clean' / 'check' / 'to-lrna' / 'mirror' command; returns (exit status, result)."""
     import json
 
     stdout = stdout or sys.stdout
@@ -2223,6 +2521,9 @@ def run(args, stdout=None, stderr=None) -> Tuple[int, Dict[str, object]]:
         return (1 if getattr(args, "strict", False) and problems else 0), info
     if args.pdb_command == "to-lrna":
         res = to_lrna(args.input, args.ranges, scheme=args.scheme, terminals=not args.no_terminal_names)
+    elif args.pdb_command == "mirror":
+        res = mirror(args.input, plane=args.plane, centre=args.centre, scheme=args.scheme,
+                     strip_conect=not args.keep_conect)
     else:
         res = clean(args.input, **clean_options(args))
     if args.output:

@@ -58,8 +58,11 @@ chain breaks, 5'-phosphates, names, numbers, records, LINK, CRYST1
 Refusals: what a target cannot take and the operations cannot repair (unknown modifications, atoms that cannot
 be placed where complete residues are needed, L nucleotides for a program of D-RNA only, LINK records for one
 that takes none, CH where it is refused) are listed; :func:`hygiene_main` then stops (``on_refusal`` ``stop``)
-or writes the structure anyway (``keep``).  Hands are never changed: nothing is mirrored, a residue is never
-renamed against its measured hand.
+or writes the structure anyway (``keep``).  Hands change only with ``mirror`` (``invert``: every atom inverted
+through the origin, which keeps a unit cell or periodic box; ``x`` / ``y`` / ``z``: reflected through that coordinate
+plane), which writes the mirror image of the whole structure with every nucleotide and amino acid renamed for its
+new hand (:func:`mdatk.pdbtools.mirror_structure`); otherwise nothing is mirrored, and a residue is never renamed
+against its measured hand.
 
 Standard library only, so that the planner can copy this module (after :mod:`mdatk.pdbtools`) into the step's
 helper script.
@@ -96,6 +99,7 @@ DEFAULTS: Dict[str, object] = {
     "modified": "keep",  # convert | keep
     "protonated_c": "keep",  # keep | convert (CH -> C)
     "names": True,  # PDB v3 atom names
+    "mirror": "no",  # no | invert | x | y | z: the mirror image of the whole structure
     "hydrogens": "keep",  # strip | keep | add | rebuild
     "missing": "report",  # rebuild | report
     "complete": False,  # missing atoms that cannot be placed are refusals
@@ -1043,6 +1047,19 @@ def drop_metal_links(structure, report: Report) -> None:
                               + _short(dropped))
 
 
+def mirror_image(structure, how: str, report: Report) -> None:
+    """The mirror image of the whole structure (``how``: invert, x, y or z), names following the hands
+    (:func:`mdatk.pdbtools.mirror_structure`; in the input's own name scheme, unless ``scheme`` renames them
+    afterwards)."""
+    if how not in ("invert",) + pdbtools.MIRROR_PLANES:
+        raise pdbtools.PDBError(f"unknown mirror operation {how!r} (choose from no, invert, x, y, z)")
+    notes = pdbtools.mirror_structure(structure, plane=None if how == "invert" else how)
+    report.add("converted", notes[0])
+    for note in notes[1:]:
+        kind = "notes" if note.startswith("WARNING") else "renamed" if note.startswith("Renamed") else "converted"
+        report.add(kind, note)
+
+
 def remove_cryst1(structure, report: Report) -> None:
     before = len(structure.header)
     structure.header = [ln for ln in structure.header if not ln.startswith(("CRYST1", "SCALE", "ORIGX"))]
@@ -1119,6 +1136,8 @@ def prepare(source, ops: Optional[Dict[str, object]] = None) -> Result:
         convert_modified(s, o, report)
         if o["names"]:
             normalise_atom_names(s, report)
+        if o["mirror"] != "no":
+            mirror_image(s, str(o["mirror"]), report)
         if o["hydrogens"] in ("strip", "rebuild"):
             remove_hydrogens(s, report, "the target rebuilds them" if o["hydrogens"] == "strip"
                             else "every hydrogen is placed anew")
@@ -1164,7 +1183,8 @@ def _refusals(s, o, result_facts, report: Report) -> None:
         l_res = [r for r in s.residues() if pdbtools.nucleotide(r, infer=True) and residue_hand(r) == "L"]
         if l_res:
             report.add("refused", f"{len(l_res)} L nucleotide(s) ({pdbtools.ranges_text(l_res)}): the target models "
-                                  "D-RNA only (MDATK never mirrors a structure)")
+                                  "D-RNA only (MDATK mirrors a structure only when asked: "
+                                  "'mirror' writes the enantiomer of the whole structure)")
     if o["refuse_links"]:
         links = pdbtools.link_records(s)
         if links:
