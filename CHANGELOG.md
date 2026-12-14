@@ -14,6 +14,11 @@ the notes below.
 
 ## Unreleased
 
+- **Settings this MDATK does not know are a planner warning.** A step setting from a later MDATK (or a misspelt key
+  in a hand-edited project file) has no effect; it used to be written to the log only. The planner now names it, also
+  inside stage records ("stages 3 (heat): …"), and says to update and restart MDATK. A DL7 plan written for *Mirror
+  image* ran in an MDATK from before mirror images and did not mirror, unseen. Keys of an older MDATK that a step
+  reads into today's options (the FARFAR2 models step's single score filter) raise nothing.
 - **Mirror images (`mdatk pdb mirror`, and *Mirror image* in the PDB hygiene step).** Writes the enantiomer of
   a structure: an L aptamer from a D structure or back, a D-protein target, the L twin of a system. By default
   every atom is inverted through the origin, which keeps a unit cell or periodic box exactly; `--plane x`
