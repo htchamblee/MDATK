@@ -1382,7 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .pdbtools import add_commands as pdb_commands
     p = sub.add_parser("pdb", help="PDB hygiene: ChimeraX repair, L-RNA detection and naming (Amber / CCD / "
-                                   "Rosetta), chain ids, renumbering, SEQRES / FASTA")
+                                   "Rosetta), chain ids, renumbering, SEQRES / FASTA, mirror images")
     psub = p.add_subparsers(dest="pdb_command", metavar="action")
     for c in pdb_commands(psub):
         c.add_argument("--project", "-p", "--params", dest="params",

@@ -294,6 +294,24 @@ def merge(profiles: Sequence[Tuple[str, Profile]]) -> Tuple[Dict[str, str], Dict
     return values, flags, issues, needs
 
 
+def mirrored_hands(data: Dict[str, Any]) -> Dict[str, Any]:
+    """What is known of the hands of a structure (the port data: chirality D / L / mixed, l_rna, l_dna) after the
+    mirror image: D and L swap; mixed stays mixed, with both hands of each sugar present."""
+    out: Dict[str, Any] = {}
+    hand = data.get("chirality")
+    if hand in ("D", "L"):
+        out["chirality"] = "L" if hand == "D" else "D"
+    for sugar in ("rna", "dna"):
+        if "l_" + sugar in data or sugar in data:
+            if hand == "mixed":
+                out["l_" + sugar] = bool(data.get("l_" + sugar) or data.get(sugar))
+            elif hand in ("D", "L"):
+                out["l_" + sugar] = bool(data.get(sugar)) and hand == "D"
+            else:
+                out["l_" + sugar] = not data.get("l_" + sugar) and bool(data.get(sugar))
+    return out
+
+
 # --- options ------------------------------------------------------------------------------------------------
 
 def _choice(key, label, tip, values, extra=()):
@@ -314,7 +332,7 @@ SECTIONS = [
                "(added by OpenMM), 5'-OH ends, complete residues, no LINK records, no ligands. Phenix / Coot: CCD "
                "names (L-RNA 0A … with 0A5 / 0A3 ends), everything else kept. Rosetta: Rosetta's names, every "
                "polymer residue as ATOM, no solvent. SimRNA / RNAMake: standard names of D-RNA only (L residues "
-               "are refused: nothing is mirrored). MDATK analyses: one conformer, names kept.",
+               "are refused unless 'Mirror image' is chosen). MDATK analyses: one conformer, names kept.",
                choices=PROFILE_CHOICES),
         Option("on_refusal", "When something cannot be repaired", "radio", "stop",
                "What the script does with what the target cannot take and the step cannot repair (a modified "
@@ -343,6 +361,16 @@ SECTIONS = [
                 "chain nor a phosphate of the chain (a D/L chimera's PO2 bridge stays): small molecules, "
                 "buffer, free nucleotides (GTP …). Rosetta's virtual residues (VRT, XXX) are always removed.",
                 OPS["ligands"]),
+        Option("mirror", "Mirror image", "choice", "no",
+               "Write the enantiomer of the whole structure: an L aptamer from a D structure (or back), a D-protein "
+               "target for a mirror-image selection. Every nucleotide and amino acid is renamed for its new hand "
+               "(nucleotides in the input's own name scheme unless 'Residue names' sets one; amino acids as the "
+               "CCD's D components DAL …); atom names stay, waters and ions have no hand, other residues keep "
+               "their names and are listed (a chiral ligand becomes another compound). Invert: x, y, z -> -x, -y, "
+               "-z, which keeps a unit cell or periodic box (CRYST1 gets the space group's enantiomorph). x -> -x: "
+               "the structure builder's convention for L helices; the same enantiomer, turned 180° (a crystal's "
+               "space group becomes P 1).",
+               choices=[("no", "no"), ("invert", "invert through the origin"), ("x", "reflect x -> -x")]),
         Option("keep_residues", "Keep residues", "text", "", "Residue names that always stay, whatever the "
                "settings above, e.g. a ligand your own force-field files describe: 'SAM, GTP'.",
                placeholder="SAM, GTP"),
@@ -420,7 +448,7 @@ class PDBHygieneTool(Tool):
     description = ("Any PDB (crystal, cryo-EM, NMR entry; FARFAR2, SimRNA, Phenix, Coot models) written as the "
                    "step it feeds needs it: model, alternate locations, solvent and ligands, modified "
                    "nucleotides, missing atoms, hydrogens, names, 5'-phosphates, chain breaks; L-RNA hands "
-                   "measured, never changed.")
+                   "measured, changed only for a mirror image.")
     inputs = [Port("structure", "Structure (PDB)", ("pdb",),
                    tooltip="Any PDB: a crystal / cryo-EM / NMR entry, a model of FARFAR2, SimRNA, Phenix, Coot or "
                            "another program.")]
@@ -497,6 +525,7 @@ class PDBHygieneTool(Tool):
                "missing": v["missing"], "complete": bool(plan.flags.get("complete")), "breaks": v["breaks"] == "yes",
                "break_distance": 3.0, "strip_5p": v["strip_5p"] == "yes", "scheme": v["scheme"],
                "terminals": v["terminals"] == "yes", "dna": True, "renumber": s["renumber"], "records": v["records"],
+               "mirror": s["mirror"],
                "links": v["links"], "cryst1": v["cryst1"], "refuse_l": bool(plan.flags.get("refuse_l")),
                "refuse_links": bool(plan.flags.get("refuse_links")), "refuse_ch": bool(plan.flags.get("refuse_ch")),
                "on_refusal": s["on_refusal"]}
@@ -608,6 +637,8 @@ class PDBHygieneTool(Tool):
                 data["hydrogens"] = False
             if plan.ops["protonated_c"] == "convert":
                 data.pop("protonated_c", None)
+            if s["mirror"] != "no":
+                data.update(mirrored_hands(data))
         if self.adds_hydrogens(plan):
             data["hydrogens"] = True
         data["hygiene"] = plan.label
