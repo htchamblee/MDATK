@@ -25,8 +25,10 @@ the notes below.
   steps after it the new hands.
 - **Mirror check of the whole system** (OpenMM step, AMOEBA in explicit solvent; off by default): the setup
   reflects the solvated system with its box and stops unless every force that can tell hands apart agrees to 1e-8
-  on the Reference platform. The van der Waals energy is logged apart: OpenMM's AMOEBA van der Waals is not exact
-  in a small triclinic box (about 1e-5 of it, checked against a 2 × 2 × 2 supercell).
+  on the Reference platform. The van der Waals energy is logged apart: OpenMM's Reference neighbour list misses
+  pairs in some triclinic boxes whose cutoff comes close to half their width
+  ([openmm/openmm#5612](https://github.com/openmm/openmm/issues/5612)), and AMOEBA's van der Waals goes through it
+  on the Reference and CPU platforms (about 1e-5 of it, checked against a 2 × 2 × 2 supercell).
 - **`mdatk mirror-compare`**: D runs against L runs mapped by the sign rules (torsions negated, P + 180°),
   α … ζ, χ and P within the scatter between replicas; replicas by folder, segments joined, the hand of every
   residue measured.

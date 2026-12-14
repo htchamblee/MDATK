@@ -2431,10 +2431,11 @@ def mirror_differences(system, xyz, box, flip, mirror_box=None, apart=()):
 
 
 # The isotropic pair potentials: functions of the distances between atoms, which a mirror image keeps, so they cannot
-# tell hands apart.  OpenMM's AMOEBA van der Waals in a small triclinic box (OpenMM 8.6.1, Reference and CPU) is not
-# exact: its energy depends on how the same lattice is written, by up to about 1e-5 of it (checked against a 2 x 2 x
-# 2 supercell, which all three ways of writing a 1300-atom octahedron agree with to 1e-10).  The whole-system check
-# logs its difference and leaves it out of the verdict.
+# tell hands apart.  OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff comes close to
+# half their width (openmm/openmm#5612, open for OpenMM 8.6.1), and AMOEBA's van der Waals goes through it on the
+# Reference and the CPU platform: its energy then depends on how the same lattice is written, by up to about 1e-5 of
+# it (checked against a 2 x 2 x 2 supercell, which all three ways of writing a 1300-atom octahedron agree with to
+# 1e-10).  The whole-system check logs its difference and leaves it out of the verdict.
 HAND_BLIND_FORCES = ("AmoebaVdwForce",)
 
 
@@ -2465,8 +2466,9 @@ def system_mirror_check(system, xyz, box, log=None):
                   f"(largest relative difference {worst:.1e}; Reference platform, {time.time() - started:.0f} s)")
     for name, rel in aside.items():
         log_line(log, f"{TAG} mirror check (whole system): {name}, a function of distances only, differs by {rel:.1e}"
-                 + (" (OpenMM's AMOEBA van der Waals is not exact in a small triclinic box; a larger box or a "
-                    "shorter van der Waals cutoff makes it so)" if rel > MIRROR_TOL else ""))
+                 + (" (OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff comes "
+                    "close to half their width, openmm/openmm#5612; a larger box or a shorter van der Waals cutoff "
+                    "avoids it)" if rel > MIRROR_TOL else ""))
     return worst
 
 

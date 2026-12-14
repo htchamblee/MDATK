@@ -2044,11 +2044,13 @@ in `…_setup_….out`:
   10,000 atoms. A 19,896-atom L duplex in a truncated octahedron agreed to 9.2e-12 (forces 3e-15).
 
   The van der Waals energy is logged but left out of the verdict. It is a function of distances only, so it
-  cannot tell hands apart, and OpenMM's AMOEBA van der Waals (8.6.1, Reference and CPU) is not exact in a small
-  triclinic box. In a 1,300-atom truncated octahedron with an 8 Å cutoff (9.2 Å half width), the original,
-  inverted and reflected systems differ from the 2 × 2 × 2 supercell's energy per cell by 0.015, 0.11 and
-  0.027 kJ/mol out of 10,006 (about 1e-5). The three supercells agree to 1e-10. With MDATK's defaults (13 Å
-  padding, 12 Å cutoff) the box is far larger than that.
+  cannot tell hands apart, and OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff
+  comes close to half their width ([openmm/openmm#5612](https://github.com/openmm/openmm/issues/5612), open for
+  OpenMM 8.6.1). AMOEBA's van der Waals goes through it on the Reference and CPU platforms. In a 1,300-atom
+  truncated octahedron with an 8 Å cutoff (9.2 Å half width), the original, inverted and reflected systems differ
+  from the 2 × 2 × 2 supercell's energy per cell by 0.015, 0.11 and 0.027 kJ/mol out of 10,006 (about 1e-5). The
+  three supercells agree to 1e-10. With MDATK's defaults (13 Å padding, 12 Å cutoff) the box is far larger than
+  that, and GPU runs do not use this code.
 - **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
   the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
   OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a

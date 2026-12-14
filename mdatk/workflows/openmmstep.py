@@ -541,8 +541,8 @@ class OpenMMMDTool(Tool):
                    "precision; about a minute per 10,000 atoms). The setup always checks the chains with L "
                    "nucleotides alone, in vacuum; this adds what only the whole system has: PME multipoles, "
                    "polarisation through water and ions, the periodic box. The van der Waals energy, a function of "
-                   "distances only, is logged: OpenMM computes it slightly differently for the two ways of writing "
-                   "a small triclinic box.",
+                   "distances only, is logged: OpenMM's Reference neighbour list misses pairs in some triclinic "
+                   "boxes whose cutoff comes close to half their width (openmm/openmm#5612).",
                    requires={"source": "amoeba", "solvent": "explicit"}),
         ], tooltip="Which OpenMM platform runs the stages and how."),
         Section("stages", "Stages", STAGE_OPTIONS, repeat=True, item_label="name", templates=_STAGE_TEMPLATES,
