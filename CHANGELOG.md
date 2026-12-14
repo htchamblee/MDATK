@@ -38,9 +38,11 @@ the notes below.
   (`docs/VALIDATION_DL7.md`) and the paper's results in the README's L-RNA / L-DNA notes.
 - **DL7 validation project** (`validation/dl7`): MDATK's mirrored L-DNA and D/L junction convention (OL21, OL24)
   against the paper's unflipped systems, three 1 µs replicas each. Before the MD, the mirror checks: the build and
-  the build of its mirror image agree term by term (0.006 kcal/mol). The analysis compares every arm with DL7's 23
-  NOE bounds and the NMR χ and puckers, read off the paper's SI figures (vector drawing, three panels identical).
-  It names H2′ / H2″ by position in every arm: the paper's topology gives the L-thymidine's the opposite names.
+  the build of its mirror image agree term by term (0.006 kcal/mol). The analysis compares every arm with
+  Blommers et al.'s NMR data (1994, transcribed): 23 NOEs and 41 non-NOEs (Table 4), every sugar's S-type
+  fraction and χ (Table 3). It names H2′ / H2″ by position in every arm, as the NMR does (by coupling sums); the
+  2026 paper's topology gives the L-thymidine's the opposite names, and its figures plot one bound (G3H3′–t4CH3)
+  as 6.30 Å where Table 4 prints 6.50.
 
 ## 0.1.5 (2026-12-09)
 

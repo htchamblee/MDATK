@@ -1,0 +1,18 @@
+# Blommers, Tondelli & Garbesi 1994, Table 3 (p. 7891): sums of coupling constants (Hz), the population of
+# the S-type (C2'-endo) sugar x(S) from the couplings, and the glycosidic torsion chi (deg, from relaxation
+# matrix calculations of the 200 ms NOESY).  t4's chi is the L residue's own (raw) value.  Empty: not given.
+res,name,sum1,sum2,sum2pp,xs_lower,xs_upper,chi_lower,chi_upper
+1,G1,14.8,25.4,23.0,0.65,0.90,170,280
+2,C2,14.8,29.7,21.2,0.80,1.00,170,280
+3,G3,15.3,,,0.70,1.00,238,244
+4,t4,15.7,29.2,,0.85,1.00,150,183
+5,G5,15.7,26.6,,0.65,1.00,240,245
+6,C6,14.8,29.7,21.2,0.85,1.00,230,240
+7,G7,14.8,27.2,21.8,0.90,0.95,170,280
+8,C8,14.8,28.5,21.9,0.80,1.00,218,220
+9,G9,15.7,,,0.80,1.00,170,280
+10,C10,15.7,28.0,19.8,0.90,1.00,242,250
+11,A11,16.0,,,0.90,1.00,244,254
+12,C12,14.8,29.5,23.3,0.70,0.85,210,240
+13,G13,,26.6,,0.15,0.95,228,238
+14,C14,14.3,,,0.50,1.00,170,280

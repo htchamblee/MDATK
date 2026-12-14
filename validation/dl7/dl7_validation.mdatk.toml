@@ -9,7 +9,7 @@ format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
 mdatk_version = "0.1.5"
 # When the settings were last saved.
-saved = 2026-12-14T12:21:07
+saved = 2026-12-14T12:52:21
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""
@@ -496,7 +496,7 @@ cpu_cores = 0
 gpus = -1
 # The highest step id number given out so far (n1, n2, ...): a new step gets the next one, never the
 # id of a deleted step (0: none recorded yet; ids then follow the highest one in the plan)
-last_node = 35
+last_node = 36
 # Stand-alone script wizard settings, one entry per step type
 scratch = []
 
@@ -524,7 +524,7 @@ files = {}
 [workflow.nodes.settings]
 # Text: Anything worth remembering about the plan.
 text = """
-DL7, d(GCG-(L)TGCG).d(CGCACGC): MDATK's mirrored L-DNA and junction convention (arms A: OL21, B: OL24, built from the paper's minimised duplex) against the paper's unflipped systems (C21, C24), three replicas of 1 us each, the paper's protocol. The mirror checks run first (no MD): A's and B's builds must agree with the builds of their mirror images term by term; the paper's systems differ in the dihedral term. The analysis compares every arm with the 23 NOE bounds, the NMR chi of t4 and the puckers of t4 and C12.
+DL7, d(GCG-(L)TGCG).d(CGCACGC): MDATK's mirrored L-DNA and junction convention (arms A: OL21, B: OL24, built from the paper's minimised duplex) against the paper's unflipped systems (C21, C24), three replicas of 1 us each, the paper's protocol. The mirror checks run first (no MD): A's and B's builds must agree with the builds of their mirror images term by term; the paper's systems differ in the dihedral term. The analysis compares every arm with Blommers et al.'s NMR data (1994): 23 NOEs and 41 non-NOEs (Table 4), every sugar's S-type fraction and every chi (Table 3).
 
 First fetch the paper's files: python3 validation/dl7/fetch_dl7.py.
 
@@ -538,7 +538,7 @@ tool = "input-file"
 # Step number; orders the steps and their file names
 step = 0
 # Box title ("": the step type's label)
-title = "NOE bounds (DL7)"
+title = "NOEs and non-NOEs (Blommers et al. 1994, Table 4)"
 # Position of the box on the planner canvas
 x = 40.0
 # Position of the box on the planner canvas
@@ -566,6 +566,34 @@ tool = "input-file"
 # Step number; orders the steps and their file names
 step = 0
 # Box title ("": the step type's label)
+title = "Sugars and chi (Blommers et al. 1994, Table 3)"
+# Position of the box on the planner canvas
+x = 320.0
+# Position of the box on the planner canvas
+y = 160.0
+# Time stamp of an earlier run whose output files the plan uses for this step, which is then neither
+# written nor run again ("": none; set by 'Check previous runs' or 'mdatk workflow status --adopt')
+adopted = ""
+# Hand-picked input files for ports that no connection feeds ({port = path})
+files = {}
+
+# The step's options (each one is explained by its comment)
+[workflow.nodes.settings]
+# File: The existing file. Relative paths are read from the folder of the saved preset.
+path = "dl7_residues_nmr.csv"
+# Type: What the file contains; decides which inputs it can feed. Choices: pdb, fasta, secstruct,
+# map, cif, smiles, silent, parm7, rst7, nc, dcd, state, dist, top, gro, xtc, trafl, image, text,
+# table.
+kind = "table"
+
+[[workflow.nodes]]
+# Unique id of the step
+id = "n4"
+# Step type: the script generator (see 'mdatk workflow tools')
+tool = "input-file"
+# Step number; orders the steps and their file names
+step = 0
+# Box title ("": the step type's label)
 title = "DL7 minimised duplex (OL21)"
 # Position of the box on the planner canvas
 x = 40.0
@@ -588,7 +616,7 @@ kind = "pdb"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n4"
+id = "n5"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-build"
 # Step number; orders the steps and their file names
@@ -854,7 +882,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n5"
+id = "n6"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "pdb-hygiene"
 # Step number; orders the steps and their file names
@@ -1022,7 +1050,7 @@ python = "python3"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n6"
+id = "n7"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-build"
 # Step number; orders the steps and their file names
@@ -1288,7 +1316,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n7"
+id = "n8"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "user-script"
 # Step number; orders the steps and their file names
@@ -1391,7 +1419,7 @@ file = "mirror_check.txt"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n8"
+id = "n9"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "input-file"
 # Step number; orders the steps and their file names
@@ -1419,7 +1447,7 @@ kind = "pdb"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n9"
+id = "n10"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-build"
 # Step number; orders the steps and their file names
@@ -1685,7 +1713,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n10"
+id = "n11"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "pdb-hygiene"
 # Step number; orders the steps and their file names
@@ -1853,7 +1881,7 @@ python = "python3"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n11"
+id = "n12"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-build"
 # Step number; orders the steps and their file names
@@ -2119,7 +2147,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n12"
+id = "n13"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "user-script"
 # Step number; orders the steps and their file names
@@ -2222,7 +2250,7 @@ file = "mirror_check.txt"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n13"
+id = "n14"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "input-file"
 # Step number; orders the steps and their file names
@@ -2250,7 +2278,7 @@ kind = "parm7"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n14"
+id = "n15"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "input-file"
 # Step number; orders the steps and their file names
@@ -2278,7 +2306,7 @@ kind = "rst7"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n15"
+id = "n16"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "user-script"
 # Step number; orders the steps and their file names
@@ -2369,7 +2397,7 @@ file = "mirror_check.txt"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n16"
+id = "n17"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "input-file"
 # Step number; orders the steps and their file names
@@ -2397,7 +2425,7 @@ kind = "parm7"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n17"
+id = "n18"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "input-file"
 # Step number; orders the steps and their file names
@@ -2425,7 +2453,7 @@ kind = "rst7"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n18"
+id = "n19"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "user-script"
 # Step number; orders the steps and their file names
@@ -2516,7 +2544,7 @@ file = "mirror_check.txt"
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n19"
+id = "n20"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-restraints"
 # Step number; orders the steps and their file names
@@ -2581,7 +2609,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n20"
+id = "n21"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -2976,7 +3004,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n21"
+id = "n22"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -3371,7 +3399,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n22"
+id = "n23"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -3766,7 +3794,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n23"
+id = "n24"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-restraints"
 # Step number; orders the steps and their file names
@@ -3831,7 +3859,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n24"
+id = "n25"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -4226,7 +4254,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n25"
+id = "n26"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -4621,7 +4649,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n26"
+id = "n27"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -5016,7 +5044,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n27"
+id = "n28"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-restraints"
 # Step number; orders the steps and their file names
@@ -5081,7 +5109,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n28"
+id = "n29"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -5476,7 +5504,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n29"
+id = "n30"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -5871,7 +5899,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n30"
+id = "n31"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -6266,7 +6294,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n31"
+id = "n32"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-restraints"
 # Step number; orders the steps and their file names
@@ -6331,7 +6359,7 @@ env_setup = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n32"
+id = "n33"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -6726,7 +6754,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n33"
+id = "n34"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -7121,7 +7149,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n34"
+id = "n35"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "amber-md"
 # Step number; orders the steps and their file names
@@ -7516,7 +7544,7 @@ extra_namelists = ""
 
 [[workflow.nodes]]
 # Unique id of the step
-id = "n35"
+id = "n36"
 # Step type: the script generator (see 'mdatk workflow tools')
 tool = "user-script"
 # Step number; orders the steps and their file names
@@ -7558,7 +7586,7 @@ command = ""
 # files in the braces: {in:structure} becomes the path of the input named structure (one word per
 # file), {out:result} the file name of the output named result, and {script} the script's name; do
 # not put quotes around them.
-arguments = "--noe {in:noe} --arm A {in:a_top} \"$MDATK_IN_A_TRAJ\" --arm B {in:b_top} \"$MDATK_IN_B_TRAJ\" --arm C21 {in:c21_top} \"$MDATK_IN_C21_TRAJ\" --arm C24 {in:c24_top} \"$MDATK_IN_C24_TRAJ\" -o {out:report} --table {out:table}"
+arguments = "--noe {in:noe} --residues {in:residues} --arm A {in:a_top} \"$MDATK_IN_A_TRAJ\" --arm B {in:b_top} \"$MDATK_IN_B_TRAJ\" --arm C21 {in:c21_top} \"$MDATK_IN_C21_TRAJ\" --arm C24 {in:c24_top} \"$MDATK_IN_C24_TRAJ\" -o {out:report} --table {out:table}"
 # CPU cores: CPU cores the script uses. When RNAdo runs several steps at once, it starts this one
 # when that many of the cores it may use are free (0: all of them, so no other step runs beside it).
 cores = 1
@@ -7585,6 +7613,12 @@ env_setup = ""
 # Files the script reads; each one is an input port that other steps connect to.
 [[workflow.nodes.settings.inputs]]
 name = "noe"
+kind = "table"
+optional = false
+multiple = false
+
+[[workflow.nodes.settings.inputs]]
+name = "residues"
 kind = "table"
 optional = false
 multiple = false
@@ -7651,17 +7685,7 @@ file = "dl7_noe.csv"
 # Planner connections
 [[workflow.edges]]
 # Id of the producing step
-source = "n3"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n4"
-# Input port of the receiving step
-input = "structure"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n3"
+source = "n4"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -7671,9 +7695,9 @@ input = "structure"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n5"
+source = "n4"
 # Output port of the producing step
-output = "structure"
+output = "file"
 # Id of the receiving step
 target = "n6"
 # Input port of the receiving step
@@ -7681,57 +7705,57 @@ input = "structure"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
-# Output port of the producing step
-output = "topology"
-# Id of the receiving step
-target = "n7"
-# Input port of the receiving step
-input = "top"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n4"
-# Output port of the producing step
-output = "coordinates"
-# Id of the receiving step
-target = "n7"
-# Input port of the receiving step
-input = "crd"
-
-[[workflow.edges]]
-# Id of the producing step
 source = "n6"
 # Output port of the producing step
-output = "topology"
+output = "structure"
 # Id of the receiving step
 target = "n7"
-# Input port of the receiving step
-input = "mtop"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n6"
-# Output port of the producing step
-output = "coordinates"
-# Id of the receiving step
-target = "n7"
-# Input port of the receiving step
-input = "mcrd"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n8"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n9"
 # Input port of the receiving step
 input = "structure"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n8"
+source = "n5"
+# Output port of the producing step
+output = "topology"
+# Id of the receiving step
+target = "n8"
+# Input port of the receiving step
+input = "top"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n5"
+# Output port of the producing step
+output = "coordinates"
+# Id of the receiving step
+target = "n8"
+# Input port of the receiving step
+input = "crd"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n7"
+# Output port of the producing step
+output = "topology"
+# Id of the receiving step
+target = "n8"
+# Input port of the receiving step
+input = "mtop"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n7"
+# Output port of the producing step
+output = "coordinates"
+# Id of the receiving step
+target = "n8"
+# Input port of the receiving step
+input = "mcrd"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n9"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -7741,9 +7765,9 @@ input = "structure"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n10"
+source = "n9"
 # Output port of the producing step
-output = "structure"
+output = "file"
 # Id of the receiving step
 target = "n11"
 # Input port of the receiving step
@@ -7751,53 +7775,53 @@ input = "structure"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n11"
+# Output port of the producing step
+output = "structure"
+# Id of the receiving step
+target = "n12"
+# Input port of the receiving step
+input = "structure"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n10"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
-target = "n12"
+target = "n13"
 # Input port of the receiving step
 input = "top"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n10"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
-target = "n12"
+target = "n13"
 # Input port of the receiving step
 input = "crd"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n11"
+source = "n12"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
-target = "n12"
+target = "n13"
 # Input port of the receiving step
 input = "mtop"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n11"
+source = "n12"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
-target = "n12"
+target = "n13"
 # Input port of the receiving step
 input = "mcrd"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n13"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n15"
-# Input port of the receiving step
-input = "top"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -7805,19 +7829,19 @@ source = "n14"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n15"
+target = "n16"
 # Input port of the receiving step
-input = "crd"
+input = "top"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
+source = "n15"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n18"
+target = "n16"
 # Input port of the receiving step
-input = "top"
+input = "crd"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -7825,23 +7849,23 @@ source = "n17"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n18"
+target = "n19"
+# Input port of the receiving step
+input = "top"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n18"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n19"
 # Input port of the receiving step
 input = "crd"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
-# Output port of the producing step
-output = "topology"
-# Id of the receiving step
-target = "n19"
-# Input port of the receiving step
-input = "topology"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n4"
+source = "n5"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7851,27 +7875,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
-# Output port of the producing step
-output = "coordinates"
-# Id of the receiving step
-target = "n20"
-# Input port of the receiving step
-input = "coordinates"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n19"
-# Output port of the producing step
-output = "restraints"
-# Id of the receiving step
-target = "n20"
-# Input port of the receiving step
-input = "restraints"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n4"
+source = "n5"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7881,7 +7885,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
+source = "n5"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
@@ -7891,7 +7895,7 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n19"
+source = "n20"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -7901,7 +7905,7 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
+source = "n5"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7911,7 +7915,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
+source = "n5"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
@@ -7921,7 +7925,7 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n19"
+source = "n20"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -7931,7 +7935,7 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n5"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7941,7 +7945,27 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n5"
+# Output port of the producing step
+output = "coordinates"
+# Id of the receiving step
+target = "n23"
+# Input port of the receiving step
+input = "coordinates"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n20"
+# Output port of the producing step
+output = "restraints"
+# Id of the receiving step
+target = "n23"
+# Input port of the receiving step
+input = "restraints"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n10"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7951,27 +7975,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
-# Output port of the producing step
-output = "coordinates"
-# Id of the receiving step
-target = "n24"
-# Input port of the receiving step
-input = "coordinates"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n23"
-# Output port of the producing step
-output = "restraints"
-# Id of the receiving step
-target = "n24"
-# Input port of the receiving step
-input = "restraints"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n9"
+source = "n10"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -7981,7 +7985,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n10"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
@@ -7991,7 +7995,7 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n23"
+source = "n24"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -8001,7 +8005,7 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n10"
 # Output port of the producing step
 output = "topology"
 # Id of the receiving step
@@ -8011,7 +8015,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
+source = "n10"
 # Output port of the producing step
 output = "coordinates"
 # Id of the receiving step
@@ -8021,7 +8025,7 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n23"
+source = "n24"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -8031,9 +8035,9 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n13"
+source = "n10"
 # Output port of the producing step
-output = "file"
+output = "topology"
 # Id of the receiving step
 target = "n27"
 # Input port of the receiving step
@@ -8041,7 +8045,27 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n13"
+source = "n10"
+# Output port of the producing step
+output = "coordinates"
+# Id of the receiving step
+target = "n27"
+# Input port of the receiving step
+input = "coordinates"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n24"
+# Output port of the producing step
+output = "restraints"
+# Id of the receiving step
+target = "n27"
+# Input port of the receiving step
+input = "restraints"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n14"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -8055,33 +8079,13 @@ source = "n14"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n28"
-# Input port of the receiving step
-input = "coordinates"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n27"
-# Output port of the producing step
-output = "restraints"
-# Id of the receiving step
-target = "n28"
-# Input port of the receiving step
-input = "restraints"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n13"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
 target = "n29"
 # Input port of the receiving step
 input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n14"
+source = "n15"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -8091,23 +8095,13 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n27"
+source = "n28"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
 target = "n29"
 # Input port of the receiving step
 input = "restraints"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n13"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n30"
-# Input port of the receiving step
-input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -8117,11 +8111,21 @@ output = "file"
 # Id of the receiving step
 target = "n30"
 # Input port of the receiving step
+input = "topology"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n15"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n30"
+# Input port of the receiving step
 input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n27"
+source = "n28"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -8131,7 +8135,7 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
+source = "n14"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -8141,41 +8145,31 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
+source = "n15"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n32"
-# Input port of the receiving step
-input = "topology"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n17"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n32"
+target = "n31"
 # Input port of the receiving step
 input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n31"
+source = "n28"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
-target = "n32"
+target = "n31"
 # Input port of the receiving step
 input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
+source = "n17"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n33"
+target = "n32"
 # Input port of the receiving step
 input = "topology"
 
@@ -8187,11 +8181,21 @@ output = "file"
 # Id of the receiving step
 target = "n33"
 # Input port of the receiving step
+input = "topology"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n18"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n33"
+# Input port of the receiving step
 input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n31"
+source = "n32"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
@@ -8201,7 +8205,7 @@ input = "restraints"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
+source = "n17"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -8211,7 +8215,7 @@ input = "topology"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n17"
+source = "n18"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
@@ -8221,11 +8225,41 @@ input = "coordinates"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n31"
+source = "n32"
 # Output port of the producing step
 output = "restraints"
 # Id of the receiving step
 target = "n34"
+# Input port of the receiving step
+input = "restraints"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n17"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n35"
+# Input port of the receiving step
+input = "topology"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n18"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n35"
+# Input port of the receiving step
+input = "coordinates"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n32"
+# Output port of the producing step
+output = "restraints"
+# Id of the receiving step
+target = "n35"
 # Input port of the receiving step
 input = "restraints"
 
@@ -8235,29 +8269,29 @@ source = "n2"
 # Output port of the producing step
 output = "file"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "noe"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n4"
+source = "n3"
 # Output port of the producing step
-output = "topology"
+output = "file"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
-input = "a_top"
+input = "residues"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n20"
+source = "n5"
 # Output port of the producing step
-output = "trajectory"
+output = "topology"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
-input = "a_traj"
+input = "a_top"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -8265,7 +8299,7 @@ source = "n21"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "a_traj"
 
@@ -8275,29 +8309,29 @@ source = "n22"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "a_traj"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n9"
-# Output port of the producing step
-output = "topology"
-# Id of the receiving step
-target = "n35"
-# Input port of the receiving step
-input = "b_top"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n24"
+source = "n23"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
-input = "b_traj"
+input = "a_traj"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n10"
+# Output port of the producing step
+output = "topology"
+# Id of the receiving step
+target = "n36"
+# Input port of the receiving step
+input = "b_top"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -8305,7 +8339,7 @@ source = "n25"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "b_traj"
 
@@ -8315,29 +8349,29 @@ source = "n26"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "b_traj"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n13"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n35"
-# Input port of the receiving step
-input = "c21_top"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n28"
+source = "n27"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
-input = "c21_traj"
+input = "b_traj"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n14"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n36"
+# Input port of the receiving step
+input = "c21_top"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -8345,7 +8379,7 @@ source = "n29"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "c21_traj"
 
@@ -8355,29 +8389,29 @@ source = "n30"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "c21_traj"
 
 [[workflow.edges]]
 # Id of the producing step
-source = "n16"
-# Output port of the producing step
-output = "file"
-# Id of the receiving step
-target = "n35"
-# Input port of the receiving step
-input = "c24_top"
-
-[[workflow.edges]]
-# Id of the producing step
-source = "n32"
+source = "n31"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
-input = "c24_traj"
+input = "c21_traj"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n17"
+# Output port of the producing step
+output = "file"
+# Id of the receiving step
+target = "n36"
+# Input port of the receiving step
+input = "c24_top"
 
 [[workflow.edges]]
 # Id of the producing step
@@ -8385,7 +8419,7 @@ source = "n33"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
 # Input port of the receiving step
 input = "c24_traj"
 
@@ -8395,7 +8429,17 @@ source = "n34"
 # Output port of the producing step
 output = "trajectory"
 # Id of the receiving step
-target = "n35"
+target = "n36"
+# Input port of the receiving step
+input = "c24_traj"
+
+[[workflow.edges]]
+# Id of the producing step
+source = "n35"
+# Output port of the producing step
+output = "trajectory"
+# Id of the receiving step
+target = "n36"
 # Input port of the receiving step
 input = "c24_traj"
 

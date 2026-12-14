@@ -1,9 +1,10 @@
 """Writes dl7_validation.mdatk.toml next to this file: MDATK's D/L-DNA junction handling against DL7's NMR data
 (docs/VALIDATION_DL7.md).
 
-DL7 is d(GCG-(L)TGCG).d(CGCACGC), a 7-bp B-DNA duplex with one L-thymidine (t4); its NMR data are from Blommers,
-Tondelli & Garbesi (Biochemistry 1994), as Bao, Xu & Huang (J. Chem. Theory Comput. 2026) plot them; their deposited
-systems are the baseline.  Four arms, three replicas each, the paper's protocol:
+DL7 is d(GCG-(L)TGCG).d(CGCACGC), a 7-bp B-DNA duplex with one L-thymidine (t4); its NMR data are Blommers,
+Tondelli & Garbesi's (Biochemistry 1994, Tables 3 and 4); Bao, Xu & Huang (J. Chem. Theory Comput. 2026) simulated it
+with unflipped force fields, and their deposited systems are the baseline.  Four arms, three replicas each, the
+paper's protocol:
 
   A    OL21, MDATK's mirrored L-DNA and junction convention (built by MDATK from the paper's minimised duplex)
   B    OL24, the same
@@ -12,7 +13,7 @@ systems are the baseline.  Four arms, three replicas each, the paper's protocol:
 
 Before any MD, the mirror checks: A's and B's build against the build of the mirrored duplex (every term must agree),
 and the paper's systems against their mirrored coordinates (the dihedral term must not: that is what differs).  The
-analysis step compares every arm with the NOE bounds, the NMR chi of t4 and the puckers (dl7_analysis.py).
+analysis step compares every arm with Blommers et al.'s Tables 3 and 4 (dl7_analysis.py).
 
 Usage: python3 validation/dl7/make_plan.py [--check]   (--check: plan it and print the issues instead of writing)
 First: python3 validation/dl7/fetch_dl7.py (the paper's DL7 files into validation/dl7/data/).
@@ -85,10 +86,13 @@ def plan():
         "built from the paper's minimised duplex) against the paper's unflipped systems (C21, C24), three replicas "
         "of 1 us each, the paper's protocol. The mirror checks run first (no MD): A's and B's builds must agree with "
         "the builds of their mirror images term by term; the paper's systems differ in the dihedral term. The "
-        "analysis compares every arm with the 23 NOE bounds, the NMR chi of t4 and the puckers of t4 and C12.\n\n"
+        "analysis compares every arm with Blommers et al.'s NMR data (1994): 23 NOEs and 41 non-NOEs (Table 4), "
+        "every sugar's S-type fraction and every chi (Table 3).\n\n"
         "First fetch the paper's files: python3 validation/dl7/fetch_dl7.py.\n\n" + ENV)))
-    noe = add_node(wf, "input-file", 40, 160, title="NOE bounds (DL7)",
+    noe = add_node(wf, "input-file", 40, 160, title="NOEs and non-NOEs (Blommers et al. 1994, Table 4)",
                    settings=dict(path="dl7_noe_bounds.csv", kind="table"))
+    nmr = add_node(wf, "input-file", 320, 160, title="Sugars and chi (Blommers et al. 1994, Table 3)",
+                   settings=dict(path="dl7_residues_nmr.csv", kind="table"))
     arms = {}
     y = 300
     for arm, ff in (("A", "ol21"), ("B", "ol24")):
@@ -149,8 +153,8 @@ def plan():
             connect(wf, rst.id, "restraints", md.id, "restraints")
             trajectories[arm].append(md)
         y += 320
-    inputs = [dict(name="noe", kind="table")]
-    args = ["--noe {in:noe}"]
+    inputs = [dict(name="noe", kind="table"), dict(name="residues", kind="table")]
+    args = ["--noe {in:noe} --residues {in:residues}"]
     for arm in arms:
         a = arm.lower()
         inputs += [dict(name=f"{a}_top", kind="parm7"), dict(name=f"{a}_traj", kind="nc", multiple=True)]
@@ -160,6 +164,7 @@ def plan():
                                dict(name="table", kind="table", file="dl7_noe.csv")],
                       arguments=" ".join(args) + " -o {out:report} --table {out:table}")
     connect(wf, noe.id, "file", analysis.id, "noe")
+    connect(wf, nmr.id, "file", analysis.id, "residues")
     for arm, (topnode, topport, _c, _p) in arms.items():
         a = arm.lower()
         connect(wf, topnode.id, topport, analysis.id, f"{a}_top")

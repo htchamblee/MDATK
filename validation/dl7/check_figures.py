@@ -1,17 +1,22 @@
-"""The DL7 NOE bounds, read off the vector drawing of Figures S12 and S13 of the Supporting Information of Bao, Xu &
-Huang, J. Chem. Theory Comput. 2026 (doi:10.1021/acs.jctc.6c01864), and the NMR chi ranges of Figure S14.
+"""The DL7 NOE bounds as Bao, Xu & Huang (J. Chem. Theory Comput. 2026, doi:10.1021/acs.jctc.6c01864) plot them,
+against Blommers, Tondelli & Garbesi's Table 4 (dl7_noe_bounds.csv, the observed NOEs).
 
-The figures plot each NOE pair's bounds as a grey bar on a distance axis (Angstrom).  They are vector drawings, so the
-bars' end points are exact page coordinates: each DL7 panel's axis is calibrated on its own tick lines (2 to 6 A),
+SI Figures S12 and S13 plot each observed NOE's bounds as a grey bar on a distance axis (Angstrom).  They are vector
+drawings, so the bars' end points are exact page coordinates: each DL7 panel's axis is calibrated on its own tick lines,
 each bar is matched to the pair label below it (every label sits the same distance from its bar), and the bounds are
-rounded to 0.01 A.  The three DL7 panels (CHARMM36 in S12, OL21 and OL24 in S13; drawn at two scales) must give the
-same bounds, or nothing is written.  The bounds are those of Blommers, Tondelli & Garbesi, Biochemistry 1994, 33,
-7886, as the paper plots them.  Figure S14's dashed lines give the NMR chi ranges of t4 and of G3 / G5 (to 0.1 deg).
+rounded to 0.01 A.  The three DL7 panels (CHARMM36 in S12, OL21 and OL24 in S13; drawn at two scales) must agree with
+each other.  Figure S14's dashed lines give the chi ranges the paper drew (t4; one range for G3 and G5).
 
-Usage: python3 extract_noe_bounds.py SI_PDF [OUT_CSV]   (needs PyMuPDF: pip install pymupdf)
+Checked on 2026-12-14: the 23 pairs are Table 4's observed NOEs, and 22 of the bounds are Table 4's; the paper plots
+G3H3'-t4CH3's upper bound as 6.30 A where Table 4 prints 6.50 (6.50 = 4.68 / 0.9 x 1.25, the table's own rule).
+Figure S14 draws 150-183 deg for t4 (Table 3) and 238-244 for G3 and G5 (Table 3: G3 238-244, G5 240-245).
+
+Usage: python3 check_figures.py SI_PDF [TABLE_CSV]   (needs PyMuPDF: pip install pymupdf)
+Exit status 0: the figures agree with the table; 1: they differ (each difference listed).
 """
 
 import csv
+import os
 import re
 import sys
 
@@ -19,8 +24,6 @@ import pymupdf
 
 GRAY = (0.549, 0.549, 0.549)
 BLACK = (0.0, 0.0, 0.0)
-# label residue -> residue number in DL7: d(G1 C2 G3 t4 G5 C6 G7) . d(C8 G9 C10 A11 C12 G13 C14)
-ATOMS = {"CH3": "H71 H72 H73"}  # the thymine methyl: its three protons
 
 
 def col(d):
@@ -102,13 +105,6 @@ def chi_ranges(page):
     return out
 
 
-def atoms(token):
-    """'G3H1'' -> (3, 'H1''), 't4CH3' -> (4, 'H71 H72 H73')."""
-    m = re.fullmatch(r"([GCATgcat])(\d+)(.+)", token)
-    res, name = int(m.group(2)), m.group(3)
-    return res, ATOMS.get(name, name)
-
-
 def main(argv):
     if not argv:
         print(__doc__)
@@ -122,19 +118,29 @@ def main(argv):
     ref = found["DL7 CHARMM36"]
     for title, rows in found.items():
         if rows != ref:
-            raise SystemExit(f"{title} gives other bounds than DL7 CHARMM36: nothing written")
+            print(f"the panels disagree: {title} against DL7 CHARMM36")
+            return 1
     chi = chi_ranges(doc[find_page(doc, "Figure S14")])
-    print(f"{len(ref)} DL7 NOE pairs, the same in {', '.join(found)}; NMR chi: t4 {chi[0]}, G3 / G5 {chi[1]}")
-    out = argv[1] if len(argv) > 1 else "dl7_noe_bounds.csv"
-    with open(out, "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["pair", "res1", "atoms1", "res2", "atoms2", "lower", "upper"])
-        for label, lo, hi in ref:
-            a, b = label.split("-")
-            (r1, a1), (r2, a2) = atoms(a), atoms(b)
-            w.writerow([label, r1, a1, r2, a2, f"{lo:.2f}", f"{hi:.2f}"])
-    print(f"wrote {out}")
-    return 0
+    print(f"{len(ref)} DL7 NOE pairs, the same in {', '.join(found)}; chi ranges drawn: t4 {chi[0]}, G3 / G5 {chi[1]}")
+    table = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "dl7_noe_bounds.csv")
+    with open(table, newline="") as fh:
+        observed = {r["pair"]: (float(r["lower"]), float(r["upper"]))
+                    for r in csv.DictReader(line for line in fh if not line.startswith("#")) if r["kind"] == "noe"}
+    differ = 0
+    for label, lo, hi in ref:
+        want = observed.get(label)
+        if want is None:
+            print(f"  {label}: plotted, not an observed NOE of the table")
+            differ += 1
+        elif (lo, hi) != want:
+            print(f"  {label}: plotted {lo:.2f}-{hi:.2f}, table {want[0]:.2f}-{want[1]:.2f}")
+            differ += 1
+    missing = set(observed) - {label for label, _lo, _hi in ref}
+    for label in sorted(missing):
+        print(f"  {label}: in the table, not plotted")
+    print(f"{len(ref) - differ} of {len(ref)} plotted bounds are the table's" + (f"; {len(missing)} not plotted"
+                                                                               if missing else ""))
+    return 1 if differ or missing else 0
 
 
 if __name__ == "__main__":

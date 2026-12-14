@@ -1,7 +1,8 @@
-"""validation/dl7: the shipped project is what make_plan.py writes and plans cleanly; the NOE table is the 23 DL7 pairs
-read off the paper's figures; the mirror check flips restart files correctly; the analysis finds every proton,
-names H2' / H2'' by position (and says where it swapped a topology's names), measures the hands and the puckers of a
-D and an L duplex alike, and counts NOE satisfaction as the paper defines it.  (The paper's DL7 files, the MD and
+"""validation/dl7: the shipped project is what make_plan.py writes and plans cleanly; the NMR tables are Blommers et
+al.'s (1994) Tables 4 and 3 as transcribed; the mirror check flips restart files correctly; the analysis finds every
+proton, names H2' / H2'' by position (and says where it swapped a topology's names), measures the hands, puckers and
+chi of a D and an L duplex alike, and counts NOE satisfaction as Bao, Xu & Huang define it and non-NOEs as lower
+bounds.  (The paper's DL7 files, the MD and
 AmberTools are not needed here.)"""
 
 import csv
@@ -42,6 +43,7 @@ def test_the_shipped_project(tmp_path):
         [(e.source, e.output, e.target, e.input) for e in made.workflow.edges]
     tools = [n.tool for n in shipped.workflow.nodes]
     assert tools.count("amber-md") == 12 and tools.count("amber-build") == 4 and tools.count("user-script") == 5
+    assert tools.count("input-file") == 8  # 2 duplexes, 2 x (topology, coordinates), Tables 3 and 4
     plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
     missing_data = lambda m: "data/DL7" in m or "not found" in m or "does not exist" in m  # noqa: E731
     bad = [(s.label, i.message) for s in plan.steps.values() for i in s.issues
@@ -60,16 +62,29 @@ def test_the_shipped_project(tmp_path):
     assert len(set(seeds)) == 12
 
 
-def test_the_noe_table():
-    with open(os.path.join(HERE, "dl7_noe_bounds.csv"), newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    assert len(rows) == 23
-    assert all(float(r["lower"]) < float(r["upper"]) for r in rows)
-    assert {int(r["res1"]) for r in rows} | {int(r["res2"]) for r in rows} == {3, 4, 5, 10, 11, 12}
-    assert rows[0] == {"pair": "G3H1'-t4H2'", "res1": "3", "atoms1": "H1'", "res2": "4", "atoms2": "H2'",
-                       "lower": "2.85", "upper": "3.96"}
-    digest = hashlib.sha256(open(os.path.join(HERE, "dl7_noe_bounds.csv"), "rb").read()).hexdigest()[:16]
-    assert digest == "4d81c719f93b5500", "the table changed: run extract_noe_bounds.py on the SI again and check it"
+def test_the_nmr_tables():
+    """Blommers, Tondelli & Garbesi 1994, Tables 4 and 3 as transcribed: 68 rows, 23 observed NOEs (the 23 pairs Bao,
+    Xu & Huang plot), 45 non-NOEs of which two are printed twice and two contradict observed NOEs; 14 residues."""
+    an = module("dl7_analysis")
+    rows = an.read_csv(os.path.join(HERE, "dl7_noe_bounds.csv"))
+    assert len(rows) == 68 and [int(r["row"]) for r in rows] == list(range(1, 69))
+    assert sum(r["kind"] == "noe" for r in rows) == 23 and sum(r["kind"] == "non-noe" for r in rows) == 45
+    assert all(float(r["lower"]) < float(r["upper"]) for r in rows if r["kind"] == "noe")
+    assert all(r["lower"] == "4.00" and r["upper"] == "" for r in rows if r["kind"] == "non-noe")
+    g3h3 = next(r for r in rows if r["pair"] == "G3H3'-t4CH3")
+    assert (g3h3["lower"], g3h3["upper"]) == ("4.68", "6.50")  # the 2026 figures draw 6.30
+    assert sum("left out" in r["note"] for r in rows) == 2 and sum("counted once" in r["note"] for r in rows) == 2
+    used = an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv"))
+    assert sum(n["kind"] == "noe" for n in used) == 23 and sum(n["kind"] == "non-noe" for n in used) == 41
+    res = an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv"))
+    assert [r["name"] for r in res] == ["G1", "C2", "G3", "t4", "G5", "C6", "G7", "C8", "G9", "C10", "A11", "C12",
+                                        "G13", "C14"]
+    by = {r["name"]: r for r in res}
+    assert by["t4"]["chi"] == (150.0, 183.0) and by["t4"]["xs"] == (0.85, 1.0) and by["C12"]["xs"] == (0.70, 0.85)
+    assert by["G5"]["chi"] == (240.0, 245.0)
+    for name, digest in (("dl7_noe_bounds.csv", "c63691c6777a6e09"), ("dl7_residues_nmr.csv", "ec5a93ce8e3a2243")):
+        got = hashlib.sha256(open(os.path.join(HERE, name), "rb").read()).hexdigest()[:16]
+        assert got == digest, f"{name} changed: check it against the 1994 paper's tables again"
 
 
 def test_mirrored_restart(tmp_path):
@@ -112,20 +127,22 @@ def test_the_analysis_measures_d_and_l_alike(duplexes, tmp_path, capsys):
     warnings.filterwarnings("ignore")
     an = module("dl7_analysis")
     noe = an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv"))
-    reps = {k: an.Replica(p, [p], noe, 0, 1, "mean") for k, p in duplexes.items()}
-    assert reps["D"].hand == {"t4": "D", "C12": "D"} and reps["L"].hand == {"t4": "L", "C12": "L"}
-    assert reps["D"].c2endo == reps["L"].c2endo  # the L puckers counted with the phase shifted by 180
+    res = an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv"))
+    reps = {k: an.Replica(p, [p], noe, res) for k, p in duplexes.items()}
+    assert set(reps["D"].hand.values()) == {"D"} and set(reps["L"].hand.values()) == {"L"}
+    for k in reps["D"].south:  # the L puckers counted with the phase shifted by 180
+        assert np.array_equal(reps["D"].south[k], reps["L"].south[k])
     for k in reps["D"].chi:  # a mirror image's chi is the D one negated
         assert np.allclose((reps["L"].chi[k] + reps["D"].chi[k]) % 360.0, 0.0, atol=1e-2) or \
             np.allclose((reps["L"].chi[k] + reps["D"].chi[k]) % 360.0, 360.0, atol=1e-2)
     for a, b in zip(reps["D"].noe, reps["L"].noe):  # distances do not change in a mirror image
         assert np.allclose(a, b, atol=2e-3)
     assert reps["D"].swapped == [] and reps["L"].swapped == []
-    sw = an.Replica(duplexes["L-swapped"], [duplexes["L-swapped"]], noe, 0, 1, "mean")
+    sw = an.Replica(duplexes["L-swapped"], [duplexes["L-swapped"]], noe, res)
     assert sw.swapped == [4]
     for a, b in zip(sw.noe, reps["L"].noe):  # named by position: the same protons as the unswapped L duplex
         assert np.allclose(a, b, atol=1e-6)
-    by_name = an.Replica(duplexes["L-swapped"], [duplexes["L-swapped"]], noe, 0, 1, "mean", h2="topology")
+    by_name = an.Replica(duplexes["L-swapped"], [duplexes["L-swapped"]], noe, res, h2="topology")
     k = [n["pair"] for n in noe].index("G3H1'-t4H2'")
     assert not np.allclose(by_name.noe[k], reps["L"].noe[k], atol=0.1)
 
@@ -136,21 +153,23 @@ def test_the_paper_s_noe_measures():
     assert s["within"] == 50.0 and s["below"] == 25.0
     assert s["rms_out"] == pytest.approx(np.sqrt((0.5 ** 2 + 0.5 ** 2) / 4))
     assert s["r_eff"] == pytest.approx(np.mean(np.array([2.0, 3.0, 4.0, 5.0]) ** -6) ** (-1 / 6))
+    non = an.noe_stats(np.array([3.0, 4.0, 9.0]), 4.0)  # a non-NOE: a lower bound only
+    assert non["within"] == pytest.approx(200 / 3) and non["rms_out"] == pytest.approx(np.sqrt(1 / 3))
 
 
 def test_the_command(duplexes, tmp_path, monkeypatch):
     warnings.filterwarnings("ignore")
     an = module("dl7_analysis")
     monkeypatch.chdir(tmp_path)
-    assert an.main(["--noe", os.path.join(HERE, "dl7_noe_bounds.csv"), "--arm", "D", duplexes["D"], duplexes["D"],
+    assert an.main(["--arm", "D", duplexes["D"], duplexes["D"],
                     "--arm", "L", duplexes["L-swapped"], duplexes["L-swapped"]]) == 0
     text = (tmp_path / "dl7_analysis.txt").read_text()
     assert "== D:" in text and "== L:" in text and "names swapped by position in residue(s) 4" in text
-    assert "chi t4:" in text and "C2'-endo C12" in text and "t4 N3 - A11 N1" in text
+    assert "observed NOEs:" in text and "non-NOEs:" in text and "of 41 silent" in text and "t4 N3 - A11 N1" in text
     rows = list(csv.DictReader(open(tmp_path / "dl7_noe.csv")))
-    assert len(rows) == 46 and {r["arm"] for r in rows} == {"D", "L"}
-    d = {r["pair"]: float(r["r_eff"]) for r in rows if r["arm"] == "D"}
-    l_ = {r["pair"]: float(r["r_eff"]) for r in rows if r["arm"] == "L"}
+    assert len(rows) == 2 * (64 + 14) and {r["arm"] for r in rows} == {"D", "L"}
+    d = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "D" and r["kind"] != "residue"}
+    l_ = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "L" and r["kind"] != "residue"}
     assert all(abs(d[k] - l_[k]) < 2e-3 for k in d)
 
 

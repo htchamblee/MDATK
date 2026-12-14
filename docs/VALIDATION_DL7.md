@@ -24,10 +24,10 @@ force fields: their L-thymidine is the D residue DT, with D-DNA atom types and o
 clearly misses:
 
 - **L-thymidine χ.** All three force fields put t4's glycosidic torsion around 140–150° (CHARMM36 near 160°).
-  The NMR structure has about 150–185° (their Fig. S14; the NMR range is read off the figure's dashed lines).
-- **Sugar puckers (their Table S5).** t4 is C2′-endo in every force field and in experiment (C36 99.5 %, OL21
-  99.9 %, OL24 100 %, experiment 100 %). C12, on the partner strand, has C36 64.5 ± 6.7 %, OL21 96.0 ± 0.1 %,
-  OL24 82.1 ± 2.2 %, experiment 78 %.
+  The NMR has 150–183° (Blommers et al., Table 3).
+- **Sugar puckers (their Table S5).** t4 is C2′-endo in every force field (C36 99.5 %, OL21 99.9 %, OL24
+  100 %); Table S5 gives experiment as 100 %, Blommers et al.'s Table 3 as 85–100 %. C12, on the partner strand,
+  has C36 64.5 ± 6.7 %, OL21 96.0 ± 0.1 %, OL24 82.1 ± 2.2 %, experiment 78 % (Table 3: 70–85 %).
 - **NOEs (their Fig. 4D).** About 45 % of snapshots within the bounds and an RMS deviation of 0.6–0.7 Å for all
   three force fields. Distances sit below the lower bounds systematically, but follow the trends; the authors
   note that DL7's bounds were derived differently from 1FV7's and 1FV8's.
@@ -74,17 +74,21 @@ Checked on `ol21/mini.pdb`:
   D-DNA in their topology (OS for O5′, O4′, O3′).
 - MDATK's chirality assignment (`pdbtools.assign_chirality`) reads residue 4 as L and the other 13 as D.
 
-**The NMR data.** They are not in the archive, but the paper plots them:
+**The NMR data** are not in the archive. They are Blommers et al.'s, transcribed from the 1994 paper:
 
-- **NOE bounds.** SI Figures S12 and S13 show DL7's 23 NOE pairs with their bounds as grey bars: G3–t4, t4–G5,
-  t4–A11 and C10–A11–C12. The figures are vector drawings, so `validation/dl7/extract_noe_bounds.py` reads the bars'
-  end points, calibrates each panel on its tick lines and rounds to 0.01 Å. The three DL7 panels (CHARMM36, OL21,
-  OL24), drawn at two scales, give identical bounds. The result is `validation/dl7/dl7_noe_bounds.csv`.
-- **t4 χ.** Figure S14's dashed lines give the NMR range: 150.0–183.0° for t4, 238.0–244.0° for G3 and G5.
-- **Puckers.** Table S5: t4 100 % C2′-endo, C12 78 %.
-
-These are Blommers et al.'s values as the 2026 paper plots them; the 1994 restraint table itself has not been
-consulted.
+- **Restraints.** Table 4 → `validation/dl7/dl7_noe_bounds.csv`, row by row:
+  - 23 observed NOEs, with bounds of the NOEFIT relaxation-matrix distance −10 % / +25 % (exchangeable protons:
+    upper bound 4 Å);
+  - 45 non-NOEs, no cross peak at up to 500 ms, distance at least 4 Å. 41 are used: two rows are printed twice,
+    and two contradict observed NOEs of the same table.
+- **Sugars and χ.** Table 3 → `validation/dl7/dl7_residues_nmr.csv`: for every residue, the S-type fraction x(S)
+  and the glycosidic torsion χ (t4: 0.85–1.00, 150–183°; C12: 0.70–0.85).
+- **The 2026 paper's version.** It plots the 23 observed NOEs (SI Figures S12, S13), and
+  `validation/dl7/check_figures.py` compares the figures' vector drawing with Table 4:
+  - 22 bounds are the table's;
+  - G3H3′–t4CH3 is plotted to 6.30 Å where the table prints 6.50 (its own −10 % / +25 % rule gives 6.50);
+  - Figure S14 draws G3's χ range (238–244°) for G5 too (Table 3: 240–245°);
+  - the non-NOEs are not used.
 
 ## Arms
 
@@ -170,17 +174,22 @@ replica, with the conventions of the paper's SI (proof of the sign rules):
   - separately, the NOEs involving t4, G3, G5, A11 and C12, where the arms differ.
   - Methyl protons (H71–H73 of thymines): the r⁻⁶ mean of the three in each frame (`--group sum` for the sum;
     the paper does not say which).
-- **Proton names in an L residue.** Checked on the paper's structure and MDATK's build of it (superposed on the
-  heavy atoms, RMSD 0.0005 Å):
+- **Proton names in an L residue.** Blommers et al. identify t4's H2′ by its coupling sum (Table 3: Σ2′ = 29.2 Hz;
+  the D residues' H2′ 28.0–29.7 Hz, H2″ 19.8–23.3 Hz). Couplings do not change in a mirror image, so the NMR's t4
+  H2′ is the mirror image of a D H2′: H2″ is cis to O3′, as in D-DNA. Checked on the paper's structure and MDATK's
+  build of it (superposed on the heavy atoms, RMSD 0.0005 Å):
   - MDATK names t4's C2′ hydrogens by their position: H2″ cis to O3′ (dihedral H–C2′–C3′–O3′ −8°), as in every D
     residue of both structures (−2 to −40°).
   - The paper's t4 has the opposite names: its H2″ is trans to O3′ (+152°), its H2′ cis (+28°). Its H5′ / H5″
     agree with MDATK's.
-  - The NOE bounds fit the position-based names better on the paper's own structure. G3H1′–t4H2′ (2.85–3.96 Å)
-    and G3H1′–t4H2″ (3.95–5.49 Å) measure 2.70 and 3.69 Å: 0.15 and 0.26 Å below their bounds. Under the paper's
+  - The NOE bounds agree on the paper's own structure. G3H1′–t4H2′ (2.85–3.96 Å) and G3H1′–t4H2″ (3.95–5.49 Å)
+    measure 2.70 and 3.69 Å with the position-based names: 0.15 and 0.26 Å below their bounds. Under the paper's
     names they measure 3.69 Å (inside) and 2.70 Å (1.25 Å below).
+  - The non-NOEs do not decide it: one involving t4's H2 protons would show a cross peak under either naming.
   - The analysis therefore names H2′ / H2″ by position in every arm and reports where it swapped a topology's
     names; `--h2-names topology` keeps them (to reproduce the paper's own numbers).
+- **Non-NOEs:** a pair is silent when its r_eff is at least 4 Å; report how many of the 41 stay silent.
+- **Every residue:** S-type fraction and χ against Table 3.
 - **Also report:**
   - t4's χ distribution against the NMR value (the paper's Fig. S14 left);
   - G3 and G5 χ (Fig. S14 right);
@@ -205,7 +214,7 @@ satisfaction is less telling than the difference between arms.
 
 ## Steps
 
-1. ~~The NMR data~~: `validation/dl7/dl7_noe_bounds.csv`, from the paper's SI figures (above).
+1. ~~The NMR data~~: Blommers et al.'s Tables 3 and 4, transcribed (above).
 2. `python3 validation/dl7/fetch_dl7.py`: the Zenodo archive, checked by sha256, into `validation/dl7/data/`.
 3. Open `validation/dl7/dl7_validation.mdatk.toml`; set the steps' environments and the MD steps' cluster
    profile. ~~The mirror checks~~ have passed in development; they run again first.
