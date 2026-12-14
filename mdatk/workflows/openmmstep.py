@@ -534,6 +534,16 @@ class OpenMMMDTool(Tool):
                    "total, and the root-mean-square force difference over the root-mean-square force.",
                    minimum=1e-7, maximum=0.1, digits=7,
                    requires={"source": "amoeba", "platform": GPU_PLATFORMS, "reference_check": True}),
+            Option("mirror_system", "Mirror check of the whole system", "bool", False,
+                   "AMOEBA in explicit solvent: the setup also reflects the solvated system x -> -x, box and all, "
+                   "and stops the step unless the energy of every force that can tell hands apart and the forces "
+                   "agree with the system's to 1e-8 relative on OpenMM's Reference platform (the CPU, double "
+                   "precision; about a minute per 10,000 atoms). The setup always checks the chains with L "
+                   "nucleotides alone, in vacuum; this adds what only the whole system has: PME multipoles, "
+                   "polarisation through water and ions, the periodic box. The van der Waals energy, a function of "
+                   "distances only, is logged: OpenMM's Reference neighbour list misses pairs in some triclinic "
+                   "boxes whose cutoff comes close to half their width (openmm/openmm#5612).",
+                   requires={"source": "amoeba", "solvent": "explicit"}),
         ], tooltip="Which OpenMM platform runs the stages and how."),
         Section("stages", "Stages", STAGE_OPTIONS, repeat=True, item_label="name", templates=_STAGE_TEMPLATES,
                 default_items=("min1", "min2", "heat", "eq", "eq-free", "prod"),
@@ -1211,6 +1221,10 @@ class OpenMMMDTool(Tool):
         out: List[Issue] = []
         key = ("input:structure",)
         data = ctx.data("structure")
+        if s["mirror_system"] and not self.implicit(s):
+            out.append(Issue("info", "mirror check of the whole system: the setup reflects the solvated system "
+                                     "and compares every force on the Reference platform (about a minute per 10,000 "
+                                     "atoms, on the CPU of the node that runs the setup)", ("mirror_system",)))
         if data.get("build") == "chimera" and data.get("chirality") == "mixed":
             out.append(Issue("error", "the structure is a D/L chimera (D and L residues joined in one chain): out of "
                                       "scope for the AMOEBA source for now", key))
@@ -1480,7 +1494,8 @@ class OpenMMMDTool(Tool):
                 "vdw_cutoff": s["vdw_cutoff"], "ewald_tol": s["amoeba_ewald_tol"], "mts": bool(s["mts"]),
                 "mts_inner": float(s["mts_inner"]),
                 "reference_check": bool(s["reference_check"] and s["platform"] in GPU_PLATFORMS),
-                "reference_tol": s["reference_tol"]}
+                "reference_tol": s["reference_tol"],
+                "mirror_system": bool(s["mirror_system"]) and not gk}
 
     def start_file(self, s, ctx) -> str:
         """The coordinates the first stage starts from: the input restart, or an AMOEBA system's starting state

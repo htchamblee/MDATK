@@ -14,6 +14,24 @@ the notes below.
 
 ## Unreleased
 
+- **Mirror images (`mdatk pdb mirror`, and *Mirror image* in the PDB hygiene step).** Writes the enantiomer of
+  a structure: an L aptamer from a D structure or back, a D-protein target, the L twin of a system. By default
+  every atom is inverted through the origin, which keeps a unit cell or periodic box exactly; `--plane x`
+  reflects x → −x, as the structure builder mirrors its L helices (a D helix so mirrored is the builder's L
+  helix atom for atom). Nucleotides get the other hand's names in the input's own scheme (or `--scheme`), amino
+  acids the CCD's D components (DAL …, which the PDB tools now read as polymer residues), atom names stay.
+  CRYST1 gets the space group's enantiomorph (or P 1 where that cannot be said, with a warning). MTRIX, BIOMT,
+  SMTRY, ANISOU, SEQRES and LINK records follow. Every sugar is measured again. The hygiene step tells the
+  steps after it the new hands.
+- **Mirror check of the whole system** (OpenMM step, AMOEBA in explicit solvent; off by default): the setup
+  reflects the solvated system with its box and stops unless every force that can tell hands apart agrees to 1e-8
+  on the Reference platform. The van der Waals energy is logged apart: OpenMM's Reference neighbour list misses
+  pairs in some triclinic boxes whose cutoff comes close to half their width
+  ([openmm/openmm#5612](https://github.com/openmm/openmm/issues/5612)), and AMOEBA's van der Waals goes through it
+  on the Reference and CPU platforms (about 1e-5 of it, checked against a 2 × 2 × 2 supercell).
+- **`mdatk mirror-compare`**: D runs against L runs mapped by the sign rules (torsions negated, P + 180°),
+  α … ζ, χ and P within the scatter between replicas; replicas by folder, segments joined, the hand of every
+  residue measured.
 - **AMOEBA mirror validation plans** (`validation/amoeba_mirror`): the whole solvated periodic system against
   its mirror image (1e-8 relative on the Reference platform), and the same duplex as D and as L (three replicas
   each) compared after the sign rules of Bao, Xu & Huang 2026. The DL7 validation plan for L-DNA junctions

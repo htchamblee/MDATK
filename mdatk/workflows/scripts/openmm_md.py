@@ -2384,6 +2384,94 @@ def check_mirror(system, topology, residues):
 MIRROR_TOL = 1e-8  # relative: energies by force, and forces against the largest force (MDATK-BUG-140)
 
 
+def mirror_differences(system, xyz, box, flip, mirror_box=None, apart=()):
+    """The energy of every force and the forces of ``system`` at ``xyz`` (nm; ``box``: periodic box vectors in nm,
+    or None) and at its mirror image ``xyz * flip`` (in ``mirror_box``, else ``box``), on the Reference platform
+    (double precision): (largest relative difference, [what differs by more than MIRROR_TOL], force names, {force
+    named in ``apart``: its relative difference}).  Energies are compared relative to their size (at least 1 kJ/mol),
+    the forces against the largest force (at least 1 kJ/mol/nm); the mirror image's forces are the original's times
+    ``flip``.  The forces named in ``apart`` are left out of the verdict and the forces compared, and their energy
+    differences returned on their own.  The system's force groups are changed (one per force)."""
+    mm, _app, unit = _openmm()
+    import numpy as np
+
+    names = []
+    for k, force in enumerate(system.getForces()):
+        force.setForceGroup(k % 32)
+        names.append(amoeba_force_name(force) or type(force).__name__)
+    judged = {k for k, name in enumerate(names[:32]) if name not in apart}
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+
+    def evaluate(coords, vectors):
+        if vectors is not None:
+            ctx.setPeriodicBoxVectors(*vectors)
+        ctx.setPositions(coords)
+        energies = [ctx.getState(getEnergy=True, groups={k}).getPotentialEnergy().value_in_unit(
+            unit.kilojoule_per_mole) for k in range(min(len(names), 32))]
+        forces = ctx.getState(getForces=True, groups=judged).getForces(asNumpy=True).value_in_unit(
+            unit.kilojoule_per_mole / unit.nanometer)
+        return energies, np.array(forces)
+
+    e1, f1 = evaluate(xyz, box)
+    e2, f2 = evaluate(xyz * flip, box if mirror_box is None else mirror_box)
+    worst, bad, aside = 0.0, [], {}
+    for k, (name, x, y) in enumerate(zip(names, e1, e2)):
+        rel = abs(x - y) / max(1.0, abs(x))
+        if k not in judged:
+            aside[name] = max(aside.get(name, 0.0), rel)
+            continue
+        worst = max(worst, rel)
+        if rel > MIRROR_TOL:
+            bad.append(f"{name} {x:.6f} / {y:.6f} kJ/mol")
+    frel = float(np.abs(f2 - f1 * flip).max()) / max(1.0, float(np.abs(f1).max()))
+    worst = max(worst, frel)
+    if frel > MIRROR_TOL:
+        bad.append(f"forces (largest difference {frel:.2e} of the largest force)")
+    return worst, bad, names, aside
+
+
+# The isotropic pair potentials: functions of the distances between atoms, which a mirror image keeps, so they cannot
+# tell hands apart.  OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff comes close to
+# half their width (openmm/openmm#5612, open for OpenMM 8.6.1), and AMOEBA's van der Waals goes through it on the
+# Reference and the CPU platform: its energy then depends on how the same lattice is written, by up to about 1e-5 of
+# it (checked against a 2 x 2 x 2 supercell, which all three ways of writing a 1300-atom octahedron agree with to
+# 1e-10).  The whole-system check logs its difference and leaves it out of the verdict.
+HAND_BLIND_FORCES = ("AmoebaVdwForce",)
+
+
+def system_mirror_check(system, xyz, box, log=None):
+    """The mirror check of the whole periodic system (the step's 'Mirror check of the whole system'): every atom
+    reflected x -> -x, the box with it (a stays along x, b and c get their x components negated: still OpenMM's
+    reduced form), and the energy of every force and the forces compared with the system's on the Reference
+    platform: PME multipoles, polarisation through water and ions, the box, everything the chains' check in vacuum
+    leaves out.  The van der Waals energy is compared too but only logged (:data:`HAND_BLIND_FORCES`).  ``xyz`` in A,
+    ``box`` (lengths A, angles deg).  Raises RunError naming what differs; returns the largest relative difference.
+    Works on a copy of the system."""
+    mm, _app, unit = _openmm()
+    import numpy as np
+
+    started = time.time()
+    copy = mm.XmlSerializer.clone(system)
+    coords = np.array(xyz, dtype=float) / 10.0
+    flip = np.array([-1.0, 1.0, 1.0])
+    vectors = [np.array(v.value_in_unit(unit.nanometer)) for v in _box_nm(box)]
+    mirrored = [mm.Vec3(*(v * (flip if k else 1.0))) for k, v in enumerate(vectors)] * unit.nanometer
+    worst, bad, names, aside = mirror_differences(copy, coords, _box_nm(box), flip, mirrored, HAND_BLIND_FORCES)
+    if bad:
+        raise RunError("the whole system and its mirror image (x -> -x, the box mirrored with it) do not have the "
+                       "same energies by force and mirrored forces: " + "; ".join(bad) + ". The system's parameters "
+                       "depend on the hand: its L nucleotides would not behave as the mirror image of D ones")
+    log_line(log, f"{TAG} mirror check (whole system): {len(xyz)} atoms reflected x -> -x with the box: the same "
+                  f"energy for each of the {len(names) - len(aside)} forces that can tell hands apart and mirrored forces "
+                  f"(largest relative difference {worst:.1e}; Reference platform, {time.time() - started:.0f} s)")
+    for name, rel in aside.items():
+        log_line(log, f"{TAG} mirror check (whole system): {name}, a function of distances only, differs by {rel:.1e}"
+                 + (" (OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff comes "
+                    "close to half their width, openmm/openmm#5612; a larger box or a shorter van der Waals cutoff "
+                    "avoids it)" if rel > MIRROR_TOL else ""))
+    return worst
+
+
 def mirror_energy_check(cfg, topology, positions, residues, log=None):
     """The numeric half of the mirror check (MDATK-BUG-140): the chains that hold L nucleotides, built alone in vacuum
     (generalized Kirkwood with the step's implicit solvent) with the step's force field on the Reference platform,
@@ -2405,35 +2493,8 @@ def mirror_energy_check(cfg, topology, positions, residues, log=None):
     sub.setPeriodicBoxVectors(None)
     a = cfg["amoeba"]  # (the step's polarisation: the structure and its mirror image take the same iterations)
     _ff, system = amoeba_system(cfg, sub)
-    names = []
-    for k, force in enumerate(system.getForces()):
-        force.setForceGroup(k % 32)
-        names.append(amoeba_force_name(force) or type(force).__name__)
-    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
     xyz = np.array(modeller.positions.value_in_unit(unit.nanometer))
-    flip = np.array([-1.0, 1.0, 1.0])
-
-    def evaluate(coords):
-        ctx.setPositions(coords)
-        energies = [ctx.getState(getEnergy=True, groups={k}).getPotentialEnergy().value_in_unit(
-            unit.kilojoule_per_mole) for k in range(min(len(names), 32))]
-        forces = ctx.getState(getForces=True).getForces(asNumpy=True).value_in_unit(
-            unit.kilojoule_per_mole / unit.nanometer)
-        return energies, np.array(forces)
-
-    e1, f1 = evaluate(xyz)
-    e2, f2 = evaluate(xyz * flip)
-    worst, bad = 0.0, []
-    for name, x, y in zip(names, e1, e2):
-        rel = abs(x - y) / max(1.0, abs(x))
-        worst = max(worst, rel)
-        if rel > MIRROR_TOL:
-            bad.append(f"{name} {x:.6f} / {y:.6f} kJ/mol")
-    scale = max(1.0, float(np.abs(f1).max()))
-    frel = float(np.abs(f2 - f1 * flip).max()) / scale
-    worst = max(worst, frel)
-    if frel > MIRROR_TOL:
-        bad.append(f"forces (largest difference {frel:.2e} of the largest force)")
+    worst, bad, names, _aside = mirror_differences(system, xyz, None, np.array([-1.0, 1.0, 1.0]))
     if bad:
         raise RunError("the L nucleotides take the parameters of the D templates, but their structure and its mirror "
                        "image do not have the same energies by force and mirrored forces (the parameters depend on "
@@ -2652,6 +2713,8 @@ def _setup(cfg, a, log):
         log_line(log, f"{TAG} mirror check: passed for {n_l} L nucleotides (no chirality atoms or y components in "
                       "their multipoles, torsion phases 0 / 180 degrees, no torsion-torsion terms)")
         mirror_energy_check(cfg, pdb.topology, pdb.positions, residues, log)
+    if a.get("mirror_system"):
+        system_mirror_check(system, xyz, box, log)
     charge = 0.0
     for force in system.getForces():
         if isinstance(force, mm.AmoebaMultipoleForce):

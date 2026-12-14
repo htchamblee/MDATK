@@ -2066,10 +2066,27 @@ in `…_setup_….out`:
   strand and its mirror image with L names, through the helper's own system building (no cutoff, mutual
   polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
   kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
-  assignment) after minimisation and MD. Two ready plans in
-  [validation/amoeba_mirror](validation/amoeba_mirror/README.md) go further: the whole solvated periodic system
-  against its mirror image (PME, polarisation through water and ions, the box), and the same duplex run as D and
-  as L (three replicas each), compared after the paper's sign rules.
+  assignment) after minimisation and MD.
+
+  <a id="mirror-check-system"></a>*Mirror check of the whole system* (off by default; explicit solvent) adds the
+  check of the solvated system the run uses: PME multipoles, polarisation through water and ions, the periodic
+  box. The setup reflects every atom x → −x and the box with it (a stays along x, b and c get their x components
+  negated, which is still OpenMM's reduced form). It stops unless every force that can tell hands apart has the
+  same energy and mirrored forces, to 1e-8 relative on the Reference platform. That takes about a minute per
+  10,000 atoms. A 19,896-atom L duplex in a truncated octahedron agreed to 9.2e-12 (forces 3e-15).
+
+  The van der Waals energy is logged but left out of the verdict. It is a function of distances only, so it
+  cannot tell hands apart, and OpenMM's Reference neighbour list misses pairs in some triclinic boxes whose cutoff
+  comes close to half their width ([openmm/openmm#5612](https://github.com/openmm/openmm/issues/5612), open for
+  OpenMM 8.6.1). AMOEBA's van der Waals goes through it on the Reference and CPU platforms. In a 1,300-atom
+  truncated octahedron with an 8 Å cutoff (9.2 Å half width), the original, inverted and reflected systems differ
+  from the 2 × 2 × 2 supercell's energy per cell by 0.015, 0.11 and 0.027 kJ/mol out of 10,006 (about 1e-5). The
+  three supercells agree to 1e-10. With MDATK's defaults (13 Å padding, 12 Å cutoff) the box is far larger than
+  that, and GPU runs do not use this code.
+
+  Two ready plans in [validation/amoeba_mirror](validation/amoeba_mirror/README.md) go further: the whole
+  solvated periodic system against its mirror image, and the same duplex run as D and as L (three replicas each),
+  compared after the paper's sign rules.
 - **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
   the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
   OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a
@@ -2754,6 +2771,61 @@ mdatk pdb clean rosetta.pdb -o amber.pdb --scheme amber     # L names from the g
 mdatk pdb clean cpptraj.pdb -o fixed.pdb --chain-reference start.pdb --scheme amber
 mdatk pdb clean chimerax.pdb -o rosetta.pdb --scheme rosetta --l-ranges C --renumber --keep-gaps
 mdatk pdb to-lrna in.pdb A:45-73 -o out.pdb [--no-terminal-names]   # the to_lrna.sh replacement
+mdatk pdb mirror d_aptamer.pdb -o l_aptamer.pdb                # the mirror image (the enantiomer)
+mdatk pdb mirror complex.pdb -o mirror.pdb --plane x --scheme amber   # x -> -x, Amber names
+```
+
+<a id="pdb-mirror"></a>`mdatk pdb mirror` writes the **mirror image** of a structure: an L aptamer from a D
+structure (or back), a D-protein target for a mirror-image selection, the L twin of a system for a D/L
+comparison. By default every atom is inverted through the origin (x, y, z → −x, −y, −z). That is the same
+enantiomer as a reflection, turned 180°, and it keeps a unit cell or periodic box exactly: CRYST1 keeps its
+cell and gets the space group's enantiomorph (P 41 21 2 → P 43 21 2 …; I 41, I 41 2 2 and F 41 3 2 need
+another origin and become P 1, with a warning). `--plane x` reflects x → −x instead, the convention of the
+structure builder's L helices (a D helix mirrored so gives the builder's L helix atom for atom). `y` and `z`
+are the other planes. A reflection rewrites the cell angles for the mirrored lattice in the PDB's frame
+(x: α, 180° − β, 180° − γ) and writes P 1 for any other space group. `--centre` mirrors through the centre
+of the atoms, so the model stays in place; a space group then becomes P 1.
+
+- **Names** follow the hands: every nucleotide gets the other hand's name, in the input's own scheme. Amber
+  names stay Amber (A5 → LA5, LDA → DA), plain names stay plain (A → 0A, DA → 0DA, as the structure builder
+  writes them), and CCD names with terminal variants stay CCD (0A5 → A). `--scheme` names them in another
+  scheme. A D file in CCD names cannot be told from plain names (the CCD's D names have no terminal
+  variants): give `--scheme ccd` for 0A5 / 0A3 ends.
+- **Amino acids** become the CCD's D components (ALA ↔ DAL, MET ↔ MED, ASN ↔ DSG …; glycine has no hand).
+  The PDB tools and the hygiene step read the D components as polymer residues. Amber's protonation variants
+  (HIE, CYX …) have no D names: they keep theirs, with a warning.
+- **Atom names** stay: an L residue is the mirror image of the D residue, OP1 / OP2 and the C5′ hydrogens
+  included, as the builder writes it. Waters and ions have no hand. Any other residue keeps its name and is
+  listed: a chiral ligand or modified residue becomes its enantiomer, another compound.
+- **Records**: ANISOU tensors, MTRIXn, REMARK 350 BIOMTn and REMARK 290 SMTRYn are transformed with the
+  coordinates, SEQRES and LINK records are renamed, and SCALEn / ORIGXn (which follow from CRYST1) and
+  MDATK's REMARK 950 annotations are dropped.
+
+Every mirrored sugar is measured again and must have the other hand. The planner's *PDB hygiene* step does
+the same with *Mirror image* ([below](#pdb-hygiene-for-the-next-step)).
+
+<a id="mirror-compare"></a>`mdatk mirror-compare` compares the same nucleic acid simulated as D and as L. A
+force field that treats both hands alike gives an L ensemble that is the mirror image of the D one. The L runs
+are mapped onto D by the sign rules of Bao, Xu & Huang (J. Chem. Theory Comput. 2026): every torsion negated,
+so the pseudorotation phase comes out as P + 180°. Then α, β, γ, δ, ε, ζ, χ and P are compared with D.
+
+- **Verdict:** for each torsion, pooled over the nucleotides, the Jensen–Shannon divergence between D and mapped
+  L (base 2, 10° bins) must be no larger than the largest divergence between two replicas of one hand.
+- **Report:** the divergences, the circular means, and the C3′-endo / C2′-endo fractions.
+- **Hands:** every residue's hand is measured at C4′, and a residue of the other hand than its run is named.
+- **Replicas:** each `-d` / `-l` value is a list of trajectories (commas or new lines, as a custom script step's
+  `$MDATK_IN_…` variables hold them). Its files are grouped by folder: one folder is one replica, and the
+  segments of a production run are joined in the order given.
+- **Topology:** `--d-top` / `--l-top`, else the OpenMM AMOEBA step's `*_system_*.pdb` next to each trajectory,
+  else the folder's one Amber topology.
+- **Backbone links:** residues are linked through α, ε and ζ only where O3′ and the next P are bonded, so
+  strands numbered on without chain ids are not joined.
+- **Exit status:** 0 when every torsion is within the scatter, 1 otherwise. Needs MDAnalysis.
+
+```bash
+mdatk mirror-compare -d "D-rep*/*_prod_*.dcd" -l L-rep1/a.dcd,L-rep1/b.dcd -l L-rep2/a.dcd \
+    --start 100 -o mirror_compare.txt --table mirror_compare.csv   # patterns are expanded, sorted
+mdatk mirror-compare -d "$MDATK_IN_D_TRAJ" -l "$MDATK_IN_L_TRAJ" -o report.txt   # in a custom script step
 ```
 
 Add `-p project.mdatk.toml` to record the clean-up in the project's step log. The same module is
@@ -2842,9 +2914,12 @@ The operations, in the order the script applies them (`mdatk.hygiene`):
   **numbers** (kept by default: later steps name residues by them; or per chain from 1), **records**,
   **LINK records** (they follow their residues; those to waters and ions can be dropped; a D/L chimera's
   3′–3′ / 5′–5′ junctions are preserved, never repaired), **CRYST1** kept or removed. CONECT records go.
+- **Mirror image** (*no* by default; *invert through the origin* or *reflect x → −x*): the enantiomer of the
+  whole structure, as [`mdatk pdb mirror`](#pdb-mirror) writes it, before the names are set. The facts the
+  step passes on (D, L, L-RNA) follow, so an OpenMM or Amber step after it sees L-RNA.
 
-Hands are never changed: nothing is mirrored, a residue is never renamed against its measured hand, and
-the L residues of a program of D-RNA only (SimRNA, RNAMake) are refused. What a target cannot take and the
+Hands change only with *Mirror image*. Otherwise nothing is mirrored, a residue is never renamed against its
+measured hand, and the L residues of a program of D-RNA only (SimRNA, RNAMake) are refused. What a target cannot take and the
 step cannot repair (a refusal) stops the script with the report written and no PDB, or (*When something
 cannot be repaired*: write it anyway) is listed in the report. An empty slot of a model check is passed on
 as it is.
@@ -3955,8 +4030,10 @@ mdatk workflow generate user-script -i NAME=PATH --set source=file --set script_
     --set interpreter=bash|python3|custom [--set command=CMD] --set 'inputs=[...]' \
     --set 'outputs=[...]' --set 'arguments=...'      a custom script step (see Custom scripts)
 mdatk workflow restraints --top PARM7 --sequence SEQ --dotbracket DB [--wobble] -o OUT.dist
-mdatk pdb check|clean|to-lrna|annotate|qc   (see PDB clean-up and Model checks)
-mdatk pdb check|clean|to-lrna|annotate|interface   (see PDB clean-up, Decoy interfaces)
+mdatk pdb check|clean|to-lrna|mirror|annotate|qc   (see PDB clean-up and Model checks)
+mdatk mirror-compare -d TRAJS [-d ...] -l TRAJS [-l ...] [--d-top F] [--l-top F] [--start N] [--step N]
+    [-o REPORT] [--table CSV]   D runs against mapped L runs (see Mirror images)
+mdatk pdb check|clean|to-lrna|mirror|annotate|interface   (see PDB clean-up, Decoy interfaces)
 mdatk decoys census|clusters|support   interfaces of an ensemble of models (see Decoy interfaces)
 mdatk build helix|chimera|mutate|fit   (see Structure builder, D/L chimeras)
 mdatk dict list|smiles|finish|pubchem   (see Restraint dictionaries; only 'pubchem' uses the network)
