@@ -2066,7 +2066,10 @@ in `…_setup_….out`:
   strand and its mirror image with L names, through the helper's own system building (no cutoff, mutual
   polarisation converged to 1e-8 D), have energies that agree to 1.2e-9 kJ/mol and mirrored forces to 1e-8
   kJ/mol/nm, also for a randomly distorted conformation; an L strand keeps its L hands (MDATK's chirality
-  assignment) after minimisation and MD.
+  assignment) after minimisation and MD. Two ready plans in
+  [validation/amoeba_mirror](validation/amoeba_mirror/README.md) go further: the whole solvated periodic system
+  against its mirror image (PME, polarisation through water and ions, the box), and the same duplex run as D and
+  as L (three replicas each), compared after the paper's sign rules.
 - **Solvation** (*Solvate and add ions*, on by default): OpenMM's `Modeller.addSolvent` adds the water, with
   the van der Waals radii of `amber14-all.xml` + TIP3P deciding which waters overlap the solute (the same on every
   OpenMM version; AMOEBA's radii would keep about 6 % more waters, and OpenMM before 8.4 cannot use them), in a
