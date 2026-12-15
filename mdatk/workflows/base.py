@@ -221,12 +221,16 @@ class Tool:
         """Complete ``settings`` with defaults and coerce types.
 
         Invalid values fall back to their default with a warning issue;
-        unknown keys are dropped (logged), so project files from other versions
-        still load.
+        unknown keys are dropped, so project files from other versions
+        still load: logged, and a warning issue that names them, also in a
+        repeated section's records (a later MDATK's option has no effect here,
+        and the step would run without it unseen; keys of an older MDATK that a
+        step's ``normalise`` turns into today's, ``legacy_keys``, are no news).
         """
         settings = dict(settings or {})
         out = self.defaults()
         known = set(out)
+        record_unknown: Dict[str, List[str]] = {}  # repeated section -> "record: key" it does not know
         for s in self.sections:
             if s.repeat:
                 raw = settings.get(s.key)
@@ -241,6 +245,11 @@ class Tool:
                         self._bad(issues, f"{s.key}.{k}", "expected an object")
                         continue
                     clean = s.record_defaults()
+                    extra = sorted(set(rec) - {o.key for o in s.options})
+                    if extra:
+                        label = rec.get(s.item_label) if s.item_label else None
+                        where = f"{s.key} {k + 1}" + (f" ({label})" if isinstance(label, str) and label else "")
+                        record_unknown.setdefault(s.key, []).append(f"{where}: {', '.join(extra)}")
                     for o in s.options:
                         if o.key in rec:
                             try:
@@ -256,9 +265,16 @@ class Tool:
                             out[o.key] = o.coerce(settings[o.key])
                         except ValueError as exc:
                             self._bad(issues, o.key, str(exc))
-        unknown = sorted(set(settings) - known)
+        unknown = sorted(set(settings) - known - set(self.legacy_keys))
         if unknown:
             log.warning("%s: ignoring unknown settings %s", self.name, ", ".join(unknown))
+        if issues is not None and (unknown or record_unknown):
+            named = ", ".join(unknown + [item for items in record_unknown.values() for item in items])
+            issues.append(Issue(
+                "warning", f"settings this {PROJECT_ABBREV} ({__version__}) does not know, so they have no effect: "
+                           f"{named}. From a later {PROJECT_ABBREV}? Update {PROJECT_ABBREV} (and restart it) to "
+                           "use them, or remove them",
+                tuple(unknown) + tuple(record_unknown)))
         return out
 
     def stored_settings(self, settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:

@@ -80,7 +80,8 @@ def test_normalise_defaults_bad_values_and_records():
                         "stages": [{"name": "only", "kind": "min", "maxcyc": "oops"}]}, issues)
     assert s["engine"] == "pmemd.cuda" and s["nproc"] == 4
     assert [st["name"] for st in s["stages"]] == ["only"] and s["stages"][0]["maxcyc"] == 2000
-    assert len(issues) == 2 and all(i.level == "warning" for i in issues)
+    assert len(issues) == 3 and all(i.level == "warning" for i in issues)  # two bad values, one unknown key
+    assert [i.keys for i in issues if "does not know" in i.message] == [("unknown_key",)]
     assert [st["name"] for st in tool.normalise({})["stages"]] == ["min1", "min2", "heat", "eq", "eq-free",
                                                                       "prod"]
 
