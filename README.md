@@ -4288,8 +4288,10 @@ installed, updated and removed in a temporary data folder next to files MDATK di
   MPI launcher; an Amber build's `tleap`, `parmed` …; NAMD MDFF's NAMD and `sander`) are found in the environment the script gets, after
   its conda environment, *Setup file* and *Setup commands*; a missing one stops the step at once, naming
   the program and why, in the same words from a terminal and from the menu (only the sentence on which
-  environment the scripts get differs). A script that still exits 127 has the command bash did not find
-  named the same way. *Setup file* (Environment) is a shell file the script sources if it exists (e.g.
+  environment the scripts get differs). A program that is found but cannot start because the loader does not
+  find one of its shared libraries (`ldd` says *not found*; e.g. `pmemd.cuda` without the CUDA toolkit's
+  `libcufft.so.11` on `LD_LIBRARY_PATH`) stops the step the same way, naming the libraries and where to point the
+  loader. A script that still exits 127 has the command bash did not find named the same way. *Setup file* (Environment) is a shell file the script sources if it exists (e.g.
   `/opt/amber26/amber.sh`) and skips with a warning if not; `module load` needs the modules init file
   sourced first when RNAdo was started from the menu (no login profile).
 - 3D representations are made for nucleic acids. Protein chains get a round tube through CA in

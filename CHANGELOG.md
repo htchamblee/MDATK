@@ -14,6 +14,11 @@ the notes below.
 
 ## Unreleased
 
+- **Programs that cannot start are caught before the script runs.** The check of a step's programs (in its Conda
+  environment, Setup file and Setup commands) now also runs `ldd` on every program it finds. One whose shared
+  libraries the loader does not find (pmemd.cuda without the CUDA toolkit's `libcufft.so.11`) stops the step at once
+  with the program, the libraries and where to point the loader (`LD_LIBRARY_PATH` in the Setup commands; for CUDA
+  libraries, the toolkit version the program was built with). It used to start and fail with exit status 127.
 - **Settings this MDATK does not know are a planner warning.** A step setting from a later MDATK (or a misspelt key
   in a hand-edited project file) has no effect; it used to be written to the log only. The planner now names it, also
   inside stage records ("stages 3 (heat): …"), and says to update and restart MDATK. A DL7 plan written for *Mirror

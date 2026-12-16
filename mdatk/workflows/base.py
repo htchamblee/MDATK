@@ -363,7 +363,8 @@ class Tool:
         script matches where it calls it (a script needs only the programs it calls: a main script whose
         stages all run separately calls no MD engine).  Before MDATK runs a script it checks them in the
         environment the script gets (its conda environment, setup file and setup commands; mdatk.workflows.
-        runner.missing_programs), so a missing program stops the step at once, not hours into it."""
+        runner.program_check), so a missing program, or one whose shared libraries the loader cannot find, stops
+        the step at once, not hours into it."""
         return []
 
     def cluster_modules(self, s: Dict[str, Any]) -> List[str]:
