@@ -463,29 +463,75 @@ def called_programs(path: str, programs: Sequence[Tuple[str, str]]) -> List[str]
     return out
 
 
-def missing_programs(path: str, programs: Sequence[str], setup: Sequence[str],
-                     environ: Dict[str, str]) -> "tuple[List[str], List[str]]":
-    """(programs not found, error lines of the set-up) after running the script's environment lines
-    ``setup`` with ``environ`` in its folder, as the script will before its first program."""
+def program_check(path: str, programs: Sequence[str], setup: Sequence[str],
+                  environ: Dict[str, str]) -> "tuple[List[str], List[str], Dict[str, List[str]]]":
+    """(programs not found, error lines of the set-up, {program: shared libraries the loader cannot find}) after
+    running the script's environment lines ``setup`` with ``environ`` in its folder, as the script will before its
+    first program.  The libraries are ldd's 'not found' lines for every program found that is a dynamically
+    linked executable (where ldd exists: Linux): such a program is on PATH but cannot start (exit status 127,
+    e.g. pmemd.cuda without the CUDA toolkit's libcufft.so.11 on LD_LIBRARY_PATH)."""
     bash = shutil.which("bash", path=environ.get("PATH") or os.defpath) or shutil.which("bash")
     if not programs or bash is None:
-        return [], []
-    mark = "__MDATK_MISSING__"
+        return [], [], {}
+    mark, libs_mark = "__MDATK_MISSING__", "__MDATK_LIBS__"
+    names = " ".join(shell_quote(p) for p in programs)
     check = "\n".join(list(setup) + [
         f"echo {mark}",
-        "for p in " + " ".join(shell_quote(p) for p in programs) + "; do",
+        f"for p in {names}; do",
         '  command -v "$p" >/dev/null 2>&1 || echo "$p"',
-        "done"])
+        "done",
+        f"echo {libs_mark}",
+        "if command -v ldd >/dev/null 2>&1; then",
+        f"  for p in {names}; do",
+        '    f=$(command -v "$p" 2>/dev/null) || continue',
+        '    case "$f" in /*) ;; *) continue ;; esac',  # a function or builtin: nothing to load
+        '    ldd "$f" 2>/dev/null | while read -r lib arrow rest; do',
+        '      [ "$arrow" = "=>" ] && [ "${rest#not found}" != "$rest" ] && printf \'%s\\t%s\\n\' "$p" "$lib"',
+        "    done",
+        "  done",
+        "fi"])
     try:
         res = subprocess.run([bash, "-c", check], cwd=os.path.dirname(path) or ".", env=environ,
                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
                              timeout=120, start_new_session=True, close_fds=True)
     except (OSError, subprocess.TimeoutExpired):
-        return [], []
+        return [], [], {}
     out = res.stdout.split(mark + "\n", 1)
-    missing = [ln.strip() for ln in out[1].splitlines() if ln.strip()] if len(out) == 2 else []
+    missing: List[str] = []
+    libraries: Dict[str, List[str]] = {}
+    if len(out) == 2:
+        found, _, libs = out[1].partition(libs_mark + "\n")
+        missing = [ln.strip() for ln in found.splitlines() if ln.strip()]
+        for ln in libs.splitlines():
+            prog, _, lib = ln.partition("\t")
+            if prog and lib and lib not in libraries.setdefault(prog, []):
+                libraries[prog].append(lib)
     errors = [ln.strip() for ln in res.stderr.splitlines() if ln.strip()]
+    return missing, errors, libraries
+
+
+def missing_programs(path: str, programs: Sequence[str], setup: Sequence[str],
+                     environ: Dict[str, str]) -> "tuple[List[str], List[str]]":
+    """(programs not found, error lines of the set-up): :func:`program_check` without the libraries."""
+    missing, errors, _libraries = program_check(path, programs, setup, environ)
     return missing, errors
+
+
+def library_message(libraries: Dict[str, List[str]]) -> str:
+    """Why programs that are on PATH cannot start: the shared libraries the loader does not find, and where to point
+    it (the CUDA toolkit's for an MD engine built with CUDA)."""
+    parts = [f"{prog} cannot start: shared librar{'ies' if len(libs) > 1 else 'y'} not found: {', '.join(libs)}"
+             for prog, libs in libraries.items()]
+    text = "; ".join(parts) + (". The loader looks in LD_LIBRARY_PATH after the step's Conda environment, Setup file "
+                               "and Setup commands: add the folder that holds them in the Setup commands, e.g. "
+                               "'export LD_LIBRARY_PATH=/path/to/lib:${LD_LIBRARY_PATH:-}'")
+    every = [lib for libs in libraries.values() for lib in libs]
+    if any(lib.startswith(("libcu", "libnv")) for lib in every):
+        text += (". libcufft, libcublas, libcurand, libcudart … are the CUDA toolkit's runtime libraries, which the "
+                 "GPU driver does not include: the folder of the CUDA version the program was built with (e.g. "
+                 "/usr/local/cuda-12.4/lib64; libcufft.so.11 is cuFFT of CUDA 12, libcufft.so.10 of CUDA 11), or "
+                 "the lib folder of a Conda environment with NVIDIA's libcufft / libcublas / libcurand packages")
+    return text
 
 
 def runs_in_shell_env() -> bool:
@@ -601,8 +647,9 @@ def run_script(path: str, on_line: LineFn, cancel: Optional[Flag] = None,
     (RNAdo highlights it); the captured output holds both streams in the order their lines arrived.
     ``env``: variables set for the script on top of MDATK's environment (e.g. CUDA_VISIBLE_DEVICES).
     ``programs`` (program, call pattern) and ``setup`` (the script's environment lines): the programs the
-    script calls are checked first, in the environment it gets; a missing one raises :class:`ScriptFailed`
-    (``.missing`` names them) without starting the script."""
+    script calls are checked first, in the environment it gets; a missing one, or one whose shared libraries the
+    loader cannot find, raises :class:`ScriptFailed` (``.missing`` names them; ``.libraries``: {program: libraries})
+    without starting the script."""
     problem = runner_problem()
     if problem:
         raise ScriptFailed(problem)
@@ -612,11 +659,16 @@ def run_script(path: str, on_line: LineFn, cancel: Optional[Flag] = None,
     environ, from_shell = script_environ(path, on_line, env)
     needed = called_programs(path, programs)
     if needed:
-        missing, errors = missing_programs(path, needed, setup, environ)
+        missing, errors, libraries = program_check(path, needed, setup, environ)
         if missing:
             exc = ScriptFailed(f"{os.path.basename(path)} not started: "
                                + program_message(missing, from_shell, errors))
             exc.missing = missing
+            raise exc
+        if libraries:
+            exc = ScriptFailed(f"{os.path.basename(path)} not started: " + library_message(libraries))
+            exc.missing = []
+            exc.libraries = libraries
             raise exc
         on_line(f"Programs found: {', '.join(needed)}")
     # own process group: cancelling stops its children too; child_env: no bundle settings (frozen build);
