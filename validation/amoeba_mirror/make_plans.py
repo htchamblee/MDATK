@@ -39,7 +39,8 @@ def stage(name, title, kind, **kw):
 
 
 def md_stages(seed):
-    """MDATK's AMOEBA stages without the helix-pair restraints (no DISANG file), the production 20 ns at 1 fs.
+    """MDATK's AMOEBA stages without the helix-pair restraints (no DISANG file), the production 20 ns at 1 fs: four
+    segments of 5,000,000 steps (a stage runs 'segments' runs of nstlim steps each).
     The heating and equilibration stages have their own seeds (seed + stage number), the production none (a
     fixed seed would repeat the same random forces in every segment), so the replicas are independent."""
     return [
@@ -50,7 +51,7 @@ def md_stages(seed):
         stage("eq", "NPT eq, light restraint", "md", nstlim=50000, restart="continue", posres=True,
               posres_wt=1.0, ig=seed + 4),
         stage("eq-free", "Unrestrained NPT eq", "md", nstlim=50000, restart="continue", ig=seed + 5),
-        stage("prod", "Production 20 ns", "md", nstlim=20_000_000, restart="continue", ntpr=5000, ntwx=10000,
+        stage("prod", "Production 20 ns", "md", nstlim=5_000_000, restart="continue", ntpr=5000, ntwx=10000,
               ntwr=100000, segments=4, production=True),  # no fixed seed: segments would repeat it
     ]
 
@@ -99,7 +100,7 @@ def mirror_compare():
         "placement and velocity seeds), 20 ns of production at 1 fs each (4 segments of 5 ns). "
         "mirror_compare.py negates every L torsion (P comes out as P + 180) and compares alpha..zeta, chi and P "
         "with D: the Jensen-Shannon divergence between D and mapped L must be within the largest divergence "
-        "between two replicas of one hand. Longer runs (50 ns): raise the production stage's nstlim in every "
+        "between two replicas of one hand. Longer runs: more segments of 5 ns in the production stage of every "
         "replica.\n\n" + ENV_NOTE)))
     hands = {}
     for row, hand in enumerate(("D", "L")):

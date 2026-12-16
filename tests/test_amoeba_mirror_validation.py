@@ -55,6 +55,9 @@ def test_shipped_plans(tmp_path, name):
         assert sorted(n.folder_tag for n in reps) == [f"{h}-rep{k}" for h in "DL" for k in (1, 2, 3)]
         assert len({n.settings["ion_seed"] for n in reps}) == 6
         assert len({n.settings["stages"][2]["ig"] for n in reps}) == 6
+        for n in reps:  # 20 ns of production: a stage runs 'segments' runs of nstlim steps each, here at 1 fs
+            prod = n.settings["stages"][-1]
+            assert prod["production"] and prod["nstlim"] * 0.001 * prod["segments"] == 20_000.0
 
 
 def _frames(text):
