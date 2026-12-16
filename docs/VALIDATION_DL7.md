@@ -140,11 +140,19 @@ As the paper's, on MDATK's *Amber · MD stages* (pmemd.cuda), with the settings 
 | min1, min2 | minimisation, solute heavy atoms restrained (`:1-14&!@H=`, 10 kcal/mol/Å²), then released | `maxcyc` 5000 |
 | heat | 200 ps NVT, Langevin γ = 1 ps⁻¹, 0 → 298 K over 100 ps, dt 1 fs, solute heavy atoms restrained | `dt` 0.001, `ramp` on, `posres` on, `posres_wt` 10 |
 | eq-nvt | 400 ps NVT, dt 2 fs, restraints removed | `ensemble` nvt, `dt` 0.002, `shake` on (bonds to H) |
+| settle (C arms only) | 200 ps NPT as 40 runs of 5 ps, before eq-npt (below) | `segments` 40, `nstlim` 2500, `ntwx` 0 |
 | eq-npt | 10 ns NPT, Monte Carlo barostat, 1 atm | `ensemble` npt, `barostat` mc, `pres0` 1 |
 | prod | 1 µs NPT per replica, frames every 40 ps (25,000), in 10 segments of 100 ns | `ntwx` 20000 at 2 fs |
 
 Every stage has `temp0` 298, `cut` 12 and the terminal-pair restraints; heat, eq-nvt and eq-npt have their own
 seeds per replica, the production none (a fixed seed would repeat in every segment).
+
+- **The C arms' settle stage:** the paper's deposited systems start at 0.74 g/cc (MDATK's builds of A and B at
+  0.81). pmemd.cuda sets up its non-bonded grid once per run and stops when the box shrinks too far from the box it
+  started with ("Periodic box dimensions have changed too much from their initial values"). In a single 10 ns
+  eq-npt run, the C replicas stopped 14 ps in, at 0.85 g/cc. Each of the 40 short runs starts a new pmemd.cuda
+  run with a grid for its own box, so the density settles in steps. The stage only lets the box shrink; eq-npt
+  that follows is the same in all four arms. It belongs in the report as a difference in equilibration only.
 
 - **Cutoff:** 12 Å (`cut` 12). The paper used LJ-PME for the Lennard-Jones terms. MDATK's stages expose no LJ-PME
   setting, so the runs use Amber's long-range dispersion correction. That is the same in all four arms; it

@@ -18,6 +18,11 @@ Each arm runs three replicas of the paper's protocol (298 K, 12 Å cutoff, termi
 heating at 1 fs, 10 ns NPT, 1 µs of production at 2 fs with a frame every 40 ps). That is 12 µs in all, of an
 8,300-atom system.
 
+The C arms have one extra stage before the 10 ns NPT: *settle*, 200 ps of NPT as 40 pmemd runs of 5 ps. The
+paper's systems start at 0.74 g/cc, and pmemd.cuda stops when the box shrinks too far within one run ("Periodic box
+dimensions have changed too much"); in one 10 ns run that happened 14 ps in. Each short run starts with a new
+grid for its box. See docs/VALIDATION_DL7.md, *Protocol*.
+
 ## Before the MD: mirror checks
 
 The plan's first steps need no MD:

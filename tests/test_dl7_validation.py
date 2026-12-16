@@ -54,7 +54,13 @@ def test_the_shipped_project(tmp_path):
             assert os.path.isfile(n.settings["script_file"])
         if n.tool == "amber-md":
             stages = n.settings["stages"]
-            assert [s["name"] for s in stages] == ["min1", "min2", "heat", "eq-nvt", "eq-npt", "prod"]
+            names = ["min1", "min2", "heat", "eq-nvt", "eq-npt", "prod"]
+            if n.folder_tag.startswith("C"):  # the paper's boxes start at 0.74 g/cc: pmemd.cuda needs new grids
+                names.insert(4, "settle")
+                settle = stages[4]
+                assert settle["segments"] >= 20 and settle["nstlim"] * settle["dt"] <= 10.0  # runs of <= 10 ps
+                assert settle["ensemble"] == "npt" and settle.get("ig") is None
+            assert [s["name"] for s in stages] == names
             assert all(s["distres"] and s["temp0"] == 298.0 and s["cut"] == 12.0 for s in stages)
             prod = stages[-1]  # a stage runs 'segments' runs of nstlim steps each
             assert prod["nstlim"] * prod["dt"] * prod["segments"] == pytest.approx(1_000_000.0)  # 1 us in all
