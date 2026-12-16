@@ -19,8 +19,9 @@ Step 1 on the Reference platform takes about a minute per 10,000 atoms for the t
 takes longer. To check your own L aptamer instead of the duplex, replace the builder with an Input file step (and
 Add hydrogens if the structure has none).
 
-Step 2 is about 120 ns of AMOEBA in total (6 × 20 ns). For 50 ns runs, raise the production stage's `nstlim` in
-every replica (50,000,000 at 1 fs). Its report lists, per torsion, the D/L divergence, the replica scatter of each
+Step 2 is about 120 ns of AMOEBA in total (6 × 20 ns). A stage runs *segments* runs of `nstlim` steps each, so the
+production is 4 segments of 5,000,000 steps (5 ns at 1 fs). For 50 ns runs, give the production stage 10 segments
+in every replica. Its report lists, per torsion, the D/L divergence, the replica scatter of each
 hand, and the circular means, plus the C3′-endo/C2′-endo fractions. It warns when a run's residues do not have the
 expected hand at C4′.
 

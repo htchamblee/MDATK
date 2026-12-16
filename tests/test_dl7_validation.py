@@ -56,7 +56,8 @@ def test_the_shipped_project(tmp_path):
             stages = n.settings["stages"]
             assert [s["name"] for s in stages] == ["min1", "min2", "heat", "eq-nvt", "eq-npt", "prod"]
             assert all(s["distres"] and s["temp0"] == 298.0 and s["cut"] == 12.0 for s in stages)
-            assert stages[-1]["nstlim"] * stages[-1]["dt"] == pytest.approx(1_000_000.0)  # 1 us
+            prod = stages[-1]  # a stage runs 'segments' runs of nstlim steps each
+            assert prod["nstlim"] * prod["dt"] * prod["segments"] == pytest.approx(1_000_000.0)  # 1 us in all
             assert stages[-1].get("ig") is None
     seeds = [tuple(s.get("ig") for s in n.settings["stages"]) for n in shipped.workflow.nodes if n.tool == "amber-md"]
     assert len(set(seeds)) == 12

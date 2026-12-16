@@ -9,7 +9,7 @@ format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
 mdatk_version = "0.1.5"
 # When the settings were last saved.
-saved = 2026-12-14T02:18:26
+saved = 2026-12-16T12:19:42
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""
@@ -855,6 +855,15 @@ reference_check = true
 # Tolerance (relative): Largest relative difference allowed: for each force's energy (at least 0.01
 # kcal/mol), the total, and the root-mean-square force difference over the root-mean-square force.
 reference_tol = 0.001
+# Mirror check of the whole system: AMOEBA in explicit solvent: the setup also reflects the solvated
+# system x -> -x, box and all, and stops the step unless the energy of every force that can tell
+# hands apart and the forces agree with the system's to 1e-8 relative on OpenMM's Reference platform
+# (the CPU, double precision; about a minute per 10,000 atoms). The setup always checks the chains
+# with L nucleotides alone, in vacuum; this adds what only the whole system has: PME multipoles,
+# polarisation through water and ions, the periodic box. The van der Waals energy, a function of
+# distances only, is logged: OpenMM's Reference neighbour list misses pairs in some triclinic boxes
+# whose cutoff comes close to half their width (openmm/openmm#5612).
+mirror_system = false
 # Dry PDB before production: The helper strips the strip mask from the last coordinates of the main
 # script (before the production script) and writes a PDB - for a visual check of the equilibrated
 # structure.

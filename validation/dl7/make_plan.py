@@ -45,7 +45,8 @@ def build_settings(ff):
 
 def stages(seed):
     """The paper's protocol (docs/VALIDATION_DL7.md): 298 K, 12 A cutoff, Langevin (gamma 1/ps), Monte Carlo
-    barostat, the terminal pairs held in every stage; 1 us of production in 10 segments of 100 ns, a frame every
+    barostat, the terminal pairs held in every stage; 1 us of production in 10 segments of 100 ns (a stage runs
+    'segments' runs of nstlim steps each: 50,000,000 steps at 2 fs), a frame every
     40 ps.  The heating and equilibration stages have their own seeds; the production none (a fixed seed would
     repeat the same random forces in every segment)."""
     common = dict(temp0=298.0, cut=12.0, thermostat="langevin", gamma_ln=1.0, distres=True)
@@ -64,7 +65,7 @@ def stages(seed):
            restart="continue", ig=seed + 4),
         st(name="eq-npt", title="NPT equilibration (10 ns, Monte Carlo barostat)", kind="md", nstlim=5_000_000,
            dt=0.002, ensemble="npt", barostat="mc", pres0=1.0, restart="continue", ig=seed + 5),
-        st(name="prod", title="Production (1 us NPT, a frame every 40 ps)", kind="md", nstlim=500_000_000, dt=0.002,
+        st(name="prod", title="Production (1 us NPT, a frame every 40 ps)", kind="md", nstlim=50_000_000, dt=0.002,
            ensemble="npt", barostat="mc", pres0=1.0, restart="continue", ntpr=20_000, ntwx=20_000, ntwr=500_000,
            segments=10, production=True),
     ]
