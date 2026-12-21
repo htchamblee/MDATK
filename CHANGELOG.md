@@ -14,6 +14,12 @@ the notes below.
 
 ## Unreleased
 
+- **New step: Amber · snapshots as restarts.** Writes frames of an MD step's trajectory as restarts of the whole
+  system (no solvent stripped) with cpptraj, in one pass, for the steps that start from them (quenches from a hold,
+  replicas, windows). *N* evenly spaced frames (k·T/(N+1) of the T frames the script counts, none at the ends:
+  50, 100, 150 of 200) or the frame numbers given; each restart is an output port of its own (`s1`, `s2` …), the
+  topology passes through, and a record names the frame of every restart. Nothing is picked by hand: the same
+  trajectory gives the same restarts.
 - **IBM Plex for all text, as in MDBridge.** MDATK now carries IBM Plex Serif, Plex Mono and Plex Math
   (`mdatk/assets/fonts`: IBM's release files, checked by sha256; SIL Open Font License 1.1). Plex Serif replaces
   DejaVu Sans in every figure, chart and video and replaces the desktop's font in the interface. Its I, l and 1
