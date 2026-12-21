@@ -231,7 +231,8 @@ Windows:
 
 FFmpeg is bundled: the default "FFmpeg executable" setting (`ffmpeg`) uses the bundled one;
 set a path there to use another build. The licences of all bundled components are in the
-`licenses` folder of each build (`licenses/THIRD_PARTY_NOTICES.txt`); the FFmpeg build is GPL v3
+`licenses` folder of each build (`licenses/THIRD_PARTY_NOTICES.txt`; the IBM Plex fonts' licence in
+`licenses/fonts`); the FFmpeg build is GPL v3
 (`licenses/ffmpeg/FFMPEG-NOTICE.txt` says where its source is). Building the stand-alone
 versions yourself: [packaging/README.md](packaging/README.md).
 
@@ -356,6 +357,16 @@ a background thread that can be cancelled, and name the extensions their file ch
 "Trajectory files (.nc, .mdcrd, .crd, .trj, .dcd, .trr, .gro, .xtc, .pdb, .xyz, .binpos, .ncdf)". Value
 fields (spin buttons, drop-downs, sliders) ignore the mouse wheel, so scrolling a form never changes a
 value.
+
+**Fonts.** MDATK draws all its text in IBM Plex, which it carries itself (`mdatk/assets/fonts`: IBM's
+release files, SIL Open Font License 1.1), the same fonts as MDBridge. IBM Plex Serif is used for the
+interface and every figure, chart and video; its I, l and 1 cannot be mistaken for one another. IBM Plex
+Mono is used for fixed-width text: logs, reports, script previews, and the sequence letters and residue
+tick labels of figures. IBM Plex Math supplies the characters those two lack, such as the ⁺ and ⁻ of Mg²⁺
+and Cl⁻. Figures use only these fonts, whatever the machine has installed (a `matplotlibrc` font setting
+included), so a chart looks the same on a laptop and on a cluster node. The interface keeps the desktop's
+font size; if neither fontconfig nor Pango 1.56 or later can load the files, it keeps the desktop's fonts
+and says so in the log.
 
 ### The analysis window
 

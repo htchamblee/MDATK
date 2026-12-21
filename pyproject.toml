@@ -49,7 +49,8 @@ rnado-gui = "mdatk.gui.rnado:main"
 include = ["mdatk*"]
 
 [tool.setuptools.package-data]
-mdatk = ["assets/*"]  # RNAdo logo and icons (packaging/make_rnado_art.py), read by the GUI
+mdatk = ["assets/*",  # RNAdo logo and icons (packaging/make_rnado_art.py), read by the GUI
+         "assets/fonts/*"]  # the bundled IBM Plex fonts and their licence (mdatk/fonts.py)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

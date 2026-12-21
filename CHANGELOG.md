@@ -14,6 +14,16 @@ the notes below.
 
 ## Unreleased
 
+- **IBM Plex for all text, as in MDBridge.** MDATK now carries IBM Plex Serif, Plex Mono and Plex Math
+  (`mdatk/assets/fonts`: IBM's release files, checked by sha256; SIL Open Font License 1.1). Plex Serif replaces
+  DejaVu Sans in every figure, chart and video and replaces the desktop's font in the interface. Its I, l and 1
+  cannot be mistaken for one another. Plex Mono is used for the sequence letters, residue tick labels (new: these
+  were in the default font), logs, reports and script previews. Plex Math draws what the other two lack (the ⁺ and
+  ⁻ of ion labels, Greek in Plex Mono). Figures use only these fonts, whatever is installed or a `matplotlibrc`
+  says, so they are the same on every machine. Text measures differently from DejaVu Sans, so labels and legends
+  can sit slightly differently than in earlier outputs. The planner's boxes and the canvas messages are drawn with
+  Pango instead of Cairo's own text. The interface keeps the desktop's font size.
+
 - **Programs that cannot start are caught before the script runs.** The check of a step's programs (in its Conda
   environment, Setup file and Setup commands) now also runs `ldd` on every program it finds. One whose shared
   libraries the loader does not find (pmemd.cuda without the CUDA toolkit's `libcufft.so.11`) stops the step at once

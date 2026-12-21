@@ -159,7 +159,7 @@ def render_matrix_chart(dataset: Dataset, project: Project, key: str, out_dir: s
             if m.kind == "count":
                 integer_axis(cb.ax.yaxis)
         idx = thin_ticks(len(m.row_labels), 40)
-        ax.set_yticks(idx, [m.row_labels[i] for i in idx], fontsize=8)
+        ax.set_yticks(idx, [m.row_labels[i] for i in idx], fontsize=8, family="monospace")  # residues: sequence font
         ax.set_xlabel(cp.xlabel or dataset.time_label(project.inputs.time_unit))
         ax.set_ylabel("Residue")
         ax.set_title(_format_title(cp.title, m.label, key), loc="left", **_title_colour(theme, mdatk_chrome))

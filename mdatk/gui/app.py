@@ -2808,6 +2808,10 @@ class MDATKApplication(Gtk.Application):
         self.preset = preset  # project file named on the command line (nothing is opened otherwise)
         self.window: Optional[MainWindow] = None
 
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        W.install_fonts()  # IBM Plex in every window (before the first one)
+
     def do_activate(self):
         if self.window is None:
             project, path, problem = None, None, ""
