@@ -265,11 +265,19 @@ cd MDATK
 # PyGObject comes from the system packages, so the venv needs --system-site-packages
 python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
+python -m pip install --upgrade pip   # first: see below
 pip install .            # installs MDAnalysis, NumPy, SciPy, Matplotlib (+ tomli on Python < 3.11)
 pip install '.[test]'    # optional: adds pytest for running the test suite
 pip install '.[vtk]'     # optional: VTK as an alternative 3D renderer (see 3D representations)
 pip install '.[barnaba]' # optional: Barnaba for Leontis-Westhof base-pair classes and stacking
 ```
+
+Upgrade pip in the new venv before installing. A venv starts with the pip its Python shipped with, and
+on older systems (Python 3.9 on RHEL / Rocky / Alma 9 brings pip 21) that pip lets the system's
+setuptools build MDATK in a `--system-site-packages` venv, and a setuptools older than 61 does not read
+`pyproject.toml`. `pip install .` then reports `Successfully installed
+UNKNOWN-0.0.0` and no command is installed. If that happened, upgrade pip, run `pip uninstall UNKNOWN`
+and install again.
 
 This installs four commands: `mdatk` (CLI), `mdatk-gui` (the analysis window), `rnado` and
 `rnado-gui` (RNAdo, the workflow planner); `python -m mdatk` works too. Activate the venv
@@ -939,7 +947,8 @@ steps it reads from (through the planner's connections) have finished and the CP
 uses are free; otherwise steps go in plan order.
 
 - **CPU cores and GPUs** (naming bar, saved with the project): the scripts that run at the same time
-  share two budgets, *CPU cores* (default *auto*: half of this computer's cores) and *GPUs* (default
+  share two budgets, *CPU cores* (8 in a new project; 0 is *auto*: half of this computer's cores; on a
+  computer with fewer than 8 cores, set it to at most their number) and *GPUs* (default
   *auto*: the GPUs `nvidia-smi -L` lists, or those in RNAdo's own `CUDA_VISIBLE_DEVICES`). Each box
   shows what one run of its step uses, e.g. `8c+1g`, and its details say it in words:
 

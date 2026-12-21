@@ -543,7 +543,9 @@ class WorkflowParams:
     # The most scripts MDATK runs at the same time (Run all / Run selected), within the CPU and GPU budgets
     # below; steps wait for their inputs (0: no limit; a project file without it: 1, as before 0.0.12)
     parallel: int = 0
-    cpu_cores: int = 0  # CPU cores the scripts MDATK runs at the same time may use together (0: half of them)
+    # CPU cores the scripts MDATK runs at the same time may use together (0: auto, half of this computer's;
+    # a project file without it: auto, as before 0.1.7)
+    cpu_cores: int = 8
     gpus: int = -1  # GPUs they may use, each script its own (-1: the GPUs found; 0: none)
     # The highest step id number given out so far (n1, n2, ...): a new step gets the next one, never the id
     # of a deleted step (0: none recorded yet; ids then follow the highest one in the plan)
@@ -1232,6 +1234,7 @@ def _from_plain(tp: Any, value: Any, where: str, unknown: Optional[List[str]] = 
             kwargs[key] = _from_plain(hints[key], val, f"{where}.{key}", unknown)
         if tp is WorkflowParams:  # saved before 0.0.12 without 'parallel': one script at a time, as then
             kwargs.setdefault("parallel", 1)
+            kwargs.setdefault("cpu_cores", 0)  # without 'cpu_cores': auto (half the cores), the default then
         obj = tp(**kwargs)
         if extra:
             obj.__dict__[UNKNOWN_KEYS] = extra

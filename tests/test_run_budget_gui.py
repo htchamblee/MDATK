@@ -97,7 +97,9 @@ def saved(win, tmp_path, monkeypatch):
 def test_cores_gpus_and_at_once_controls(windows, tmp_path, no_gpu):
     win = rnado_window(windows)
     pl, wf = win.planner, win.project.workflow
-    assert (wf.parallel, wf.cpu_cores, wf.gpus) == (0, 0, -1)
+    assert (wf.parallel, wf.cpu_cores, wf.gpus) == (0, 8, -1)  # a new project: 8 cores
+    assert pl.cores_spin.get_text() == "8"
+    pl.cores_spin.set_value(0)
     assert pl.cores_spin.get_text() == f"auto ({auto_cores()})"
     assert pl.parallel_spin.get_text() == "no limit"
     assert pl.gpus_combo.get_active_text() == "auto (0)"

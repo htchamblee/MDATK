@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -11,7 +12,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, Gtk, Pango  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, Gtk, Pango, PangoCairo  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # dotted-path access
@@ -886,20 +888,37 @@ def install_fonts() -> str:
     return how
 
 
-def text_layout(cr, text: str, size: float, bold: bool = False, mono: bool = False):
-    """A Pango layout of ``text`` for drawing on ``cr`` (canvases): IBM Plex Serif (``mono``: Plex Mono),
-    ``size`` in the units of ``cr`` as Cairo's own font size (the em height), bold or regular."""
-    gi.require_version("PangoCairo", "1.0")
-    from gi.repository import PangoCairo
+def text_context(cr):
+    """A Pango context for the layouts of one drawing on ``cr`` (:func:`text_layout`'s ``context``), with the
+    transformation ``cr`` has now: making it once per drawing instead of once per text is much faster."""
+    return PangoCairo.create_context(cr)
 
+
+@functools.lru_cache(maxsize=64)
+def _font_description(size: float, bold: bool, mono: bool):
     from ..fonts import UI_FAMILIES, UI_MONO_FAMILIES
 
-    layout = PangoCairo.create_layout(cr)
     desc = Pango.FontDescription()
     desc.set_family(",".join(UI_MONO_FAMILIES if mono else UI_FAMILIES))
     desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
     desc.set_absolute_size(size * Pango.SCALE)
-    layout.set_font_description(desc)
+    return desc
+
+
+def text_layout(cr, text: str, size: float, bold: bool = False, mono: bool = False, context=None,
+                max_width: Optional[float] = None):
+    """A Pango layout of ``text`` for drawing on ``cr`` (canvases): IBM Plex Serif (``mono``: Plex Mono),
+    ``size`` in the units of ``cr`` as Cairo's own font size (the em height), bold or regular; ``context``:
+    one :func:`text_context` of the drawing (else a new one); ``max_width``: the text shortened with '…' at
+    the end to fit that width."""
+    if context is not None:
+        layout = Pango.Layout.new(context)
+    else:
+        layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(_font_description(float(size), bool(bold), bool(mono)))
+    if max_width is not None:
+        layout.set_width(max(1, int(max_width * Pango.SCALE)))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
     layout.set_text(text, -1)
     return layout
 
@@ -918,9 +937,6 @@ def text_ink(layout) -> Tuple[float, float]:
 def show_text(cr, layout, x: float, y: float) -> None:
     """Draw a :func:`text_layout` with its baseline at ``y`` (as Cairo's ``move_to`` + ``show_text``), from
     ``x``, in the current source colour; leaves no current point."""
-    gi.require_version("PangoCairo", "1.0")
-    from gi.repository import PangoCairo
-
     cr.move_to(x, y - layout.get_baseline() / Pango.SCALE)
     PangoCairo.show_layout(cr, layout)
     cr.new_path()

@@ -46,6 +46,8 @@ from .wizard import LEVEL_COLORS, WizardWindow  # noqa: E402
 
 NODE_W = 236
 HEAD_H = 26
+NODE_PAD = 14.0  # what a box draws outside its rectangle (port dots, selection outline), when skipping boxes
+EDGE_PAD = 6.0  # half a selected wire's outline, and more
 DESC_H = 20
 CHECK = 13  # side of the "run" check box in a step's header
 STOP = 14  # side of the stop button in the header of a step whose script runs
@@ -302,6 +304,16 @@ class PlannerCanvas(Gtk.DrawingArea):
                 return n
         return None
 
+    def queue_spinners(self, nodes: Sequence[PlanNode]) -> None:
+        """Redraw the run markers of ``nodes`` only (the spinner's turn): the whole canvas of a large plan takes
+        longer to draw than the spinner's tick, and a loop that never rests delays everything else."""
+        for n in nodes:
+            w, _h = self.node_size(n)
+            cx, cy = n.x + w - 31, n.y + HEAD_H / 2  # as _draw_node places the marker
+            x0, y0 = math.floor((cx - 9) * self.zoom), math.floor((cy - 9) * self.zoom)
+            x1, y1 = math.ceil((cx + 9) * self.zoom), math.ceil((cy + 9) * self.zoom)
+            self.queue_draw_area(x0, y0, x1 - x0, y1 - y0)
+
     @staticmethod
     def stop_rect(node: PlanNode) -> Tuple[float, float, float, float]:
         """The stop button of a running step: left of the run marker in its header."""
@@ -371,13 +383,20 @@ class PlannerCanvas(Gtk.DrawingArea):
         cr.set_source_rgb(0.965, 0.961, 0.957)
         cr.paint()
         cr.scale(self.zoom, self.zoom)
+        self._pctx = W.text_context(cr)  # one Pango context for every text of this drawing
+        # only what the area to draw shows (the spinner of a running step redraws its own corner only)
+        cx0, cy0, cx1, cy1 = cr.clip_extents()
         # dot grid
         cr.set_source_rgb(0.82, 0.81, 0.80)
         step = 20
-        for gx in range(0, int(alloc.width / self.zoom) + step, step):
-            for gy in range(0, int(alloc.height / self.zoom) + step, step):
+        for gx in range(int(max(0.0, cx0) // step) * step, int(min(alloc.width / self.zoom, cx1)) + step, step):
+            for gy in range(int(max(0.0, cy0) // step) * step, int(min(alloc.height / self.zoom, cy1)) + step,
+                            step):
                 cr.rectangle(gx, gy, 1, 1)
         cr.fill()
+
+        def shown(x0: float, y0: float, x1: float, y1: float) -> bool:
+            return x1 >= cx0 and x0 <= cx1 and y1 >= cy0 and y0 <= cy1
         if not self.workflow.nodes:
             cr.set_source_rgb(0.45, 0.45, 0.45)
             for y, line in ((60, "Empty plan: add steps with 'Add step' or start from a template."),
@@ -387,9 +406,14 @@ class PlannerCanvas(Gtk.DrawingArea):
         moving = self.drag.get("edge") if self.drag else None
         for k, e in enumerate(self.workflow.edges):
             if e is not moving:
-                self._draw_edge(cr, e, k == self.selected_edge)
+                pts = self.edge_points(e)  # the curve lies within its control points (and its outline)
+                if pts is not None and shown(min(p[0] for p in pts) - EDGE_PAD, min(p[1] for p in pts) - EDGE_PAD,
+                                             max(p[0] for p in pts) + EDGE_PAD, max(p[1] for p in pts) + EDGE_PAD):
+                    self._draw_edge(cr, e, k == self.selected_edge)
         for n in self.workflow.nodes:
-            self._draw_node(cr, n)
+            w, h = self.node_size(n)
+            if shown(n.x - NODE_PAD, n.y - NODE_PAD, n.x + w + NODE_PAD, n.y + h + NODE_PAD):
+                self._draw_node(cr, n)
         if self.drag and self.drag.get("mode") in ("connect", "rewire"):
             x0, y0 = self.drag["start"]
             x1, y1 = self.drag["pos"]
@@ -435,14 +459,11 @@ class PlannerCanvas(Gtk.DrawingArea):
         cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
         cr.close_path()
 
-    @staticmethod
-    def _text(cr, text: str, x: float, y: float, size: float = 11.0, bold: bool = False,
+    def _text(self, cr, text: str, x: float, y: float, size: float = 11.0, bold: bool = False,
               rgb=(0.1, 0.1, 0.1), max_w: Optional[float] = None, align_right: bool = False) -> None:
-        layout = W.text_layout(cr, text, size, bold)
-        if max_w is not None:
-            while text and W.text_width(layout) > max_w:
-                text = text[:-2] + "…" if len(text) > 2 else ""
-                layout.set_text(text, -1)
+        if not text or (max_w is not None and max_w <= 0):
+            return
+        layout = W.text_layout(cr, text, size, bold, context=getattr(self, "_pctx", None), max_width=max_w)
         cr.set_source_rgb(*rgb)
         # (show_text leaves no current point: later arcs must not connect to the text)
         W.show_text(cr, layout, x - W.text_width(layout) if align_right else x, y)
@@ -584,7 +605,7 @@ class PlannerCanvas(Gtk.DrawingArea):
                     max_w: Optional[float] = None) -> float:
         """A small label right-aligned at ``right``: the CPU cores and GPUs a step uses ('8c+1g'), or its
         folder tag (at most ``max_w`` wide, shortened with '…'); returns its width."""
-        width = W.text_width(W.text_layout(cr, text, 8.5)) + 8
+        width = W.text_width(W.text_layout(cr, text, 8.5, context=getattr(self, "_pctx", None))) + 8
         limit = None  # the text fits
         if max_w is not None and width > max_w:
             width, limit = max_w, max_w - 8
@@ -1391,8 +1412,8 @@ class PlannerPanel(Gtk.Box):
         self.cores_spin.set_tooltip_text(
             "CPU cores the scripts that Run all / Run selected start may use together. A step starts when "
             "the cores it uses are free (its box shows them, e.g. 8c+1g: NAMD's +p, pmemd.MPI's processes, "
-            "GROMACS's threads, FARFAR2's parallel runs; one for most steps). 0: auto, half of this "
-            "computer's cores. Saved with the project.")
+            "GROMACS's threads, FARFAR2's parallel runs; one for most steps). A new project has 8; 0: auto, half "
+            "of this computer's cores. Saved with the project.")
         self.cores_spin.connect("value-changed", self._on_budget)
         self.cores_spin.update()  # shows 'auto (N)' from the start
         box.pack_start(self.cores_spin, False, False, 0)
@@ -2172,7 +2193,7 @@ class PlannerPanel(Gtk.Box):
             self._spin_id = 0
             return False
         self.canvas.spin_phase = (self.canvas.spin_phase + 0.35) % (2 * math.pi)
-        self.canvas.queue_draw()
+        self.canvas.queue_spinners([n for n in self.workflow.nodes if self.run_state.get(n.id) == "running"])
         if any(v == "running" for v in self.run_state.values()):
             return True
         self._spin_id = 0
