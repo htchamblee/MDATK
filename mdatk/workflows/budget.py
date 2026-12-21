@@ -6,7 +6,7 @@ itself (*pinned*: the Amber MD step's GPU option, NAMD's ``+devices``, ``CUDA_VI
 step's Environment setup commands).  The runner (:func:`mdatk.workflows.runner.run_jobs`) starts a ready
 script when the cores and GPUs it needs are free (:class:`Slots`, :func:`schedule`) and gives it free GPUs
 in ``CUDA_VISIBLE_DEVICES`` unless the step names its own.  The budget is the project's (``cpu_cores``:
-half the cores by default, ``gpus``: the GPUs found); ``parallel`` remains as an optional cap on the
+8 by default, 0 for half the cores, ``gpus``: the GPUs found); ``parallel`` remains as an optional cap on the
 number of scripts at once.
 
 The bookkeeping here is pure (no processes, no clock), so the order in which scripts start depends only

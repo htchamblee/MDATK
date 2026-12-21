@@ -1391,8 +1391,8 @@ class PlannerPanel(Gtk.Box):
         self.cores_spin.set_tooltip_text(
             "CPU cores the scripts that Run all / Run selected start may use together. A step starts when "
             "the cores it uses are free (its box shows them, e.g. 8c+1g: NAMD's +p, pmemd.MPI's processes, "
-            "GROMACS's threads, FARFAR2's parallel runs; one for most steps). 0: auto, half of this "
-            "computer's cores. Saved with the project.")
+            "GROMACS's threads, FARFAR2's parallel runs; one for most steps). A new project has 8; 0: auto, half "
+            "of this computer's cores. Saved with the project.")
         self.cores_spin.connect("value-changed", self._on_budget)
         self.cores_spin.update()  # shows 'auto (N)' from the start
         box.pack_start(self.cores_spin, False, False, 0)
