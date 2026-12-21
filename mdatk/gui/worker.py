@@ -13,13 +13,17 @@ from ..progress import Cancelled, Reporter
 
 
 def call_soon(fn: Callable, *args) -> None:
-    """Run ``fn(*args)`` once on the GTK main loop (never repeated)."""
+    """Run ``fn(*args)`` once on the GTK main loop (never repeated), in the order of the calls.
+
+    At the default priority, not the idle one: a window that redraws all the time (a spinner whose canvas
+    takes longer to draw than its tick) never leaves the loop idle, and idle callbacks would never run - a
+    run's state changes, its progress and its end would not reach the window while its scripts go on."""
 
     def once():
         fn(*args)
         return False
 
-    GLib.idle_add(once)
+    GLib.idle_add(once, priority=GLib.PRIORITY_DEFAULT)
 
 
 FLUSH_MS = 40  # log lines that arrive within this time reach the window together

@@ -14,6 +14,13 @@ the notes below.
 
 ## Unreleased
 
+- **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's
+  50 ms tick (the 70 boxes of three decoy pipelines, in 0.1.6's IBM Plex text), the GTK loop never went idle and
+  the run's state changes, handed to the window as idle callbacks, never arrived: the box of step 01 kept
+  spinning while the later steps ran and finished. The state changes, progress and end of background work now
+  come at the default priority, the spinner redraws only its own corner, the planner draws only what the area
+  to redraw shows, and its texts share one Pango context per drawing and are shortened by Pango (a full drawing
+  of that plan: 71 ms, from 171 ms in 0.1.6; the spinner's: 4 ms).
 - **A new project's CPU-core budget is 8.** RNAdo's *CPU cores* (the cores the scripts running at the same
   time may use together) starts at 8 instead of *auto* (half of this computer's cores). 0 still means auto,
   and projects keep the value they saved (a project file from before the setting existed: auto). On a
