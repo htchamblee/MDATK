@@ -889,6 +889,10 @@ class RNAdoApplication(Gtk.Application):
         self.tool = tool  # --open: a tool window to open as well
         self.window: Optional[RNAdoWindow] = None
 
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        W.install_fonts()  # IBM Plex in every window (before the first one)
+
     def do_activate(self):
         if self.window is None:
             project, path, problem = None, None, ""

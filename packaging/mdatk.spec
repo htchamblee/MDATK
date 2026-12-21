@@ -51,7 +51,9 @@ hiddenimports += collect_submodules(
     "MDAnalysis", filter=lambda n: not n.startswith(("MDAnalysis.analysis.", "MDAnalysis.visualization",
                                                      "MDAnalysis.tests")) or n == "MDAnalysis.analysis.rms")
 # the RNAdo logo and icons, read by the GUI next to the package (mdatk/assets/...)
-datas = [(os.path.join(ROOT, "mdatk", "assets", "*"), os.path.join("mdatk", "assets"))]
+datas = [(os.path.join(ROOT, "mdatk", "assets", "*.*"), os.path.join("mdatk", "assets")),
+         # the bundled IBM Plex fonts and their licence (mdatk/fonts.py)
+         (os.path.join(ROOT, "mdatk", "assets", "fonts", "*"), os.path.join("mdatk", "assets", "fonts"))]
 if not os.environ.get("MDATK_NO_BARNABA"):
     hiddenimports += ["barnaba", "barnaba.functions"]
     hiddenimports += collect_submodules(

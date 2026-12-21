@@ -380,12 +380,9 @@ class PlannerCanvas(Gtk.DrawingArea):
         cr.fill()
         if not self.workflow.nodes:
             cr.set_source_rgb(0.45, 0.45, 0.45)
-            cr.select_font_face("Sans", 0, 0)
-            cr.set_font_size(14)
-            cr.move_to(40, 60)
-            cr.show_text("Empty plan: add steps with 'Add step' or start from a template.")
-            cr.move_to(40, 84)
-            cr.show_text("Drag from an output (right edge) to an input (left edge) to connect steps.")
+            for y, line in ((60, "Empty plan: add steps with 'Add step' or start from a template."),
+                            (84, "Drag from an output (right edge) to an input (left edge) to connect steps.")):
+                W.show_text(cr, W.text_layout(cr, line, 14), 40, y)
             return False
         moving = self.drag.get("edge") if self.drag else None
         for k, e in enumerate(self.workflow.edges):
@@ -441,16 +438,14 @@ class PlannerCanvas(Gtk.DrawingArea):
     @staticmethod
     def _text(cr, text: str, x: float, y: float, size: float = 11.0, bold: bool = False,
               rgb=(0.1, 0.1, 0.1), max_w: Optional[float] = None, align_right: bool = False) -> None:
-        cr.select_font_face("Sans", 0, 1 if bold else 0)
-        cr.set_font_size(size)
+        layout = W.text_layout(cr, text, size, bold)
         if max_w is not None:
-            while text and cr.text_extents(text).x_advance > max_w:
+            while text and W.text_width(layout) > max_w:
                 text = text[:-2] + "…" if len(text) > 2 else ""
-        ext = cr.text_extents(text)
+                layout.set_text(text, -1)
         cr.set_source_rgb(*rgb)
-        cr.move_to(x - ext.x_advance if align_right else x, y)
-        cr.show_text(text)
-        cr.new_path()  # show_text leaves a current point; later arcs must not connect to it
+        # (show_text leaves no current point: later arcs must not connect to the text)
+        W.show_text(cr, layout, x - W.text_width(layout) if align_right else x, y)
 
     def _draw_node(self, cr, n: PlanNode) -> None:
         tool = TOOLS.get(n.tool)
@@ -589,9 +584,7 @@ class PlannerCanvas(Gtk.DrawingArea):
                     max_w: Optional[float] = None) -> float:
         """A small label right-aligned at ``right``: the CPU cores and GPUs a step uses ('8c+1g'), or its
         folder tag (at most ``max_w`` wide, shortened with '…'); returns its width."""
-        cr.select_font_face("Sans", 0, 0)
-        cr.set_font_size(8.5)
-        width = cr.text_extents(text).x_advance + 8
+        width = W.text_width(W.text_layout(cr, text, 8.5)) + 8
         limit = None  # the text fits
         if max_w is not None and width > max_w:
             width, limit = max_w, max_w - 8

@@ -848,6 +848,84 @@ def install_problem_css() -> None:
     screen._mdatk_problem_css = True
 
 
+# ---------------------------------------------------------------------------
+# fonts: the bundled IBM Plex (mdatk.fonts) in every window
+# ---------------------------------------------------------------------------
+
+
+def _css_families(families: Sequence[str]) -> str:
+    return ", ".join(f'"{f}"' if " " in f else f for f in families)
+
+
+def font_css() -> str:
+    """The interface's fonts: IBM Plex Serif for all text, IBM Plex Mono for fixed-width text (the
+    ``monospace`` text views: logs, reports, script previews), IBM Plex Math for the characters they lack.
+    Only the family: the size stays the desktop's."""
+    from ..fonts import UI_FAMILIES, UI_MONO_FAMILIES
+
+    return (f"* {{ font-family: {_css_families(UI_FAMILIES)}; }}\n"
+            f".monospace, textview.monospace, textview.monospace text {{ "
+            f"font-family: {_css_families(UI_MONO_FAMILIES)}; }}\n")
+
+
+def install_fonts() -> str:
+    """The bundled fonts in every window of this process (once per screen): registered with the interface's
+    font machinery (:func:`mdatk.fonts.register_ui_fonts`), then named in the application style. Returns how
+    they were registered ('' when they could not be: the desktop's fonts stay, and the style is not
+    installed)."""
+    from ..fonts import register_ui_fonts
+
+    how = register_ui_fonts()
+    screen = Gdk.Screen.get_default()
+    if not how or screen is None or getattr(screen, "_mdatk_font_css", False):
+        return how
+    provider = Gtk.CssProvider()
+    provider.load_from_data(font_css().encode())
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    screen._mdatk_font_css = True
+    return how
+
+
+def text_layout(cr, text: str, size: float, bold: bool = False, mono: bool = False):
+    """A Pango layout of ``text`` for drawing on ``cr`` (canvases): IBM Plex Serif (``mono``: Plex Mono),
+    ``size`` in the units of ``cr`` as Cairo's own font size (the em height), bold or regular."""
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import PangoCairo
+
+    from ..fonts import UI_FAMILIES, UI_MONO_FAMILIES
+
+    layout = PangoCairo.create_layout(cr)
+    desc = Pango.FontDescription()
+    desc.set_family(",".join(UI_MONO_FAMILIES if mono else UI_FAMILIES))
+    desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    desc.set_absolute_size(size * Pango.SCALE)
+    layout.set_font_description(desc)
+    layout.set_text(text, -1)
+    return layout
+
+
+def text_width(layout) -> float:
+    """The advance width of a :func:`text_layout` (its logical width)."""
+    return layout.get_extents()[1].width / Pango.SCALE
+
+
+def text_ink(layout) -> Tuple[float, float]:
+    """(width, height) of a :func:`text_layout`'s ink: the drawn glyphs."""
+    ink = layout.get_extents()[0]
+    return ink.width / Pango.SCALE, ink.height / Pango.SCALE
+
+
+def show_text(cr, layout, x: float, y: float) -> None:
+    """Draw a :func:`text_layout` with its baseline at ``y`` (as Cairo's ``move_to`` + ``show_text``), from
+    ``x``, in the current source colour; leaves no current point."""
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import PangoCairo
+
+    cr.move_to(x, y - layout.get_baseline() / Pango.SCALE)
+    PangoCairo.show_layout(cr, layout)
+    cr.new_path()
+
+
 def flag_target(widget: Gtk.Widget) -> Gtk.Widget:
     """The widget that shows a field's flag: the entry of a file chooser box or of a combo with an
     entry, the table of a list editor, else the widget itself."""
