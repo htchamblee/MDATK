@@ -265,11 +265,19 @@ cd MDATK
 # PyGObject comes from the system packages, so the venv needs --system-site-packages
 python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
+python -m pip install --upgrade pip   # first: see below
 pip install .            # installs MDAnalysis, NumPy, SciPy, Matplotlib (+ tomli on Python < 3.11)
 pip install '.[test]'    # optional: adds pytest for running the test suite
 pip install '.[vtk]'     # optional: VTK as an alternative 3D renderer (see 3D representations)
 pip install '.[barnaba]' # optional: Barnaba for Leontis-Westhof base-pair classes and stacking
 ```
+
+Upgrade pip in the new venv before installing. A venv starts with the pip its Python shipped with, and
+on older systems (Python 3.9 on RHEL / Rocky / Alma 9 brings pip 21) that pip can let the system's
+setuptools build MDATK in a `--system-site-packages` venv, and a setuptools older than 61 does not read
+`pyproject.toml`. `pip install .` then reports `Successfully installed
+UNKNOWN-0.0.0` and no command is installed. If that happened, upgrade pip, run `pip uninstall UNKNOWN`
+and install again.
 
 This installs four commands: `mdatk` (CLI), `mdatk-gui` (the analysis window), `rnado` and
 `rnado-gui` (RNAdo, the workflow planner); `python -m mdatk` works too. Activate the venv
