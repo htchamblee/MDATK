@@ -216,6 +216,24 @@ replica, with the conventions of the paper's SI (proof of the sign rules):
 | A / B worse at t4 or its junctions | test alternative junction conventions before changing anything: (i) junction α / ζ keep the D phases (only t4's internal torsions mirrored); (ii) junction torsions take the hand of the outer oxygen. Each is a small change to `l_handed`. Report any convention change to MDBridge as well |
 | C21 / C24 do not reproduce the paper's numbers (Table S5, Fig. 4D, Fig. S14) | fix the protocol before reading A / B |
 
+### Junction states (added after the first runs)
+
+The first runs did not separate the arms. On the observed NOEs, A and C21 differ by 0.4 points and B and C24 by
+1.7, in opposite directions pair by pair. Every arm misses the same non-NOEs across the two junction steps
+(G3H2″–t4H2′ at 2.8–3.0 Å, t4H4′–G5H2′ at 3.0–3.2 Å, where no cross peak appeared up to 500 ms). Blommers et
+al.'s ³¹P data say what the junction does: the resonances of P4 and P5, and of one partner-strand phosphate, lie
+about 1 ppm downfield of the others, and they read it as one of α / ζ trans at those phosphates instead of the
+gauche(−) of a regular helix. "The incorporation of the mirror image sugar has been achieved by rotations involving
+only the glycosidic torsion angle and the torsion angles α/ζ around the phosphates connecting the L-nucleoside."
+
+Every junction convention here, MDATK's and the paper's, borrows its torsion terms from homochiral DNA. A junction
+state that those terms put too high would be missed by all of them. That is a different question from which
+convention is right, and the analysis now asks it (validation/dl7/README.md, *Junction states*): where the
+arms put α and ζ at every phosphate, whether the frames in the NMR's state meet the restraints the arms miss, and
+how far a maximum-entropy reweighting of the frames to t4's restraints shifts the trans populations at P4 and P5,
+as a free-energy change. If the runs never visit that state, the reweighting cannot help and the answer is that
+every parameter set here puts it too high.
+
 Two cautions. DL7 has one L residue in 14, so the paper's caution that D-residue parameters dominate such systems
 applies. And the NOE bounds of DL7 are its own (derived differently from 1FV7's and 1FV8's), so absolute
 satisfaction is less telling than the difference between arms.

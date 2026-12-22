@@ -115,7 +115,33 @@ On the paper's starting structures (one frame each, OL21 / OL24):
    - per restraint, r_eff and the 5–95 % range;
    - the non-NOEs that stay silent;
    - every residue's S-type fraction and χ against Table 3;
-   - t4 N3–A11 N1. For comparison with the paper's 1 µs it reads every frame; `--start`
-   and `--step` in its arguments leave out the beginning or thin the frames.
+   - t4 N3–A11 N1;
+   - the junction states (`dl7_junction.csv` too; see below).
+
+   For comparison with the paper's 1 µs it reads every frame; `--start` and `--step` in its arguments leave out
+   the beginning or thin the frames. The junction analysis needs scipy and takes a few minutes for four arms of
+   75,000 frames; `--no-junction` leaves it out.
+
+### Junction states
+
+The NOE scores of the first runs barely tell the arms apart (docs/VALIDATION_DL7.md, *Junction states*), and every arm misses the same
+non-NOEs across the G3–t4 and t4–G5 steps. Blommers et al. found the ³¹P resonances of P4 and P5, the
+phosphates on either side of t4, and of one partner-strand phosphate about 1 ppm downfield, and read it as one of
+α / ζ trans there, where every other phosphate has gauche(−). That may be a junction state that parameters fitted to
+homochiral DNA, mirrored or not, do not hold. For every arm the report gives:
+
+- per phosphate, the rotamers of ζ and α, how often either (and both) is trans, ε and γ;
+- every restraint across a phosphate, split by that phosphate's state: do the frames in the NMR's state meet the
+  non-NOEs the arm misses?
+- t4's H2′ / H2″ restraints with the two protons named the other way, a check of that assignment;
+- a maximum-entropy reweighting of the frames to the restraints (all 64, and the 42 with t4) at increasing
+  strength (`--maxent-limits`, default 0.1 0.3 1 3 10): the effective sample left, the observed-NOE fit, the
+  restraints still outside and the trans populations at the flagged phosphates. At the strongest reweighting to
+  t4's restraints that keeps 10 % of the frames, the free-energy change each phosphate's trans state would need
+  (kcal/mol, 298 K; negative: that state must be lower).
+
+A state the runs never visit cannot be reweighted into them: "never visited" at P4 or P5 means every parameter set
+here puts the NMR's junction state too high, and short runs restrained to it (or umbrella sampling along α / ζ)
+are the next step.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).

@@ -8,6 +8,7 @@ AmberTools are not needed here.)"""
 import csv
 import hashlib
 import importlib.util
+import math
 import os
 import sys
 import warnings
@@ -154,6 +155,63 @@ def test_the_analysis_measures_d_and_l_alike(duplexes, tmp_path, capsys):
     assert not np.allclose(by_name.noe[k], reps["L"].noe[k], atol=0.1)
 
 
+def test_junction_torsions_of_ideal_duplexes(duplexes):
+    """Every phosphate between consecutive residues of a strand (12 in DL7) gets epsilon, zeta, alpha, beta and gamma;
+    the ideal B duplex has the canonical gauche(-) alpha / zeta, gauche(+) gamma, trans epsilon everywhere, and its
+    mirror image the same torsions negated: no phosphate in the junction state."""
+    warnings.filterwarnings("ignore")
+    an = module("dl7_analysis")
+    noe = an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv"))
+    res = an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv"))
+    d = an.Replica(duplexes["D"], [duplexes["D"]], noe, res)
+    l_ = an.Replica(duplexes["L"], [duplexes["L"]], noe, res)
+    assert sorted(d.torsions) == [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13]
+    for step, tors in d.torsions.items():
+        assert {t: str(an.rotamer(v)[0]) for t, v in tors.items()} == \
+            {"epsilon": "t", "zeta": "g-", "alpha": "g-", "beta": "t", "gamma": "g+"}
+        assert not an.junction_state(tors).any()
+        for t, v in tors.items():
+            assert np.allclose(l_.torsions[step][t], -v, atol=1e-2)
+    # t4's H2' / H2'' the other way: the same pairs with the other proton
+    k = [n["pair"] for n in noe].index("G3H1'-t4H2'")
+    j = [n["pair"] for n in noe].index("G3H1'-t4H2''")
+    assert np.allclose(d.noe_alt[k], d.noe[j]) and np.allclose(d.noe_alt[j], d.noe[k])
+    assert all(noe[i]["res1"] == 4 or noe[i]["res2"] == 4 for i in d.noe_alt)
+
+
+def test_maximum_entropy_reweighting():
+    """Two states 3 A and 5 A apart, half the frames each, and a non-NOE (at least 4 A): the least change that
+    meets it weights the states so that <d^-6>^(-1/6) is 4 A, every frame of a state alike.  A restraint no frame can
+    meet leaves the weights as they were (its multiplier at the limit) instead of collapsing them."""
+    pytest.importorskip("scipy")
+    an = module("dl7_analysis")
+    d = np.array([3.0] * 50 + [5.0] * 50)
+    w, lam = an.maxent([d], [dict(lower=4.0, upper=math.inf)])
+    near = (4.0 ** -6 - 5.0 ** -6) / (3.0 ** -6 - 5.0 ** -6)
+    assert w[:50].sum() == pytest.approx(near, rel=1e-3) and np.allclose(w[:50], w[0]) and np.allclose(w[50:], w[50])
+    assert an.weighted_stats(d, w, 4.0)["r_eff"] == pytest.approx(4.0, rel=1e-3)
+    assert 0.0 < an.ess(w) < 1.0 and an.ess(np.full(100, 0.01)) == pytest.approx(1.0)
+    # an observed NOE met already: nothing changes
+    w2, lam2 = an.maxent([d], [dict(lower=3.0, upper=5.5)])
+    assert np.allclose(w2, 0.01) and np.allclose(lam2, 0.0)
+    # out of reach: every frame at 3 A
+    w3, lam3 = an.maxent([np.full(100, 3.0)], [dict(lower=4.0, upper=math.inf)], limit=5.0)
+    assert np.allclose(w3, 0.01) and lam3[0] == pytest.approx(5.0)
+
+
+def test_junction_free_energy():
+    an = module("dl7_analysis")
+    assert an.ddg(0.5, 0.5, 1000, 500)[0] == pytest.approx(0.0)
+    value, text = an.ddg(0.2, 0.5, 1000, 500)  # odds 1/4 -> 1: the state 0.82 kcal/mol lower
+    assert value == pytest.approx(-an.KT * math.log(4.0)) and text == f"{value:+.2f}"
+    assert an.ddg(0.0, 0.0, 1000, 500) == (None, "never visited")
+    assert an.ddg(1.0, 1.0, 1000, 500) == (None, "always")
+    assert an.ddg(0.005, 0.5, 1000, 500) == (None, "too few frames")  # 5 frames in the state
+    assert an.ddg(0.3, 0.3, 1000, 5) == (None, "too few left")
+    value, text = an.ddg(0.3, 0.0, 1000, 100)  # emptied: a bound at one effective frame
+    assert text.startswith(">") and value == pytest.approx(-an.KT * math.log((0.01 / 0.99) / (0.3 / 0.7)))
+
+
 def test_the_paper_s_noe_measures():
     an = module("dl7_analysis")
     s = an.noe_stats(np.array([2.0, 3.0, 4.0, 5.0]), 2.5, 4.5)
@@ -175,6 +233,10 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     assert "observed NOEs:" in text and "non-NOEs:" in text and "of 41 silent" in text and "t4 N3 - A11 N1" in text
     rows = list(csv.DictReader(open(tmp_path / "dl7_noe.csv")))
     assert len(rows) == 2 * (64 + 14) and {r["arm"] for r in rows} == {"D", "L"}
+    assert "-- junction states" in text and "maximum-entropy reweighting to all 64 restraints" in text
+    assert "P4: NMR alpha or zeta trans" in text and "t4 H2' / H2'' named the other way" in text
+    junction = list(csv.DictReader(open(tmp_path / "dl7_junction.csv")))
+    assert len(junction) == 2 * 2 * 12  # per arm: 12 phosphates, in the runs and reweighted
     d = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "D" and r["kind"] != "residue"}
     l_ = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "L" and r["kind"] != "residue"}
     assert all(abs(d[k] - l_[k]) < 2e-3 for k in d)
