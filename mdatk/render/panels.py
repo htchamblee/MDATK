@@ -771,8 +771,9 @@ def time_heatmap(ax, t: np.ndarray, values, **kwargs):
 
 
 def _set_residue_ticks(axis_set_ticks, labels: Sequence[str], max_ticks: int = 20):
+    """Residue tick labels (one-letter code and number) in the sequence font, IBM Plex Mono."""
     idx = thin_ticks(len(labels), max_ticks)
-    axis_set_ticks(idx, [labels[i] for i in idx])
+    axis_set_ticks(idx, [labels[i] for i in idx], family="monospace")
 
 
 @register_panel

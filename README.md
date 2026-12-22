@@ -231,7 +231,8 @@ Windows:
 
 FFmpeg is bundled: the default "FFmpeg executable" setting (`ffmpeg`) uses the bundled one;
 set a path there to use another build. The licences of all bundled components are in the
-`licenses` folder of each build (`licenses/THIRD_PARTY_NOTICES.txt`); the FFmpeg build is GPL v3
+`licenses` folder of each build (`licenses/THIRD_PARTY_NOTICES.txt`; the IBM Plex fonts' licence in
+`licenses/fonts`); the FFmpeg build is GPL v3
 (`licenses/ffmpeg/FFMPEG-NOTICE.txt` says where its source is). Building the stand-alone
 versions yourself: [packaging/README.md](packaging/README.md).
 
@@ -264,11 +265,19 @@ cd MDATK
 # PyGObject comes from the system packages, so the venv needs --system-site-packages
 python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
+python -m pip install --upgrade pip   # first: see below
 pip install .            # installs MDAnalysis, NumPy, SciPy, Matplotlib (+ tomli on Python < 3.11)
 pip install '.[test]'    # optional: adds pytest for running the test suite
 pip install '.[vtk]'     # optional: VTK as an alternative 3D renderer (see 3D representations)
 pip install '.[barnaba]' # optional: Barnaba for Leontis-Westhof base-pair classes and stacking
 ```
+
+Upgrade pip in the new venv before installing. A venv starts with the pip its Python shipped with, and
+on older systems (Python 3.9 on RHEL / Rocky / Alma 9 brings pip 21) that pip lets the system's
+setuptools build MDATK in a `--system-site-packages` venv, and a setuptools older than 61 does not read
+`pyproject.toml`. `pip install .` then reports `Successfully installed
+UNKNOWN-0.0.0` and no command is installed. If that happened, upgrade pip, run `pip uninstall UNKNOWN`
+and install again.
 
 This installs four commands: `mdatk` (CLI), `mdatk-gui` (the analysis window), `rnado` and
 `rnado-gui` (RNAdo, the workflow planner); `python -m mdatk` works too. Activate the venv
@@ -356,6 +365,16 @@ a background thread that can be cancelled, and name the extensions their file ch
 "Trajectory files (.nc, .mdcrd, .crd, .trj, .dcd, .trr, .gro, .xtc, .pdb, .xyz, .binpos, .ncdf)". Value
 fields (spin buttons, drop-downs, sliders) ignore the mouse wheel, so scrolling a form never changes a
 value.
+
+**Fonts.** MDATK draws all its text in IBM Plex, which it carries itself (`mdatk/assets/fonts`: IBM's
+release files, SIL Open Font License 1.1), the same fonts as MDBridge. IBM Plex Serif is used for the
+interface and every figure, chart and video; its I, l and 1 cannot be mistaken for one another. IBM Plex
+Mono is used for fixed-width text: logs, reports, script previews, and the sequence letters and residue
+tick labels of figures. IBM Plex Math supplies the characters those two lack, such as the ⁺ and ⁻ of Mg²⁺
+and Cl⁻. Figures use only these fonts, whatever the machine has installed (a `matplotlibrc` font setting
+included), so a chart looks the same on a laptop and on a cluster node. The interface keeps the desktop's
+font size; if neither fontconfig nor Pango 1.56 or later can load the files, it keeps the desktop's fonts
+and says so in the log.
 
 ### The analysis window
 
@@ -928,7 +947,8 @@ steps it reads from (through the planner's connections) have finished and the CP
 uses are free; otherwise steps go in plan order.
 
 - **CPU cores and GPUs** (naming bar, saved with the project): the scripts that run at the same time
-  share two budgets, *CPU cores* (default *auto*: half of this computer's cores) and *GPUs* (default
+  share two budgets, *CPU cores* (8 in a new project; 0 is *auto*: half of this computer's cores; on a
+  computer with fewer than 8 cores, set it to at most their number) and *GPUs* (default
   *auto*: the GPUs `nvidia-smi -L` lists, or those in RNAdo's own `CUDA_VISIBLE_DEVICES`). Each box
   shows what one run of its step uses, e.g. `8c+1g`, and its details say it in words:
 
@@ -1786,6 +1806,7 @@ pass on only the frames meant for analysis:
 | *Production stage* (`production`) | off / on | the shorthand the Auto settings below follow: the separate script (with the step's *Separate production script*), the *Trajectory* output, and with the step's *Dry, imaged production trajectory* the dry production trajectory `dry-prod.nc` |
 | *Run in the separate script* (`separate`) | Auto / Yes / No | which script runs the stage. Auto: the separate script when it is a production stage and *Separate production script* is on; Yes: the separate script, whatever those say; No: the main script |
 | *Pass the trajectory on* (`export`) | Auto / Yes / No | whether its trajectory goes out on *Trajectory* to analysis and VMD steps. Auto: when it is a production stage (with Auto on every stage and no production stage with frames, the last MD stage with a trajectory goes out, as before); Yes: always (it needs ntwx > 0); No: never. Once a stage says Yes or No, no other stage goes out in place of the ones asked for |
+| *Pass on each segment's restart* (`pass_restarts`) | on / off | an output of its own for the restart pmemd writes at the end of every segment of the stage (`restart_<stage>-001`, `-002` …; `restart_<stage>` for a stage of one segment): the whole system with its velocities and box, in double precision, for steps that branch from it (quenches from a hold, replicas, windows), which continue it exactly (*Velocities* Auto: irest=1). For snapshots at fixed times, give the stage segments that end at those times: a 10 ns hold as 4 segments of 2.5 ns passes on restarts at 2.5, 5, 7.5 and 10 ns. With a Langevin thermostat leave `ig` empty, so the segments do not repeat the same random forces |
 | *Dry trajectory label* (`dry`) | a label; empty: none | right after the stage, cpptraj images its trajectory (`autoimage`), strips the step's *Strip mask (trajectory)* and writes `<project>_<step>_dry-<label>.nc`, an output of its own (`dry_<label>`); the stages with one label are concatenated in stage order into one file, made after the last of them; `prod` joins `dry-prod.nc` |
 | *Dry PDB of its last frame* (`dry_pdb`) | off / on | right after the stage, cpptraj strips the step's *Strip mask* from its final restart into `<project>_<step>_dry-<stage>.pdb`, an output of its own (`dry_pdb_<stage>`); needs no trajectory frames |
 

@@ -348,6 +348,11 @@ def main(argv=None) -> int:
         lines += [f"FFmpeg ({args.ffmpeg_version or 'version unknown'}): GNU GPL v3 build "
                   "(_internal/tools; licence and source code: ffmpeg/FFMPEG-NOTICE.txt)", ""]
 
+    fonts = os.path.join(ROOT, "mdatk", "assets", "fonts")
+    _copy([os.path.join(fonts, "IBM-Plex-OFL-1.1.txt")], os.path.join(out, "fonts"))
+    lines += ["IBM Plex Serif, IBM Plex Mono and IBM Plex Math (unmodified files of IBM's releases, "
+              "mdatk/assets/fonts in the bundle): SIL Open Font License 1.1 (fonts/IBM-Plex-OFL-1.1.txt)", ""]
+
     lines += ["External programs MDATK writes scripts for or calls (cpptraj / AmberTools, GROMACS,",
               "Rosetta, Phenix, Coot, CCP4, VMD ...) are NOT included and keep their own licences."]
     open(os.path.join(out, "THIRD_PARTY_NOTICES.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")

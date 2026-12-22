@@ -34,6 +34,7 @@ from ..render.panels import StructurePanel  # noqa: E402
 from ..render.theme import get_theme  # noqa: E402
 from ..render.video import build_figure  # noqa: E402
 from . import cursors  # noqa: E402
+from . import widgets as W  # noqa: E402
 
 TITLE_STRIP = 0.12  # top fraction of a slot that drags the structure panel
 DRAG_THRESHOLD = 4  # pixels before a press becomes a drag
@@ -366,11 +367,8 @@ class FigureCanvas(Gtk.DrawingArea):
         if self.surface is None:
             alloc = self.get_allocation()
             cr.set_source_rgb(*_rgb(theme.muted))
-            cr.select_font_face("Sans")
-            cr.set_font_size(13)
-            ext = cr.text_extents(self.message)
-            cr.move_to(max(8, (alloc.width - ext.width) / 2), alloc.height / 2)
-            cr.show_text(self.message)
+            layout = W.text_layout(cr, self.message, 13)
+            W.show_text(cr, layout, max(8, (alloc.width - W.text_ink(layout)[0]) / 2), alloc.height / 2)
             return False
         cr.set_source_surface(self.surface, *self.offset)
         cr.paint()
@@ -397,12 +395,10 @@ class FigureCanvas(Gtk.DrawingArea):
             cr.set_dash([])
         label = self.panel_types[src] if src < len(self.panel_types) else "panel"
         x, y = getattr(self, "_drag_pos", (sx, sy))
-        cr.select_font_face("Sans")
-        cr.set_font_size(12)
-        ext = cr.text_extents(label)
+        layout = W.text_layout(cr, label, 12)
+        ink_w, ink_h = W.text_ink(layout)
         cr.set_source_rgba(0.16, 0.47, 0.84, 0.92)
-        cr.rectangle(x + 10, y + 8, ext.width + 14, ext.height + 10)
+        cr.rectangle(x + 10, y + 8, ink_w + 14, ink_h + 10)
         cr.fill()
         cr.set_source_rgb(1, 1, 1)
-        cr.move_to(x + 17, y + 13 + ext.height)
-        cr.show_text(label)
+        W.show_text(cr, layout, x + 17, y + 13 + ink_h)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -11,7 +12,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, Gtk, Pango  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, Gtk, Pango, PangoCairo  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # dotted-path access
@@ -846,6 +848,98 @@ def install_problem_css() -> None:
     provider.load_from_data(_PROBLEM_CSS.encode())
     Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     screen._mdatk_problem_css = True
+
+
+# ---------------------------------------------------------------------------
+# fonts: the bundled IBM Plex (mdatk.fonts) in every window
+# ---------------------------------------------------------------------------
+
+
+def _css_families(families: Sequence[str]) -> str:
+    return ", ".join(f'"{f}"' if " " in f else f for f in families)
+
+
+def font_css() -> str:
+    """The interface's fonts: IBM Plex Serif for all text, IBM Plex Mono for fixed-width text (the
+    ``monospace`` text views: logs, reports, script previews), IBM Plex Math for the characters they lack.
+    Only the family: the size stays the desktop's."""
+    from ..fonts import UI_FAMILIES, UI_MONO_FAMILIES
+
+    return (f"* {{ font-family: {_css_families(UI_FAMILIES)}; }}\n"
+            f".monospace, textview.monospace, textview.monospace text {{ "
+            f"font-family: {_css_families(UI_MONO_FAMILIES)}; }}\n")
+
+
+def install_fonts() -> str:
+    """The bundled fonts in every window of this process (once per screen): registered with the interface's
+    font machinery (:func:`mdatk.fonts.register_ui_fonts`), then named in the application style. Returns how
+    they were registered ('' when they could not be: the desktop's fonts stay, and the style is not
+    installed)."""
+    from ..fonts import register_ui_fonts
+
+    how = register_ui_fonts()
+    screen = Gdk.Screen.get_default()
+    if not how or screen is None or getattr(screen, "_mdatk_font_css", False):
+        return how
+    provider = Gtk.CssProvider()
+    provider.load_from_data(font_css().encode())
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    screen._mdatk_font_css = True
+    return how
+
+
+def text_context(cr):
+    """A Pango context for the layouts of one drawing on ``cr`` (:func:`text_layout`'s ``context``), with the
+    transformation ``cr`` has now: making it once per drawing instead of once per text is much faster."""
+    return PangoCairo.create_context(cr)
+
+
+@functools.lru_cache(maxsize=64)
+def _font_description(size: float, bold: bool, mono: bool):
+    from ..fonts import UI_FAMILIES, UI_MONO_FAMILIES
+
+    desc = Pango.FontDescription()
+    desc.set_family(",".join(UI_MONO_FAMILIES if mono else UI_FAMILIES))
+    desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    desc.set_absolute_size(size * Pango.SCALE)
+    return desc
+
+
+def text_layout(cr, text: str, size: float, bold: bool = False, mono: bool = False, context=None,
+                max_width: Optional[float] = None):
+    """A Pango layout of ``text`` for drawing on ``cr`` (canvases): IBM Plex Serif (``mono``: Plex Mono),
+    ``size`` in the units of ``cr`` as Cairo's own font size (the em height), bold or regular; ``context``:
+    one :func:`text_context` of the drawing (else a new one); ``max_width``: the text shortened with '…' at
+    the end to fit that width."""
+    if context is not None:
+        layout = Pango.Layout.new(context)
+    else:
+        layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(_font_description(float(size), bool(bold), bool(mono)))
+    if max_width is not None:
+        layout.set_width(max(1, int(max_width * Pango.SCALE)))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+    layout.set_text(text, -1)
+    return layout
+
+
+def text_width(layout) -> float:
+    """The advance width of a :func:`text_layout` (its logical width)."""
+    return layout.get_extents()[1].width / Pango.SCALE
+
+
+def text_ink(layout) -> Tuple[float, float]:
+    """(width, height) of a :func:`text_layout`'s ink: the drawn glyphs."""
+    ink = layout.get_extents()[0]
+    return ink.width / Pango.SCALE, ink.height / Pango.SCALE
+
+
+def show_text(cr, layout, x: float, y: float) -> None:
+    """Draw a :func:`text_layout` with its baseline at ``y`` (as Cairo's ``move_to`` + ``show_text``), from
+    ``x``, in the current source colour; leaves no current point."""
+    cr.move_to(x, y - layout.get_baseline() / Pango.SCALE)
+    PangoCairo.show_layout(cr, layout)
+    cr.new_path()
 
 
 def flag_target(widget: Gtk.Widget) -> Gtk.Widget:

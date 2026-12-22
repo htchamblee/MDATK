@@ -2548,6 +2548,14 @@ STAGE_OPTIONS = [
            "always / never, whatever 'Production stage' says; once a stage says Yes or No, no other stage goes "
            "out in place of the ones asked for. Yes needs trajectory frames (ntwx > 0).",
            choices=_AUTO_YES_NO, requires=_MD_KIND),
+    Option("pass_restarts", "Pass on each segment's restart", "bool", False,
+           "An output of its own for the restart pmemd writes at the end of every segment of this stage "
+           "(restart_<stage>-001, -002 ...; restart_<stage> when the stage is one segment): the whole system "
+           "with its velocities and box, in double precision, for steps that branch from it (quenches from a "
+           "hold, replicas, windows). They continue it exactly (Velocities Auto: irest=1). For snapshots at "
+           "fixed times, split the stage into segments that end at those times (a 10 ns hold as 4 segments of "
+           "2.5 ns: restarts at 2.5, 5, 7.5 and 10 ns); with a Langevin thermostat, leave its random seed (ig) "
+           "empty, so the segments do not repeat the same random forces.", requires=_MD_KIND),
     Option("dry", "Dry trajectory label", "text", "",
            "A label of letters, digits, '-' and '_' (empty: none): cpptraj autoimages this stage's trajectory, "
            "strips the step's 'Strip mask (trajectory)' and writes <project>_<step>_dry-<label>.nc (and the dry "
@@ -2778,8 +2786,26 @@ class AmberMDTool(Tool):
         for k in roles.dry_pdbs:
             ports.append(Port(f"dry_pdb_{tags[k]}", f"Dry PDB of {tags[k]}", ("pdb",),
                               tooltip=f"Dry PDB of the last frame of stage {tags[k]}"))
+        for rtag, tag, st, seg, nseg in self._passed_restarts(s):
+            ps = float(st.get("nstlim") or 0) * float(st.get("dt") or 0) * seg
+            when = f"{ps / 1000:g} ns" if ps >= 1000 else f"{ps:g} ps"
+            ports.append(Port(f"restart_{rtag}", f"Restart {rtag} (rst7)", ("rst7",),
+                              tooltip=f"The whole system with its velocities at the end of "
+                                      + (f"segment {seg} of {nseg} of " if nseg > 1 else "")
+                                      + f"stage {tag} ({when} into it)"))
         # one port per name, as output_values has one value (two stages of one name are an error)
         return [p for i, p in enumerate(ports) if p.name not in {q.name for q in ports[:i]}]
+
+    def _passed_restarts(self, s) -> List[Tuple[str, str, Dict[str, Any], int, int]]:
+        """(run tag, stage tag, stage, segment, segments) of every segment restart a stage passes on
+        ('pass_restarts')."""
+        out = []
+        for k, st in enumerate(s.get("stages") or []):
+            if st.get("kind") != "md" or not st.get("pass_restarts"):
+                continue
+            tag, nseg = self.stage_tag(st, k), max(1, int(st.get("segments") or 1))
+            out += [(f"{tag}-{seg:03d}" if nseg > 1 else tag, tag, st, seg, nseg) for seg in range(1, nseg + 1)]
+        return out
 
     def _segments(self, s, ctx) -> List[Dict[str, Any]]:
         """Expand stages into runs: name, tag, stage, index, segment, files."""
@@ -3080,6 +3106,10 @@ class AmberMDTool(Tool):
                                                 {"stages": [tags[k] for k in members], "label": label})
         for k in roles.dry_pdbs:
             out[f"dry_pdb_{tags[k]}"] = PortValue([ctx.own(f"dry-{tags[k]}", "pdb")], "pdb", {"stage": tags[k]})
+        for rtag, tag, st, seg, _nseg in self._passed_restarts(s):
+            out[f"restart_{rtag}"] = PortValue([ctx.own(rtag, "rst7")], "rst7",
+                                               {"velocities": True, "temp0": st["temp0"], "segment": seg,
+                                                "stage": tag})
         return out
 
     # ------------------------------------------------------------- files

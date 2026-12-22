@@ -7,9 +7,9 @@ format = "mdatk-project"
 # Version of the project file layout.
 format_version = 1
 # Molecular Dynamic Analysis Tool Kit (MDATK) version that wrote this file.
-mdatk_version = "0.1.5"
+mdatk_version = "0.1.6"
 # When the settings were last saved.
-saved = 2026-12-08T19:34:29
+saved = 2026-12-21T12:32:24
 # File next to the project that holds its step log ("": the log is at the end of this file; it moves
 # out once the project file would grow too large).
 log_file = ""
@@ -769,14 +769,17 @@ lrna_terminals = true
 lrna_library = "auto"
 # NBfix19 / 0BPh / CP for L-RNA: Declare the L-RNA library's atom types for tleap (addAtomTypes) and
 # add the NBfix19 / 0BPh pairs for its bridging-oxygen type (HO, H5, H4 against LD, as for OS / OR
-# in D-RNA). ParmEd skips them when the structure has no L residues. The CP correction of L residues
-# comes with the L-RNA parameter file (e.g. frcmod.LRNA).
+# in D-RNA), and with microMg / nanoMg their Mg²⁺ pair terms. Only in builds with L-RNA: MDATK's
+# generated library, or your own L-RNA files ('My own files', a library with L units, a parameter
+# file with LD / LH / LE, or a structure known to have L residues); a D build gets none of them. The
+# CP correction of L residues comes with the L-RNA parameter file (e.g. frcmod.LRNA).
 lrna_fixes = true
-# L-RNA atom types: Oxygen atom types of the L-RNA library, declared as sp3 oxygens before it is
-# loaded; the first one is the bridging phosphate oxygen used in the NBfix19 / 0BPh pairs. With
-# microMg / nanoMg each type also gets the Mg²⁺ pair term of its D-RNA twin: LD (O3'/O5') and LE
-# (O4') as OS, LH (O2' / terminal OH) as OH; write TYPE:REFERENCE for other types or another twin,
-# e.g. 'LD LH LE LX:OS'.
+# L-RNA atom types: Oxygen atom types of your own L-RNA library, declared as sp3 oxygens before it
+# is loaded (builds with L-RNA only); the first one is the bridging phosphate oxygen used in the
+# NBfix19 / 0BPh pairs. With microMg / nanoMg each type also gets the Mg²⁺ pair term of its D-RNA
+# twin: LD (O3'/O5') and LE (O4') as OS, LH (O2' / terminal OH) as OH; write TYPE:REFERENCE for
+# other types or another twin, e.g. 'LD LH LE LX:OS'. MDATK's generated library has its own types
+# (LD LH, and LE with the CP library); a reference given here for one of them is used.
 lrna_types = "LD LH LE"
 # L names in the topology: Some L-RNA libraries store D names in their units (G5, C ... C3), so
 # tleap labels the L residues with D names: their parameters are L, but every later step that reads

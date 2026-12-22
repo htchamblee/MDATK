@@ -273,7 +273,7 @@ def test_old_project_files_keep_their_parallel_setting(tmp_path):
     older.write_text('[workflow]\nproject_name = "apt1"\n')
     assert Project.load(str(older)).workflow.parallel == 1
     new = Project()
-    assert (new.workflow.parallel, new.workflow.cpu_cores, new.workflow.gpus) == (0, 0, -1)
+    assert (new.workflow.parallel, new.workflow.cpu_cores, new.workflow.gpus) == (0, 8, -1)  # 8 cores since 0.1.7
     new.workflow.cpu_cores, new.workflow.gpus = 12, 2
     path = tmp_path / "new.mdatk.toml"
     new.save(str(path))
