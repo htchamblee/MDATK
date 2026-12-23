@@ -17,6 +17,14 @@ glycosidic torsion.
   pooled with that residue's names swapped.  A11's H2' / H2'' have no coupling sums in Table 3, so Blommers et al.
   could not tell them apart from couplings, and their intensities to C12 run opposite to B-DNA's (A11H2'-C12H6
   0.014, A11H2''-C12H6 0.001).  An assignment question, reported beside the scores as named, never instead of them.
+- Couplings.  Every sugar's coupling sums (Table 3: Sigma 1' = J1'2' + J1'2'', Sigma 2' = J1'2' + J2'3' + |J2'2''|,
+  Sigma 2'' = J1'2'' + J2''3' + |J2'2''|; Blommers et al.: +/- 1 Hz) from the frames: the four vicinal couplings by
+  the Haasnoot-Altona Karplus relation (electronegativities and orientations of the substituents; |J2'2''| 14 Hz),
+  averaged over the frames.  A test of t4's sugar and of the N / S mixtures of the others.
+- 31P.  Each phosphate's downfield offset from its alpha-or-zeta-trans population (about 1.6 ppm for the whole
+  population, Gorenstein's correlation as Heddi et al. 2006 calibrate it for BI -> BII; approximate), relative to the
+  median of the phosphates Blommers et al. find in the narrow bulk; theirs: P4 at 1.4 ppm against about 0.4, P4, P5
+  and the C10-A11 phosphate 0.6-1.0 ppm downfield (P5 and the C12-G13 phosphate overlap).
 - Intensities.  Table 4 also gives each NOE's intensity in the 200 ms NOESY (500 MHz, 25 C, D2O; scaled with the
   cytidine H5-H6 cross peaks).  The bounds are those intensities turned into distances (NOEFIT, -10 % / +25 %), and
   in every arm most misses are on the lower bounds.  The intensities themselves are compared with the full
@@ -25,6 +33,8 @@ glycosidic torsion.
   1.5 ns): R6 = sum |I_obs^(1/6) - (s I_calc)^(1/6)| / sum I_obs^(1/6), the sixth-root R of CORMA / MARDIGRAS, the
   linear R, and the correlation of the logarithms; with A11's H2' / H2'' as named and swapped; per NOE at the first
   correlation time; and the non-NOEs, computed at 500 ms on the same scale, against Table 4's weakest NOE (0.001).
+  H2' / H2'' that resonate together (Table 2: A11 2.90 / 2.90, G3 2.62 / 2.69, G9, C14) make overlapping cross
+  peaks whose split is not measured: 'degenerate' also scores each such pair of NOEs as one summed peak.
   No leakage term, and internal motion is taken as fast against tumbling: lower R6 is better, but the absolute value
   is a model's.
 - Junction states.  Blommers et al. found the 31P resonances of P4 and P5 (the phosphates on either side of t4) and of
@@ -118,7 +128,9 @@ def read_noe(path):
 def read_residues(path):
     return [dict(res=int(r["res"]), name=r["name"],
                  xs=(float(r["xs_lower"]), float(r["xs_upper"])) if r["xs_lower"] else None,
-                 chi=(float(r["chi_lower"]), float(r["chi_upper"])) if r["chi_lower"] else None)
+                 chi=(float(r["chi_lower"]), float(r["chi_upper"])) if r["chi_lower"] else None,
+                 sums={k: float(r[c]) for k, c in (("1'", "sum1"), ("2'", "sum2"), ("2''", "sum2pp"))
+                       if r.get(c)})
             for r in read_csv(path)]
 
 
@@ -211,6 +223,15 @@ class Replica:
             hand_atoms[res] = [idx(res, a) for a in ("C4'", "O4'", "C3'", "C5'")]
             chi[res] = [idx(res, a) for a in (("O4'", "C1'", "N9", "C4") if purine else ("O4'", "C1'", "N1", "C2"))]
         hb = (idx(T4, "N3"), idx(A11, "N1"))
+        # the sugar's vicinal H-H couplings (Haasnoot-Altona): the four H-C-C-H fragments and their substituents
+        coup_idx = {}
+        for r in residues:
+            res = r["res"]
+            names = ("H1'", "H2'", "H2''", "H3'", "C1'", "C2'", "C3'", "C4'", "O3'", "O4'")
+            if all(len(u.select_atoms(f"resid {res} and name {rename.get((res, n), n)}")) == 1 for n in names):
+                glyco = "N9" if len(u.select_atoms(f"resid {res} and name N9")) == 1 else "N1"
+                coup_idx[res] = {n: idx(res, n) for n in names + (glyco,)}
+                coup_idx[res]["N"] = coup_idx[res][glyco]
         order = sorted(need, key=need.get)
         atoms = sum((u.select_atoms(f"resid {r} and name {a}") for r, a in order[1:]),
                     u.select_atoms(f"resid {order[0][0]} and name {order[0][1]}"))
@@ -267,6 +288,7 @@ class Replica:
             south = (p >= 90.0) & (p < 270.0)
             self.south[res] = south if self.hand[res] == "D" else ~south  # S-type of an L sugar: P shifted by 180
         self.hbond = np.linalg.norm(xyz[:, hb[0]] - xyz[:, hb[1]], axis=1)
+        self.couplings = {res: sugar_couplings({n: xyz[:, i] for n, i in at.items()}) for res, at in coup_idx.items()}
         self.noe_alt = {res: {} for res in alt_idx}  # residue -> restraint -> per-frame distance
         for res, table in alt_idx.items():
             for k, pairs in table.items():
@@ -274,6 +296,135 @@ class Replica:
                 self.noe_alt[res][k] = (inv6.sum(axis=0) if group == "sum" else inv6.mean(axis=0)) ** (-1.0 / 6.0)
         self.torsions = {res: {t: dihedral(*(xyz[:, i] for i in v)) for t, v in tors.items()}
                          for res, tors in tors_idx.items()}
+
+
+# ------------------------------------------------------------------------------------------------ couplings
+# Haasnoot, de Leeuw & Altona (Tetrahedron 1980) for an H-C-C-H fragment with three non-hydrogen substituents:
+# J = P1 cos^2(phi) + P2 cos(phi) + P3 + sum_i dchi_i (P4 + P5 cos^2(xi_i phi + P6 |dchi_i|))
+KARPLUS = (13.70, -0.73, 0.00, 0.56, -2.47, 16.9)
+# Huggins electronegativity differences to H, each less 0.14 times those of its own (beta) substituents
+DCHI = {"O4'": 1.3 - 0.14 * 0.4, "N": 0.85 - 0.14 * 0.8, "C3'": 0.4 - 0.14 * 1.7, "C1'": 0.4 - 0.14 * 2.15,
+        "O3'": 1.3, "C4'": 0.4 - 0.14 * 1.7}
+GEMINAL = 14.0  # Hz, |J(H2',H2'')|: part of the sums Sigma 2' and Sigma 2'' (as Altona's sums are written)
+
+
+def karplus(phi, subs):
+    """J (Hz) per frame from the H-C-C-H torsion ``phi`` (degrees) and substituents [(dchi, xi per frame)].  xi is
+    -1 for a substituent at +120 degrees from the coupled proton on its own carbon (seen from that carbon), +1 at
+    -120: the sign that gives the C2'-endo pattern of Altona (J1'2' about 10, J1'2'' 6, J2'3' 6, J2''3' 1 Hz) and the
+    same couplings for a mirror image."""
+    c = np.cos(np.radians(phi))
+    out = KARPLUS[0] * c ** 2 + KARPLUS[1] * c + KARPLUS[2]
+    for dchi, xi in subs:
+        out = out + dchi * (KARPLUS[3] + KARPLUS[4] * np.cos(np.radians(xi * phi + KARPLUS[5] * abs(dchi))) ** 2)
+    return out
+
+
+def _xi(subst, own, other, h_other, phi):
+    psi = dihedral(subst, own, other, h_other)
+    return np.where(((psi - phi + 180.0) % 360.0 - 180.0) > 0, -1.0, 1.0)
+
+
+def sugar_couplings(a):
+    """The four vicinal couplings of a 2'-deoxyribose per frame (atoms by name: per-frame coordinates; 'N' the
+    glycosidic N): J1'2', J1'2'', J2'3', J2''3' (Hz)."""
+    out = {}
+    for h2 in ("H2'", "H2''"):
+        phi = dihedral(a["H1'"], a["C1'"], a["C2'"], a[h2])
+        subs = [(DCHI["O4'"], _xi(a["O4'"], a["C1'"], a["C2'"], a[h2], phi)),
+                (DCHI["N"], _xi(a["N"], a["C1'"], a["C2'"], a[h2], phi)),
+                (DCHI["C3'"], _xi(a["C3'"], a["C2'"], a["C1'"], a["H1'"], phi))]
+        out[f"1'{h2[1:]}"] = karplus(phi, subs)
+        phi = dihedral(a[h2], a["C2'"], a["C3'"], a["H3'"])
+        subs = [(DCHI["C1'"], _xi(a["C1'"], a["C2'"], a["C3'"], a["H3'"], phi)),
+                (DCHI["O3'"], _xi(a["O3'"], a["C3'"], a["C2'"], a[h2], phi)),
+                (DCHI["C4'"], _xi(a["C4'"], a["C3'"], a["C2'"], a[h2], phi))]
+        out[f"{h2[1:]}3'"] = karplus(phi, subs)
+    return out
+
+
+def coupling_sums(j):
+    """Altona's sums (Hz): Sigma 1' = J1'2' + J1'2'', Sigma 2' = J1'2' + J2'3' + |J2'2''|, Sigma 2'' = J1'2'' +
+    J2''3' + |J2'2''|, from the frames' mean couplings (couplings average linearly)."""
+    m = {k: float(np.mean(v)) for k, v in j.items()}
+    return {"1'": m["1'2'"] + m["1'2''"], "2'": m["1'2'"] + m["2'3'"] + GEMINAL,
+            "2''": m["1'2''"] + m["2''3'"] + GEMINAL}
+
+
+SUM_ERROR = 1.0  # Hz, Blommers et al.'s error of a sum
+
+
+def couplings_report(name, reps, residues):
+    """Every residue's coupling sums from the frames against Table 3 (Blommers et al.: +/- 1 Hz)."""
+    lines = [f"   -- sugar couplings (Haasnoot-Altona, |J2'2''| {GEMINAL:g} Hz): Sigma 1' / 2' / 2'' (Hz), MD against "
+             f"Table 3 (+/- {SUM_ERROR:g} Hz)",
+             f"   {'residue':8s} {'MD 1-prime':>11s} {'NMR':>5s} {'MD 2-prime':>11s} {'NMR':>5s} {'MD 2-dprime':>12s} "
+             f"{'NMR':>5s}"]
+    rows, dev = [], []
+    for r in residues:
+        res = r["res"]
+        if res not in reps[0].couplings:
+            continue
+        pooled_j = {k: np.concatenate([rep.couplings[res][k] for rep in reps]) for k in reps[0].couplings[res]}
+        md = coupling_sums(pooled_j)
+        per = {k: [coupling_sums(rep.couplings[res])[k] for rep in reps] for k in md}
+        cells = []
+        for k in ("1'", "2'", "2''"):
+            nmr = r["sums"].get(k)
+            flag = "" if nmr is None or abs(md[k] - nmr) <= SUM_ERROR else "*"
+            cells.append(f"{spread(per[k]) + flag:>11s} {(f'{nmr:.1f}' if nmr is not None else '-'):>5s}")
+            if nmr is not None:
+                dev.append(md[k] - nmr)
+            rows.append(dict(arm=name, restraint=f"{r['name']} sum {k}", kind="coupling",
+                             lower=round(nmr - SUM_ERROR, 2) if nmr is not None else "",
+                             upper=round(nmr + SUM_ERROR, 2) if nmr is not None else "", r_eff=round(md[k], 3),
+                             p5="", p95="", within="", rms_out="", below=""))
+        lines.append(f"   {r['name']:8s} " + " ".join(cells))
+    if dev:
+        dev = np.array(dev)
+        lines.append(f"   {int(np.sum(np.abs(dev) <= SUM_ERROR))} of {len(dev)} sums within {SUM_ERROR:g} Hz; RMS "
+                     f"deviation {np.sqrt(np.mean(dev ** 2)):.2f} Hz, mean {dev.mean():+.2f} Hz (* outside)")
+    return lines, rows, (int(np.sum(np.abs(dev) <= SUM_ERROR)), len(dev), float(np.sqrt(np.mean(dev ** 2)))) if len(
+        dev) else None
+
+
+# ------------------------------------------------------------------------------------------------ phosphorus
+# 31P: a phosphate with alpha or zeta trans resonates downfield of one with both gauche(-) (Gorenstein); about 1.6 ppm
+# for the whole population (BI -> BII, Heddi et al. 2006), here applied to either torsion trans: an approximate,
+# one-parameter model, for the pattern rather than the values.  Blommers et al.: most resonances near 0.4 ppm, P4 at
+# 1.4, P4, P5 and the C10-A11 phosphate 0.6-1.0 ppm downfield (P5 and the C12-G13 phosphate overlap)
+P_TRANS_PPM = 1.6
+P_DOWNFIELD = {3: "P4 (1.4 ppm: +1.0)", 4: "P5 (+0.6-1.0, or P13)", 10: "P11 (+0.6-1.0)"}
+
+
+def phosphorus_report(name, reps, residues):
+    """Each phosphate's predicted downfield offset from its alpha-or-zeta-trans population, relative to the median
+    of the phosphates the NMR puts in the narrow bulk."""
+    names = {r["res"]: r["name"] for r in residues}
+    steps = [res for res in sorted(reps[0].torsions)]
+    if not steps:
+        return [], [], None
+    trans = {res: float(np.mean(np.concatenate([junction_state(rep.torsions[res]) for rep in reps]))) for res in steps}
+    bulk = [res for res in steps if res not in P_DOWNFIELD and res != 12]
+    ref = float(np.median([P_TRANS_PPM * trans[res] for res in bulk]))
+    lines = [f"   -- 31P (approximate: {P_TRANS_PPM:g} ppm x the alpha-or-zeta-trans population, relative to the "
+             "median of the bulk phosphates; NMR: the bulk in a narrow band near 0.4 ppm, P4 +1.0, P5 or P13 and "
+             "P11 +0.6-1.0)",
+             f"   {'phosphate':11s} {'trans %':>8s} {'offset ppm':>10s}  NMR"]
+    rows = []
+    for res in steps:
+        off = P_TRANS_PPM * trans[res] - ref
+        nmr = P_DOWNFIELD.get(res, "P13: overlaps P5" if res == 12 else "bulk")
+        lines.append(f"   {names[res] + '-' + names[res + 1]:11s} {100 * trans[res]:7.1f}% {off:+10.2f}  {nmr}")
+        rows.append(dict(arm=name, restraint=f"P{res + 1} ({names[res]}-{names[res + 1]}) 31P offset", kind="31P",
+                         lower="", upper="", r_eff=round(off, 3), p5="", p95="", within=round(100 * trans[res], 2),
+                         rms_out="", below=""))
+    spread_bulk = max(P_TRANS_PPM * trans[r] for r in bulk) - min(P_TRANS_PPM * trans[r] for r in bulk)
+    lines.append(f"   the bulk phosphates span {spread_bulk:.2f} ppm (NMR: a narrow band); P4 "
+                 f"{P_TRANS_PPM * trans[3] - ref:+.2f}, P5 {P_TRANS_PPM * trans[4] - ref:+.2f}, P11 "
+                 f"{P_TRANS_PPM * trans[10] - ref:+.2f} ppm")
+    return lines, rows, (spread_bulk, P_TRANS_PPM * trans[3] - ref, P_TRANS_PPM * trans[4] - ref,
+                         P_TRANS_PPM * trans[10] - ref)
 
 
 # ------------------------------------------------------------------------------------------------ measures
@@ -404,8 +555,35 @@ def r_factors(obs, calc):
     return dict(r6=r6, r=r_lin, scale=scale, corr=corr, r_table=float(np.sum(np.abs(obs - calc)) / np.sum(obs)))
 
 
-BLANK = dict(r6="", r6_replicas="", r="", scale="", log_corr="", r_table_scale="", r6_a11_swapped="", r_a11_swapped="",
-             log_corr_a11_swapped="")
+BLANK = dict(r6="", r6_replicas="", r="", scale="", log_corr="", r_table_scale="", r6_degenerate="",
+             log_corr_degenerate="", r6_a11_swapped="", r_a11_swapped="", log_corr_a11_swapped="")
+# H2' / H2'' that resonate together (Blommers et al., Table 2; within 0.1 ppm): their cross peaks overlap, so the split
+# of an intensity between the two is not measured.  Scored as one peak: the observed sum against the computed sum.
+DEGENERATE_H2 = {3: (2.62, 2.69), 9: (2.62, 2.62), 11: (2.90, 2.90), 14: (2.19, 2.19)}
+
+
+def degenerate_items(items):
+    """The intensity rows with every pair of rows that differ only in a degenerate H2' / H2'' merged into one:
+    [(label, [rows])]."""
+    out, done = [], set()
+    for k, n in items:
+        if k in done:
+            continue
+        group = [n]
+        for side in (1, 2):
+            res, atoms = n[f"res{side}"], n[f"atoms{side}"]
+            if res in DEGENERATE_H2 and len(atoms) == 1 and atoms[0] in H2_SWAP:
+                twin = next(((k2, m) for k2, m in items if k2 != k and m[f"res{side}"] == res
+                             and m[f"atoms{side}"] == [H2_SWAP[atoms[0]]]
+                             and m[f"res{3 - side}"] == n[f"res{3 - side}"]
+                             and m[f"atoms{3 - side}"] == n[f"atoms{3 - side}"]), None)
+                if twin:
+                    group.append(twin[1])
+                    done.add(twin[0])
+        done.add(k)
+        label = n["pair"] if len(group) == 1 else n["pair"].replace("H2''", "H2'").replace("H2'", "H2'+H2''", 1)
+        out.append((label, group))
+    return out
 
 
 def intensity_report(name, reps, noe, tau_cs, detection, group="mean"):
@@ -423,25 +601,42 @@ def intensity_report(name, reps, noe, tau_cs, detection, group="mean"):
         pairs = [(n["intensity"], calc_intensity(a, index, n, swap, group)) for _k, n in items]
         return r_factors(*zip(*[(o, c) for o, c in pairs if c is not None]))
 
+    merged = degenerate_items(items)
+
+    def score_degenerate(a):
+        pairs = []
+        for _label, rows_ in merged:
+            calc = [calc_intensity(a, index, n, None, group) for n in rows_]
+            if None not in calc:
+                pairs.append((sum(n["intensity"] for n in rows_), sum(calc)))
+        return r_factors(*zip(*pairs))
+
     lines.append(f"   -- intensities: the full relaxation matrix ({NMR_MHZ:.0f} MHz, {1000 * MIX_NOE:.0f} ms, every "
                  f"non-exchangeable proton, <r^-6> over the frames, spin diffusion included) against Table 4's "
                  f"{len(items)} NOEs between non-exchangeable protons, with one fitted scale s (Table 4's own scale, "
                  f"set by the cytidine H5-H6 peaks, is not absolute). R6 = sum |I_obs^(1/6) - (s I_calc)^(1/6)| / "
                  f"sum I_obs^(1/6) (0: a perfect fit; weighs errors like distances); R: the linear R")
+    names = {1: "G1", 2: "C2", 3: "G3", 4: "t4", 5: "G5", 6: "C6", 7: "G7", 8: "C8", 9: "G9", 10: "C10", 11: "A11",
+             12: "C12", 13: "G13", 14: "C14"}
+    lines.append("    (H2' / H2'' resonating together, Table 2: "
+                 + ", ".join(f"{names.get(n, n)} {a:.2f}/{b:.2f} ppm" for n, (a, b) in DEGENERATE_H2.items())
+                 + f"; 'degenerate' scores their {len(items) - len(merged)} overlapping pairs of NOEs as summed peaks)")
     lines.append(f"    tau_c  {'R6':>6s} {'per replica':>14s} {'R':>6s} {'s':>5s} {'log corr':>8s}"
-                 f" {'A11 swapped: R6':>16s} {'R':>6s} {'log corr':>8s}")
+                 f" {'degenerate: R6':>15s} {'log corr':>8s} {'A11 swapped: R6':>16s} {'R':>6s} {'log corr':>8s}")
     first = None
     for tau in tau_cs:
         a = noesy(pooled_s, tau * 1e-9, MIX_NOE)
-        r0, r1 = score(a), score(a, A11)
+        r0, r1, rd = score(a), score(a, A11), score_degenerate(a)
         per = [score(noesy(rep.rm_s, tau * 1e-9, MIX_NOE))["r6"] for rep in reps]
         lines.append(f"   {tau:5.1f} ns {r0['r6']:6.3f} {spread(per, 3):>14s} {r0['r']:6.3f} {r0['scale']:5.2f} "
-                     f"{r0['corr']:8.3f} {r1['r6']:16.3f} {r1['r']:6.3f} {r1['corr']:8.3f}")
+                     f"{r0['corr']:8.3f} {rd['r6']:15.3f} {rd['corr']:8.3f} {r1['r6']:16.3f} {r1['r']:6.3f} "
+                     f"{r1['corr']:8.3f}")
         rows.append(dict(arm=name, tau_c_ns=tau, restraint="(all)", observed="", calculated="",
                          calculated_a11_swapped="",
                          r6=round(r0["r6"], 4), r6_replicas=spread(per, 3), r=round(r0["r"], 4),
                          scale=round(r0["scale"], 4), log_corr=round(r0["corr"], 4),
-                         r_table_scale=round(r0["r_table"], 4), r6_a11_swapped=round(r1["r6"], 4),
+                         r_table_scale=round(r0["r_table"], 4), r6_degenerate=round(rd["r6"], 4),
+                         log_corr_degenerate=round(rd["corr"], 4), r6_a11_swapped=round(r1["r6"], 4),
                          r_a11_swapped=round(r1["r"], 4), log_corr_a11_swapped=round(r1["corr"], 4)))
         if first is None:
             first = (tau, a, r0["scale"])
@@ -809,6 +1004,12 @@ def main(argv=None):
                              below=round(float(np.mean(s_md)), 2)))
         hb = np.concatenate([r.hbond for r in reps])
         lines.append(f"   t4 N3 - A11 N1: median {np.median(hb):.2f} A, {100 * np.mean(hb < 3.2):.1f} % below 3.2 A")
+        cl, cr, coup = couplings_report(name, reps, residues)
+        lines += cl
+        rows += cr
+        pl, pr, phos = phosphorus_report(name, reps, residues)
+        lines += pl
+        rows += pr
         hl, hr = h2_report(name, reps, noe)
         lines += hl
         h2_rows += hr
@@ -827,13 +1028,15 @@ def main(argv=None):
             lines += jl
             junction_rows += jr
         lines.append("")
-        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity))
+        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity, coup, phos))
     lines.append(f"{'arm':10s} {'NOE within':>11s} {'RMS out':>8s} {'non-NOEs':>9s} {'t4 chi':>7s} {'t4 chi NMR':>11s} "
-                 f"{'t4 S':>6s} {'C12 S':>6s} {'R6':>6s} {'R6 A11 sw':>11s}")
-    for name, sat, rms, quiet, of, t4, c12, inten in summary:
-        ri = f"{inten['r6']:6.3f} {inten['r6_a11_swapped']:11.3f}" if inten else ""
+                 f"{'t4 S':>6s} {'C12 S':>6s} {'R6':>6s} {'R6 deg':>6s} {'J sums':>7s} {'31P P4':>6s} {'bulk':>5s}")
+    for name, sat, rms, quiet, of, t4, c12, inten, coup, phos in summary:
+        ri = f"{inten['r6']:6.3f} {inten['r6_degenerate']:6.3f}" if inten else f"{'':6s} {'':6s}"
+        ci = f"{coup[0]:3d}/{coup[1]:<3d}" if coup else f"{'':7s}"
+        pi = f"{phos[1]:+6.2f} {phos[0]:5.2f}" if phos else ""
         lines.append(f"{name:10s} {sat:10.1f}% {rms:7.2f}A {quiet:4d}/{of:<4d} {t4[2]:6.1f}d {t4[1]:10.1f}% "
-                     f"{t4[0]:5.1f}% {c12[0]:5.1f}% {ri}")
+                     f"{t4[0]:5.1f}% {c12[0]:5.1f}% {ri} {ci} {pi}")
     t4n = next(r for r in residues if r["name"] == "t4")
     c12n = next(r for r in residues if r["name"] == "C12")
     lines.append(f"{'NMR':10s} {'':>11s} {'':>8s} {'silent':>9s} {t4n['chi'][0]:3.0f}-{t4n['chi'][1]:<3.0f} {'':>11s} "

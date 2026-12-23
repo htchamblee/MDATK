@@ -169,7 +169,7 @@ duplex count: the first runs' arms reach 0.134–0.149, and they differ at t4's 
 *Results of the first runs*).
 
 Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.csv`, and the intensity columns
-"A11 swapped"):
+"A11 swapped"), and overlapping peaks as sums (the "degenerate" columns):
 
 - **t4**: Blommers et al. assign it by its coupling sum, and the analysis names by position (H2″ cis to O3′).
 - **A11**: Table 3 has no coupling sums for it, so its H2′ / H2″ were not told apart by couplings. Its intensities to
@@ -179,7 +179,15 @@ Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.cs
   On the bounds the swap trades within-fraction for RMS: neither naming puts A11's H2′ and H2″ as far from C12 as
   the lower bounds ask.
 
-Both are assignment questions: the report gives the swapped scores beside the scores as named, never instead.
+Table 2 settles A11: its H2′ and H2″ both resonate at 2.90 ppm, so their cross peaks overlap and how an intensity
+divides between them is not measured. Scoring each overlapping pair as one summed peak fits better than either
+naming (the first runs: R6 0.093–0.110, against 0.134–0.149 as named and 0.110–0.130 swapped). G3's H2′ / H2″
+(2.62 / 2.69 ppm) are merged the same way.
+
+**Couplings and ³¹P.** The report also back-calculates every sugar's coupling sums (Haasnoot–Altona, against Table
+3, ±1 Hz) and each phosphate's ³¹P offset from its α-or-ζ-trans population (approximate: about 1.6 ppm for the whole
+population), against Blommers et al.'s qualitative ³¹P data: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and
+P11 +0.6–1.0. Both read the trajectories you already have.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).
 
