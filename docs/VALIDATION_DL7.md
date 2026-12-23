@@ -263,12 +263,23 @@ better; one fitted scale):
   20 NOEs.)
 - Every MD ensemble fits the intensities far better than any single structure (0.16–0.19).
 
-**A11's H2′ / H2″ look swapped in Table 4.** Table 3 has no coupling sums for A11, so the two protons were not
-told apart by couplings, and as named their NOEs are the worst-fitting group in every arm. Named the other way,
-R6 drops in every arm (A 0.134 → 0.111, B 0.135 → 0.110, C21 0.141 → 0.121, C24 0.149 → 0.130), and the
-correlation of the logarithms rises from about 0.3 to about 0.55. On the bounds the swap lowers the RMS outside
-(A 0.49 → 0.38 Å) but also the within-fraction (58.0 → 55.6 %): neither naming puts A11's H2′ and H2″ as far
-from C12 as the lower bounds ask. It remains Blommers et al.'s assignment; the report gives both namings.
+**A11's H2′ and H2″ resonate together.** Blommers et al.'s Table 2 puts both at 2.90 ppm (and G3's at 2.62 and
+2.69), so their cross peaks overlap: how an intensity divides between the two protons is not measured, and Table 3
+has no coupling sums for A11 either. As named, A11's four H2′/H2″ NOEs are the worst-fitting group in every arm
+(R6 0.30–0.31). Scored as summed peaks (the observed sum of each overlapping pair against the computed sum), R6
+drops in every arm and the correlation of the logarithms rises from about 0.3 to about 0.8:
+
+| Arm | R6 as named | overlapping pairs summed | log correlation, summed |
+|---|---|---|---|
+| A | 0.134 | **0.093** | 0.81 |
+| B | 0.135 | **0.097** | 0.77 |
+| C21 | 0.141 | **0.102** | 0.79 |
+| C24 | 0.149 | **0.110** | 0.72 |
+
+That explains A11 better than swapping its two names (0.110–0.130, correlation about 0.5–0.6), an earlier reading
+of the same numbers that this replaces. The bounds of those NOEs, made from the split intensities, carry the same
+problem: A11H2″–C12H6 asks for 4.1 Å or more, where every arm and model has about 2.5 Å. The order of the arms is
+unchanged.
 
 **The junction state.** Every arm holds P4 in the NMR's state (91–97 % α or ζ trans) and under-populates P5
 (A 18.5 %, B 21.5 %, C21 6.5 %, C24 5.7 %), while putting P6 (G5–C6), gauche(−) in the NMR, 72–86 % trans.
@@ -281,6 +292,11 @@ fit the intensities better (correlation with R6 −0.79 over 10 blocks), and so 
 NMR range (−0.80); more trans at P4 or P6 fits worse (+0.72, +0.62). Arm B shows the same directions more
 weakly; the C arms barely visit P5 trans. The R6 range within a run is small (0.132–0.135 in A), so these show
 direction, not size, and they agree with the reweighting: the data want P5 trans and less P6 trans.
+
+**Couplings and ³¹P shifts** (added afterwards, from the same trajectories): every sugar's coupling sums
+(Haasnoot–Altona; Table 3, ±1 Hz) and each phosphate's downfield offset from its α-or-ζ-trans population (about
+1.6 ppm for the whole population; Blommers et al.: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and P11
++0.6–1.0). The report gives both (`dl7_analysis.py`, *Couplings*, *31P*).
 
 **What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only

@@ -287,7 +287,8 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     assert "== D:" in text and "== L:" in text and "names swapped by position in residue(s) 4" in text
     assert "observed NOEs:" in text and "non-NOEs:" in text and "of 41 silent" in text and "t4 N3 - A11 N1" in text
     rows = list(csv.DictReader(open(tmp_path / "dl7_noe.csv")))
-    assert len(rows) == 2 * (64 + 14) and {r["arm"] for r in rows} == {"D", "L"}
+    assert len(rows) == 2 * (64 + 14 + 3 * 14 + 12) and {r["arm"] for r in rows} == {"D", "L"}
+    assert "-- sugar couplings" in text and "-- 31P" in text and "degenerate: R6" in text
     assert "-- junction states" in text and "maximum-entropy reweighting to all 64 restraints" in text
     assert "P4: NMR alpha or zeta trans" in text and "t4 H2' / H2'' named the other way" in text
     junction = list(csv.DictReader(open(tmp_path / "dl7_junction.csv")))
@@ -352,6 +353,36 @@ def test_the_relaxation_matrix_takes_dl7_s_protons_only(duplexes, tmp_path):
                      an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv")))
     assert rep.rm_keys and all(1 <= res <= 14 for res, _name in rep.rm_keys)
     assert not any(name in ("H1", "H2") and res > 14 for res, name in rep.rm_keys)
+
+
+def test_sugar_couplings(duplexes):
+    """The Haasnoot-Altona couplings of an ideal C2'-endo sugar: Altona's pattern (J1'2' > J1'2'', J2''3' small),
+    sums inside Table 3's S-type ranges, and the same couplings for the mirror image."""
+    warnings.filterwarnings("ignore")
+    an = module("dl7_analysis")
+    noe = an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv"))
+    residues = an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv"))
+    assert residues[3]["sums"] == {"1'": 15.7, "2'": 29.2} and residues[0]["sums"]["2''"] == 23.0
+    d = an.Replica(duplexes["D"], [duplexes["D"]], noe, residues)
+    lrep = an.Replica(duplexes["L"], [duplexes["L"]], noe, residues)
+    for res in (2, 5, 10):
+        j = {k: float(v[0]) for k, v in d.couplings[res].items()}
+        assert 8.5 < j["1'2'"] < 10.5 and 5.5 < j["1'2''"] < 7.5 and 5.0 < j["2'3'"] < 7.5 and j["2''3'"] < 2.0
+        sums = an.coupling_sums(d.couplings[res])
+        assert 14.5 < sums["1'"] < 16.5 and 28.0 < sums["2'"] < 30.5 and 20.0 < sums["2''"] < 22.5
+        for k in j:
+            assert lrep.couplings[res][k][0] == pytest.approx(j[k], abs=1e-6)  # a mirror image: the same couplings
+
+
+def test_degenerate_h2_pairs_are_scored_as_one_peak():
+    an = module("dl7_analysis")
+    noe = an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv"))
+    merged = an.degenerate_items(an.intensity_rows(noe))
+    groups = {label: [n["pair"] for n in rows] for label, rows in merged if len(rows) > 1}
+    assert groups == {"G3H2'+H2''-t4CH3": ["G3H2'-t4CH3", "G3H2''-t4CH3"],
+                      "A11H2'+H2''-C12H6": ["A11H2'-C12H6", "A11H2''-C12H6"],
+                      "A11H2'+H2''-C12H5": ["A11H2'-C12H5", "A11H2''-C12H5"]}
+    assert sum(len(rows) for _l, rows in merged) == len(an.intensity_rows(noe))
 
 
 def test_relaxation_matrix():
