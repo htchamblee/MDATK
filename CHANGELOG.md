@@ -14,6 +14,16 @@ the notes below.
 
 ## Unreleased
 
+- **The builder puts single nucleotides of the other hand in a helix.** `(L)` in front of a base puts an L
+  nucleotide in a D helix, and `(D)` a D nucleotide in an L helix: `mdatk build helix --seq 'GCG(L)TGCG' --na
+  dna` builds DL7 (Blommers et al. 1994), which D/L chimeras of whole duplexes can't. Marks work in strand 1
+  or an explicit partner (Watson-Crick duplexes and single strands, RNA or DNA), from the command line, the
+  window's *Helix* page and the planner step. The builder's monomer is mirrored onto the base it replaces, so
+  the pair stays as built. A rigid fit closes its two phosphodiesters, then the sugar-phosphate backbone of it
+  and of two neighbours on each side is relaxed against the ideal helix's bond lengths and angles, with every
+  centre keeping its hand. Each site gets a note and REMARK 951 with the junction geometry. The planner step
+  reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it feeds. New module `mdatk/handswap.py`;
+  [Single nucleotides of the other hand](README.md#single-nucleotides-of-the-other-hand).
 - **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's
   50 ms tick (the 70 boxes of three decoy pipelines, in 0.1.6's IBM Plex text), the GTK loop never went idle and
   the run's state changes, handed to the window as idle callbacks, never arrived: the box of step 01 kept

@@ -218,7 +218,8 @@ class BuilderWindow(Gtk.Window):
         self.na.connect("changed", lambda *_: self._on_na())
         f.add("Nucleic acid", self.na, "RNA: the A-form (crystal-derived), every pairing and the triplexes; DNA: the "
               "Arnott B-form, Watson-Crick duplexes and single strands")
-        self.seq = W.entry("e.g. GGCAUCGAUGCC", "Strand 1, 5'->3' (RNA: T is read as U; DNA: U is read as T)")
+        self.seq = W.entry("e.g. GGCAUCGAUGCC", "Strand 1, 5'->3' (RNA: T is read as U; DNA: U is read as T). "
+                           "(L) before a base: an L nucleotide in a D helix, e.g. GCG(L)TGCG; (D) a D one in an L helix")
         f.add("Sequence (5'->3')", self.seq)
         self.partner_mode = W.combo(PARTNER_LABELS)
         self.partner_mode.set_active_id("auto")
@@ -522,7 +523,7 @@ class BuilderWindow(Gtk.Window):
         if self.page() == "helix":
             opts = self.helix_options()
             msgs = builder.check_helix(opts["sequence"], opts["partner"], opts["pairing"], opts["triplex"],
-                                       opts["third"], na=opts["na"])
+                                       opts["third"], na=opts["na"], chirality=opts["chirality"])
             self._show("\n".join(f"{level.upper()}: {text}" for level, text in msgs))
         elif self.page() == "chimera":  # the chain ids too, by the rule of the build (and of the planner step)
             opts = self.chimera_options()

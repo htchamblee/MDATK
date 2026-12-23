@@ -69,6 +69,7 @@ scripts run only when you start them or ask RNAdo to; what they do is up to the 
   - [Model checks](#model-checks)
 - [Structure builder](#structure-builder)
   - [D/L chimeras](#dl-chimeras)
+  - [Single nucleotides of the other hand](#single-nucleotides-of-the-other-hand)
 - [Restraint dictionaries, real-space refinement and MDFF](#restraint-dictionaries-real-space-refinement-and-mdff)
   - [Restraint dictionaries for L-RNA (Coot / Phenix)](#restraint-dictionaries-for-l-rna-coot--phenix)
   - [Real-space refinement (Phenix / Coot)](#real-space-refinement-phenix--coot)
@@ -1391,7 +1392,7 @@ mdatk workflow write -p plan.mdatk.toml --delete-old-runs   # deleted  03 · Amb
 | **OpenMM · add hydrogens** | a script running the OpenMM step's helper (`hydrogens IN OUT`; needs Python with OpenMM) | adds the missing hydrogens of a PDB with OpenMM, keeping its names; the C5' hydrogens of L sugars named for their hand; for the AMOEBA source, see [Adding hydrogens](#adding-hydrogens) |
 | **OpenMM · MD stages** | a run helper (needs only Python with OpenMM), the sander mdin of the energy check, the main and production scripts | OpenMM reads the Amber build's parm7 itself: nothing is converted; or the AMOEBA force field on a PDB, solvated by the helper; see [OpenMM MD stages](#openmm-md-stages) |
 | **VMD** | Tcl script + start script | one representation per residue group in the MDATK colours (chain groups keep to their chain), bases as licorice, Mg²⁺ spheres, frame alignment, smoothing, snapshot or movie (Tachyon + ffmpeg) |
-| **Structure builder (MDATK)** | a script calling `python3 -m mdatk build` (the step's *Python*; from the Linux AppImage, the AppImage itself): ideal A-form RNA or B-form DNA helix (D or L), a D/L chimera of such helices, base mutations with compensatory partners, or a rigid-body fit into a map | the PDB tells the steps it feeds its hand (D, L, or mixed for a chimera of both) and whether it has L-RNA; see [Structure builder](#structure-builder) and [D/L chimeras](#dl-chimeras) |
+| **Structure builder (MDATK)** | a script calling `python3 -m mdatk build` (the step's *Python*; from the Linux AppImage, the AppImage itself): ideal A-form RNA or B-form DNA helix (D or L), a D/L chimera of such helices, base mutations with compensatory partners, or a rigid-body fit into a map | the PDB tells the steps it feeds its hand (D, L, or mixed for a chimera of both, or a helix with a [nucleotide of the other hand](#single-nucleotides-of-the-other-hand)) and whether it has L-RNA; see [Structure builder](#structure-builder) and [D/L chimeras](#dl-chimeras) |
 | **PDB hygiene (MDATK)** | a script running MDATK's PDB tools and hygiene module (copied into the step folder, standard library only) and, when the target needs every hydrogen, the OpenMM step's helper: the prepared PDB `…_hygiene_….pdb` and a report `…_report_….txt` of every change | *Prepare for* Auto: the profile of the step it feeds (Amber build, OpenMM AMOEBA / add hydrogens, Phenix / Coot, FARFAR2, SimRNA / RNAMake, MDATK's analyses); see [PDB hygiene for the next step](#pdb-hygiene-for-the-next-step) |
 | **Restraint dictionaries · acedrg / eLBOW** | per residue code a SMILES file, the acedrg or phenix.elbow call and MDATK's renaming to the model's atom names | L-RNA 5'/3' variants (0A5, 0G3 …) for Coot and Phenix; see [Restraint dictionaries](#restraint-dictionaries-for-l-rna-coot--phenix) |
 | **Phenix · real-space refinement** | `phenix.real_space_refine` script (1.21 / 2.x), optional base-pair `.eff` from a dot-bracket or the model's REMARK 950 annotation | see [Real-space refinement](#real-space-refinement-phenix--coot) |
@@ -3478,6 +3479,46 @@ mdatk build chimera --design "D-DNA:GGCAT 3'-3' L-DNA:GGCAT" --scheme amber -o d
 mdatk build chimera --design "D:GAUC/none 5'-5' L-DNA:GATC" --hydrogens --chains P,Q,R -o mixed.pdb
 mdatk build chimera --na dna --design "D:GGCAT 3'-5' L:ATGCC" -o dna_35.pdb   # the segments are DNA
 mdatk build chimera --na dna --design "D:CTGGCGTCTT 3'-5' L:AAGACGCCAG" --link-partners --scheme amber -o dl_duplex.pdb
+```
+
+### Single nucleotides of the other hand
+
+A chimera's segments are whole duplexes of one hand, so a lone L nucleotide paired with a D partner, as in
+DL7 (d(GCG-(L)TGCG)·d(CGCACGC), Blommers et al. 1994), can't be built from them. The ideal helix can:
+`(L)` in front of a base in the sequence puts an L nucleotide in a D helix, and `(D)` puts a D nucleotide
+in an L helix (`mdatk build helix --seq 'GCG(L)TGCG'`, the *Helix* page of the window, the planner step's
+*Ideal helix*). Marks go in strand 1 or in an explicit partner, in Watson-Crick duplexes and single
+strands of RNA or DNA. Nucleotides that are not marked are built exactly as before
+(`mdatk/handswap.py`).
+
+The helix is built as usual. Each marked nucleotide is replaced by the builder's own monomer of that
+base, mirrored, with its base and C1' laid exactly on the base it replaces. A base is planar, so its
+mirror image lies on it, and the base pair stays as built. Its two phosphodiesters are then closed in
+two stages:
+
+1. A rigid fit adjusts χ, the γ/β of the nucleotide and of the next one, a crankshaft of each
+   phosphate, and a small move of the whole nucleotide, against the builder's backbone targets
+   (O3'-P 1.60 Å, C3'-O3'-P 119.7°, O3'-P-O5' 104°, P-O5'-C5' 119.6°) and its contact distances.
+2. A relaxation then frees the sugar-phosphate backbone of that nucleotide and of two neighbours on each
+   side, atom by atom. It is held to the bond lengths and angles of the ideal helix, with every centre
+   keeping its hand (the sugar's chirality, and which atom is H2'/H2'', H5'/H5'' and OP1/OP2). Bases do
+   not move.
+
+The note and REMARK 951 give each junction's geometry, χ, how far the base moved and the closest
+contact. A junction that does not close is a WARNING, and any leftover angle strain is flagged like any
+other strained link. The model is a starting model: minimise it before production.
+
+In RNA the junctions close to within 5° of every target. In B-DNA the angle C3'-O3'-P on the 3' side
+of the new nucleotide stays near 130°: one rigid sugar between base pairs that do not move can't do
+better, and the published DL7 model (Bao, Xu & Huang 2026, minimised with the force field) keeps 126°
+there. The DL7 model has hands DDDLDDDDDDDDDD and t4 χ 156°, inside the NMR range of 150–183°. On t4's
+restraints it ties the published model on the NOEs (5 of 12 within bounds each) and falls two short on
+the silent non-NOEs (24 of 30, against 26) ([DL7 validation](docs/VALIDATION_DL7.md)).
+
+```bash
+mdatk build helix --seq 'GCG(L)TGCG' --na dna --hydrogens --scheme amber --start 1,8 -o dl7.pdb
+mdatk build helix --seq GCGTGCG --partner 'CGC(L)ACGC' --na dna -o dl7_partner.pdb   # the mark in the partner
+mdatk build helix --seq 'GGC(D)AUCC' --chirality L --hydrogens -o l_rna_d_site.pdb   # a D nucleotide in L-RNA
 ```
 
 ## Restraint dictionaries, real-space refinement and MDFF

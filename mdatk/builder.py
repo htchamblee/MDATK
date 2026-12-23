@@ -536,6 +536,27 @@ def parse_sequence(text: str, what: str = "sequence", na: str = "rna") -> Tuple[
     return seq, notes
 
 
+def _hand_marks(sequence: str, partner: Optional[str]):
+    """The hand marks of strand 1 and of an explicit partner strand (None for 'auto' / 'none'):
+    :func:`mdatk.handswap.parse_marks`."""
+    from . import handswap
+
+    marks1 = handswap.parse_marks(sequence)
+    mode = "auto" if partner is None else partner.strip()
+    marks2 = handswap.parse_marks(mode, "partner") if mode and mode.lower() not in ("auto", "none") else None
+    return marks1, marks2
+
+
+def marked_hands(sequence: str, partner: Optional[str] = "auto") -> set:
+    """The hands named by the marks of ``sequence`` and an explicit ``partner`` ({'L'} for ``GCG(L)TGCG``; empty
+    for plain sequences and for marks that do not parse, which the build reports)."""
+    try:
+        marks1, marks2 = _hand_marks(sequence, partner)
+    except BuildError:
+        return set()
+    return set(marks1.positions.values()) | (set(marks2.positions.values()) if marks2 is not None else set())
+
+
 def complement(seq: str, na: str = "rna") -> str:
     """Watson-Crick complement, 5'->3' (reverse complement); ``na`` 'dna': the DNA complement."""
     table = DNA_COMPLEMENT if check_na(na) == "dna" else COMPLEMENT
@@ -588,11 +609,16 @@ def auto_partner(seq: str, pairing: str = "wc", na: str = "rna") -> str:
 def resolve_partner(sequence: str, partner: str = "auto", pairing: str = "wc", na: str = "rna"
                     ) -> Tuple[str, Optional[str], List[str]]:
     """(sequence, partner sequence 5'->3' or None, notes) for ``partner`` 'auto', 'none' or a sequence;
-    ``na`` 'dna': DNA sequences (pairing wc only)."""
+    ``na`` 'dna': DNA sequences (pairing wc only).  Hand marks (``GCG(L)TGCG``, :mod:`mdatk.handswap`) are
+    dropped: the sequences returned are plain."""
     pairing = check_pairing(pairing)
     na = check_na(na)
     if na == "dna" and pairing != "wc":
         raise BuildError(_dna_only(pairing, None))
+    marks1, marks2 = _hand_marks(sequence, partner)
+    sequence = marks1.text
+    if marks2 is not None:
+        partner = marks2.text
     seq, notes = parse_sequence(sequence, na=na)
     mode = "auto" if partner is None else partner.strip()
     if not mode:
@@ -724,10 +750,22 @@ def protonated_cytosines(sequence: str, partner: str = "auto", pairing: str = "w
 
 
 def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", triplex: Optional[str] = None,
-                third: str = "auto", na: str = "rna") -> List[Tuple[str, str]]:
+                third: str = "auto", na: str = "rna", chirality: Optional[str] = None) -> List[Tuple[str, str]]:
     """Sequence-level messages [(level, text)] (levels 'error', 'warning', 'info'); ``na`` 'dna': a B-form
-    DNA helix (Watson-Crick duplex or single strand)."""
+    DNA helix (Watson-Crick duplex or single strand).  Hand marks (``GCG(L)TGCG``, :mod:`mdatk.handswap`) are
+    checked against ``chirality`` when it is given."""
+    from . import handswap
+
+    hand_notes: List[str] = []
     try:
+        marks1, marks2 = _hand_marks(sequence, partner)
+        sequence = marks1.text
+        if marks2 is not None:
+            partner = marks2.text
+        if (marks1.positions or (marks2 is not None and marks2.positions)) and (
+                check_pairing(pairing) != "wc" or check_triplex(triplex)):
+            raise BuildError("nucleotides of the other hand are built in Watson-Crick duplexes and single strands "
+                             "only")
         pairing = check_pairing(pairing)
         motif = check_triplex(triplex)
         dna = check_na(na) == "dna"
@@ -743,9 +781,17 @@ def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", tripl
         refused = _refused(seq, other, third_seq, pairing, motif, "dna" if dna else "rna")
         if refused:
             raise BuildError(refused)
+        hand = (chirality or "D").strip().upper()
+        hand_notes += handswap.check_marks(marks1, hand, len(seq)) if chirality else []
+        if marks2 is not None and chirality:
+            hand_notes += handswap.check_marks(marks2, hand, len(seq), "partner")
+        if not chirality and (marks1.positions or (marks2 is not None and marks2.positions)):
+            hand_notes.append("nucleotide(s) of the other hand marked: the mirrored monomer on the base, its "
+                              "phosphodiesters fitted closed and the backbone around it relaxed (a starting model: "
+                              "minimise before production)")
     except BuildError as exc:
         return [("error", str(exc))]
-    out = [("info", n) for n in notes]
+    out = [("info", n) for n in notes + hand_notes]
     if other is None:
         out.append(("info", f"single strand of {len(seq)} nucleotides in the {'B' if dna else 'A'}-form helix "
                             "geometry"))
@@ -899,16 +945,33 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     ``na`` 'dna': an ideal B-form DNA helix (the Arnott B-DNA monomer; G·T wobbles, U read as T) with the
     same options; pairing wc only, no triplex.  Names DA ... / L: 0DA ... (amber: DA5 ..., L: LDA ...).
     """
+    from . import handswap
+
     pairing = check_pairing(pairing)
     motif = check_triplex(triplex)
     na = check_na(na)
     dna = na == "dna"
     if dna and (pairing != "wc" or motif):
         raise BuildError(_dna_only(pairing, motif))
+    marks1, marks2 = _hand_marks(sequence, partner)
     seq, other, msgs = resolve_partner(sequence, partner, pairing, na=na)
     chirality = (chirality or "D").strip().upper()
     if chirality not in ("D", "L"):
         raise BuildError(f"chirality must be D or L, got {chirality!r}")
+    other_hand = "L" if chirality == "D" else "D"
+    sites = [(0, p) for p in sorted(marks1.positions)]  # (strand, position) of the nucleotides of the other hand
+    if marks2 is not None:
+        sites += [(1, p) for p in sorted(marks2.positions)]
+    if sites:
+        if pairing != "wc" or motif:
+            raise BuildError("nucleotides of the other hand are built in Watson-Crick duplexes and single strands "
+                             "only")
+        msgs += handswap.check_marks(marks1, chirality, len(seq))
+        if marks2 is not None:
+            msgs += handswap.check_marks(marks2, chirality, len(seq), "partner")
+        if phosphate5 and any(p == 0 for _s, p in sites):
+            raise BuildError("a nucleotide of the other hand at a 5' end is built without the 5'-phosphate: turn "
+                             "off the 5'-phosphate (or move the mark)")
     if other is None and pairing != "wc":
         raise BuildError("a single strand has no pairing: choose a partner strand (or pairing wc)")
     if motif and (other is None or pairing != "wc"):
@@ -936,6 +999,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     # per strand: (chain, first residue number, [(base, atoms)]) 5'->3'
     built: List[Tuple[str, int, List[Tuple[str, List[Tuple[str, np.ndarray]]]]]] = []
     rebuilt = pairing != "wc" or motif is not None
+    swapped: list = []  # the fits of the nucleotides of the other hand (mdatk.handswap)
     plus: List[Tuple[int, int]] = []  # (strand, residue) of the C+ of canonical G·C+ Hoogsteen pairs
     protonated: set = set()  # those written N3-protonated (CH)
     if not rebuilt:
@@ -949,6 +1013,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
             built.append((chain, first, [(b, _strand_residue(b, level, is_partner, five, three, phosphate5,
                                                              hydrogens, wob, na))
                                          for b, level, is_partner, five, three, wob in residues]))
+        swapped = handswap.swap_hands(built, sites, na, hydrogens) if sites else []
     else:
         kind = pairing if pairing != "wc" else "triplex-" + motif
         sequences = [seq, other] + ([third_seq] if motif else [])
@@ -967,7 +1032,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
         seg = []
         for k, (b, atoms) in enumerate(residues):
             name = PROTONATED_C if (si, k) in protonated else "D" + b if dna else b  # DNA: named by the scheme
-            res = Residue(name, chain, first + k, chirality=chirality)
+            res = Residue(name, chain, first + k, chirality=other_hand if (si, k) in sites else chirality)
             for name, xyz in atoms:
                 res.atoms.append(Atom("ATOM", name, "", "", _element(name)))
                 coords.append(xyz)
@@ -1065,6 +1130,10 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
                 pairs.append((segs[0][k], seq[k], segs[t_][j], bases[j]))
         out_notes += _hbond_notes(pairs)
     out_notes += _link_angle_notes(s)
+    for rep in swapped:
+        out_notes.append(rep.note(other_hand))
+        s.header.append(f"REMARK 951 {other_hand}-NUCLEOTIDE {rep.label}: MIRRORED MONOMER ON THE BASE, JUNCTIONS "
+                        f"FITTED; MINIMISE BEFORE PRODUCTION")
     atoms_note = f"{sum(len(r.atoms) for r in s.residues())} atoms" + (
         ", hydrogens included" if hydrogens else ", heavy atoms only")
     if not rebuilt:
@@ -3298,7 +3367,9 @@ def add_commands(sub) -> list:
 
     h = sub.add_parser("helix", help="ideal helix (D or L), single strand or duplex: A-form RNA (also other "
                                      "pairings and triplexes) or B-form DNA")
-    h.add_argument("--seq", "--sequence", dest="seq", required=True, help="strand 1, 5'->3' (e.g. GGCAU)")
+    h.add_argument("--seq", "--sequence", dest="seq", required=True,
+                   help="strand 1, 5'->3' (e.g. GGCAU); (L) before a base puts an L nucleotide in a D helix "
+                   "(GCG(L)TGCG, as DL7), (D) a D one in an L helix")
     h.add_argument("--partner", default="auto", help="auto (Watson-Crick complement), none (single strand) or "
                    "the partner sequence 5'->3' (same length; mismatches / G·U, DNA: G·T allowed)")
     h.add_argument("--na", "--nucleic-acid", dest="na", choices=NUCLEIC_ACIDS, default="rna",
