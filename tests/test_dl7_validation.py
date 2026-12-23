@@ -5,11 +5,14 @@ chi of a D and an L duplex alike, and counts NOE satisfaction as Bao, Xu & Huang
 bounds.  (The paper's DL7 files, the MD and
 AmberTools are not needed here.)"""
 
+import argparse
 import csv
 import hashlib
 import importlib.util
 import math
 import os
+import re
+import shutil
 import sys
 import warnings
 
@@ -383,6 +386,92 @@ def test_degenerate_h2_pairs_are_scored_as_one_peak():
                       "A11H2'+H2''-C12H6": ["A11H2'-C12H6", "A11H2''-C12H6"],
                       "A11H2'+H2''-C12H5": ["A11H2'-C12H5", "A11H2''-C12H5"]}
     assert sum(len(rows) for _l, rows in merged) == len(an.intensity_rows(noe))
+
+
+def _fragment_topology(tmp_path, seq="(L)TG"):
+    """A minimal parm7 (names, labels, pointers) and rst7 of a builder fragment, in the order Amber would read it."""
+    text = B.build_helix(seq, partner="none", na="dna", hydrogens=True, scheme="amber")
+    residues, xyz = [], []
+    for ln in text.splitlines():
+        if ln.startswith("ATOM"):
+            key = int(ln[22:26])
+            if not residues or residues[-1][0] != key:
+                residues.append((key, ln[17:21].strip(), []))
+            residues[-1][2].append(ln[12:16].strip())
+            xyz.append([float(ln[30:38]), float(ln[38:46]), float(ln[46:54])])
+    names = [n for _k, _l, ns in residues for n in ns]
+    pointers, n = [], 1
+    for _k, _l, ns in residues:
+        pointers.append(n)
+        n += len(ns)
+
+    def block(flag, fmt, values, width, per):
+        rows = ["".join(f"{v:<{width}s}" if isinstance(v, str) else f"{v:>{width}d}" for v in values[i:i + per])
+                for i in range(0, len(values), per)]
+        return [f"%FLAG {flag}", f"%FORMAT({fmt})"] + rows
+
+    parm7 = tmp_path / "frag.parm7"
+    parm7.write_text("\n".join(["%VERSION test"] + block("ATOM_NAME", "20a4", names, 4, 20)
+                               + block("RESIDUE_LABEL", "20a4", [lab for _k, lab, _n in residues], 4, 20)
+                               + block("RESIDUE_POINTER", "10I8", pointers, 8, 10)) + "\n")
+    rst7 = tmp_path / "frag.rst7"
+    module("junction_scan").write_rst7(str(rst7), np.array(xyz))
+    return str(parm7), str(rst7)
+
+
+def test_junction_scan_qm_inputs_and_energies(tmp_path):
+    """junction_scan.py: the ORCA scan of zeta at an L -> D junction, its held torsions on the right atoms, and the
+    energies read back from a scan's geometries and single points."""
+    js = module("junction_scan")
+    parm7, rst7 = _fragment_topology(tmp_path)
+    top = js.Topology(parm7)
+    assert top.labels == ["LDT", "DG3"] and top.n == 64
+    js.qm_inputs(argparse.Namespace(parm7=parm7, rst7=rst7, torsion="zeta", out=str(tmp_path / "qm"), nprocs=4,
+                                    maxcore=2000))
+    inp = (tmp_path / "qm" / "zeta_scan.inp").read_text()
+    scan = re.search(r"D (\d+) (\d+) (\d+) (\d+) = (-?\d+), (-?\d+), 24", inp)
+    assert [top.key[int(i)] for i in scan.groups()[:4]] == [(1, "C3'"), (1, "O3'"), (2, "P"), (2, "O5'")]
+    assert int(scan.group(6)) - int(scan.group(5)) == 345 and int(scan.group(5)) % 15 == 0
+    held = re.findall(r"\{ D (\d+) (\d+) (\d+) (\d+) C \}", inp)
+    assert len(held) == 10 and "* xyzfile -1 1 zeta_scan.xyz" in inp and "r2SCAN-3c CPCM(water) Opt" in inp
+    chis = [[top.key[int(i)] for i in h] for h in held if top.key[int(h[2])][1] in ("N1", "N9")]
+    assert chis == [[(1, "O4'"), (1, "C1'"), (1, "N1"), (1, "C2")], [(2, "O4'"), (2, "C1'"), (2, "N9"), (2, "C4")]]
+    assert "DLPNO-CCSD(T) def2-TZVPP" in (tmp_path / "qm" / "zeta_scan_singlepoints.sh").read_text()
+    # an ORCA scan's geometries (energy in the comment line) and one single point
+    xyz_lines = (tmp_path / "qm" / "zeta_scan.xyz").read_text().splitlines()
+    for k, e in ((1, -2500.0), (2, -2500.002)):
+        (tmp_path / "qm" / f"zeta_scan.{k:03d}.xyz").write_text(
+            "\n".join([xyz_lines[0], f"Coordinates from ORCA-job zeta_scan E {e}"] + xyz_lines[2:]) + "\n")
+    (tmp_path / "qm" / "zeta_scan.002.sp.out").write_text("FINAL SINGLE POINT ENERGY     -2501.000000000\n")
+    got = js.qm_energies(str(tmp_path / "qm"), "zeta")
+    assert got[1][1] == pytest.approx(-2500.0 * js.KCAL_PER_HARTREE) and got[2][1] == pytest.approx(
+        -2501.0 * js.KCAL_PER_HARTREE)  # the single point where there is one
+
+
+@pytest.mark.skipif(not (shutil.which("tleap") and shutil.which("sander")), reason="needs AmberTools")
+def test_junction_scan_mm(tmp_path):  # pragma: no cover - AmberTools only
+    js = module("junction_scan")
+    parm7, rst7 = _fragment_topology(tmp_path, "G(L)T")
+    js.topologies(argparse.Namespace(parm7=parm7, rst7=rst7, ff="ol21", out=str(tmp_path / "alld")))
+    assert (tmp_path / "alld" / "all_d.parm7").exists()
+
+
+def test_the_junction_scan_project(tmp_path):
+    shipped = Project.load(os.path.join(HERE, "dl7_junction_scan.mdatk.toml"))
+    made = module("make_junction_scan_plan").plan()
+    strip = lambda wf: [(n.id, n.tool, n.title, n.folder_tag,  # noqa: E731
+                         {k: v for k, v in TOOLS[n.tool].normalise(n.settings).items()
+                          if k not in ("script_file", "path")})
+                        for n in wf.nodes]
+    assert strip(shipped.workflow) == strip(made.workflow), \
+        "regenerate: python3 validation/dl7/make_junction_scan_plan.py"
+    tools = [n.tool for n in shipped.workflow.nodes]
+    assert tools.count("structure-builder") == 2 and tools.count("amber-build") == 4 and tools.count("user-script") == 4
+    seqs = sorted(n.settings["sequence"] for n in shipped.workflow.nodes if n.tool == "structure-builder")
+    assert seqs == ["(L)TG", "G(L)T"]
+    assert all(n.settings["water"] == "none" for n in shipped.workflow.nodes if n.tool == "amber-build")
+    plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
+    assert not [i for s in plan.steps.values() for i in s.issues if i.level == "error"]
 
 
 def test_relaxation_matrix():
