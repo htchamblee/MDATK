@@ -21,7 +21,8 @@ the notes below.
   window's *Helix* page and the planner step. The builder's monomer is mirrored onto the base it replaces, so
   the pair stays as built. A rigid fit closes its two phosphodiesters, then the sugar-phosphate backbone of it
   and of two neighbours on each side is relaxed against the ideal helix's bond lengths and angles, with every
-  centre keeping its hand. Each site gets a note and REMARK 951 with the junction geometry. The planner step
+  centre keeping its hand and ε trans. For DL7 this gives α trans at P4 and P5 and C3'-O3'-P 126°, as in
+  the published minimised model. Each site gets a note and REMARK 951 with the junction geometry. The planner step
   reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it feeds. New module `mdatk/handswap.py`;
   [Single nucleotides of the other hand](README.md#single-nucleotides-of-the-other-hand).
 - **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's

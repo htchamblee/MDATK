@@ -24,14 +24,17 @@ Geometry (:func:`swap_hands`), in two stages
        relaxed atom by atom (:func:`_relax`): least squares against the bond lengths and angles of the helix as
        first built (a mirrored nucleotide has the same ones), O3'-P at 1.60 Å, every centre's hand held (signed
        volumes: each sugar carbon's chirality, and which hydrogen is H2' / H2'' and H5' / H5'', which oxygen is
-       OP1 / OP2), the contacts (no tighter than the helix as built has them, between nucleotides it keeps), and
-       a weak pull to the rigid fit.  The bases do not move, so every pair and stack stays as built.
+       OP1 / OP2), each relaxed nucleotide's epsilon held to the helix's (mirrored for the new one: trans, as in
+       B- and A-form), the contacts (no tighter than the helix as built has them, between nucleotides it keeps),
+       and a weak pull to the rigid fit.  The bases do not move, so every pair and stack stays as built.
 
     A junction counts as closed with its O-P bond within 0.05 Å of 1.60 and its angles within 15 degrees of the
     targets; one that is not is a WARNING note.  Strain left in the angles is reported as for any of the
-    builder's links (the ±5 degree check).  For DL7 the C3'(t4)-O3'-P(G5) angle stays near 131 degrees: one rigid
-    L sugar between two base pairs that do not move cannot do better (the published model of Bao, Xu & Huang,
-    minimised with the force field, keeps 126).  These are starting models: minimise before production.
+    builder's links (the ±5 degree check).  For DL7 the C3'(t4)-O3'-P(G5) angle stays at 126 degrees, as in the
+    published model of Bao, Xu & Huang (minimised with the force field), with alpha trans at P4 and P5 and
+    epsilon trans throughout, as Blommers et al. read their 31P shifts.  An L ribose in an A-form helix closes
+    only with chi near the syn edge (about +80 degrees read mirrored): its base is held where the D helix puts
+    it.  These are starting models: minimise before production.
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ GAMMA_LIMIT = 40.0  # degrees: gamma keeps its rotamer (Blommers et al.: only ch
 RELAX_SPAN = 2  # the relaxation frees the backbone of this many nucleotides either side of the new one
 # the relaxation's weights: bonds (per Å), angles (per radian), signed volumes (per Å^3), contacts (per Å), pull
 R_BOND, R_ANGLE, R_VOLUME, R_CONTACT, R_PULL = 20.0, 6.0, 3.0, 10.0, 0.1
+R_EPSILON = 3.0  # epsilon of each relaxed nucleotide towards the helix's, mirrored for the new one (per radian)
 CLOSED_BOND, CLOSED_ANGLE = 0.05, 15.0  # a junction within these of its targets counts as closed
 POLAR = ("N", "O")
 GAMMA_SIDE = ("O5'", "H5'", "H5''", "P", "OP1", "OP2")  # what turns with gamma (about C4'-C5')
@@ -397,6 +401,18 @@ def _junctions(chain, first, k, prev, cur, nn) -> List[Tuple[str, float, float, 
     return out
 
 
+def _dihedrals(X: np.ndarray, quads: np.ndarray) -> np.ndarray:
+    """Dihedral angles (radians) of the atom quadruples ``quads`` (rows of indices into ``X``)."""
+    if not len(quads):
+        return np.zeros(0)
+    a, b, c, d = (X[quads[:, i]] for i in range(4))
+    b0, b1, b2 = a - b, c - b, d - c
+    b1n = b1 / np.linalg.norm(b1, axis=1)[:, None]
+    v = b0 - np.einsum("ij,ij->i", b0, b1n)[:, None] * b1n
+    w = b2 - np.einsum("ij,ij->i", b2, b1n)[:, None] * b1n
+    return np.arctan2(np.einsum("ij,ij->i", np.cross(b1n, v), w), np.einsum("ij,ij->i", v, w))
+
+
 def _volume(c, a, b, d) -> np.ndarray:
     """Signed volumes (a-c)·((b-c)×(d-c)) of stacked atoms (arrays of shape (n, 3))."""
     return np.einsum("ij,ij->i", a - c, np.cross(b - c, d - c))
@@ -411,6 +427,7 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
 
     model = _model(built)
     keys = [key for key, _x in ref]
+    index = {key: i for i, key in enumerate(keys)}
     nres = len(built[si][2])
     bases = {k2: set(builder._base_atoms(built[si][2][k2][0], True, na)) for k2 in range(nres)}
     free = [i for i, key in enumerate(keys)
@@ -439,6 +456,16 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
         if g in free_set and len(nb) >= 3:  # the hand of the centre as it stands now (after the rigid fit)
             quad = [g] + nb[:3]
             vols.append(tuple(pos[x] for x in quad) + (float(_volume(*(xyz0[[x]] for x in quad))[0]),))
+    # epsilon (C4'-C3'-O3'-P) of each relaxed nucleotide towards the helix's (mirrored for the new one)
+    torsions = []
+    if R_EPSILON:
+        for k2 in range(max(0, k - RELAX_SPAN), min(nres - 1, k + RELAX_SPAN + 1)):
+            quad = [index[(si, k2, "C4'")], index[(si, k2, "C3'")], index[(si, k2, "O3'")],
+                    index.get((si, k2 + 1, "P"))]
+            if None in quad or any(q not in pos for q in quad):
+                continue
+            eps = math.radians(_dihedral(*(refxyz[q] for q in quad)))
+            torsions.append(tuple(pos[q] for q in quad) + (-eps if k2 == k else eps,))
     contacts = []
     for g in free:
         close = _near(adj, g)
@@ -458,6 +485,8 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
     V0 = np.array([v[4] for v in vols])
     C = np.array([c[:2] for c in contacts], dtype=int).reshape(-1, 2)
     C0 = np.array([c[2] for c in contacts])
+    T = np.array([t[:4] for t in torsions], dtype=int).reshape(-1, 4)
+    T0 = np.array([t[4] for t in torsions])
     X0 = xyz0[local].copy()
     start = X0[fidx].ravel()
 
@@ -474,11 +503,12 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
         ra = R_ANGLE * (np.arccos(np.clip(cos, -1.0, 1.0)) - A0)
         rv = R_VOLUME * (_volume(X[V[:, 0]], X[V[:, 1]], X[V[:, 2]], X[V[:, 3]]) - V0)
         rc = R_CONTACT * np.maximum(C0 - np.linalg.norm(X[C[:, 0]] - X[C[:, 1]], axis=1), 0.0)
-        return np.concatenate([rb, ra, rv, rc, R_PULL * (v - start)])
+        rt = R_EPSILON * np.angle(np.exp(1j * (_dihedrals(X, T) - T0)))
+        return np.concatenate([rb, ra, rv, rc, rt, R_PULL * (v - start)])
 
     # which coordinates each residual reads: a sparse Jacobian
     col = {li: j for j, li in enumerate(fidx)}
-    blocks = [B, A, V, C]
+    blocks = [B, A, V, C, T]
     sparsity = lil_matrix((sum(len(b) for b in blocks) + len(start), len(start)), dtype=int)
     row = 0
     for block in blocks:

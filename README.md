@@ -3501,19 +3501,21 @@ two stages:
    (O3'-P 1.60 Å, C3'-O3'-P 119.7°, O3'-P-O5' 104°, P-O5'-C5' 119.6°) and its contact distances.
 2. A relaxation then frees the sugar-phosphate backbone of that nucleotide and of two neighbours on each
    side, atom by atom. It is held to the bond lengths and angles of the ideal helix, with every centre
-   keeping its hand (the sugar's chirality, and which atom is H2'/H2'', H5'/H5'' and OP1/OP2). Bases do
-   not move.
+   keeping its hand (the sugar's chirality, and which atom is H2'/H2'', H5'/H5'' and OP1/OP2) and each ε
+   at the helix's value (trans; mirrored for the new nucleotide). Bases do not move.
 
 The note and REMARK 951 give each junction's geometry, χ, how far the base moved and the closest
 contact. A junction that does not close is a WARNING, and any leftover angle strain is flagged like any
 other strained link. The model is a starting model: minimise it before production.
 
-In RNA the junctions close to within 5° of every target. In B-DNA the angle C3'-O3'-P on the 3' side
-of the new nucleotide stays near 130°: one rigid sugar between base pairs that do not move can't do
-better, and the published DL7 model (Bao, Xu & Huang 2026, minimised with the force field) keeps 126°
-there. The DL7 model has hands DDDLDDDDDDDDDD and t4 χ 156°, inside the NMR range of 150–183°. On t4's
-restraints it ties the published model on the NOEs (5 of 12 within bounds each) and falls two short on
-the silent non-NOEs (24 of 30, against 26) ([DL7 validation](docs/VALIDATION_DL7.md)).
+In RNA the junctions close to within 5° of every target, but the L ribose closes only with χ near the
+syn edge (about +80° read mirrored, from every χ start): its base is held where the D helix puts it. No
+RNA data have checked that. In B-DNA, C3'-O3'-P sits at 124–126°. DL7 comes out with hands
+DDDLDDDDDDDDDD, C3'-O3'-P(G5) at 126° (as in the published model of Bao, Xu & Huang 2026, minimised with
+the force field), and ε trans throughout. α is trans at P4 and P5 with ζ gauche, the state Blommers et
+al. read from the ³¹P shifts. t4 χ is 145° (the NMR range: 150–183°; the published model: 143°). On t4's
+restraints it ties the published model: 5 of 12 NOEs within bounds and 26 of 30 non-NOEs silent
+([DL7 validation](docs/VALIDATION_DL7.md)).
 
 ```bash
 mdatk build helix --seq 'GCG(L)TGCG' --na dna --hydrogens --scheme amber --start 1,8 -o dl7.pdb

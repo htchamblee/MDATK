@@ -83,6 +83,13 @@ def test_dl7(dl7):
     t4, g3, g5 = res[3], res[2], res[4]
     assert np.linalg.norm(_xyz(g3, "O3'") - _xyz(t4, "P")) == pytest.approx(1.60, abs=0.05)
     assert np.linalg.norm(_xyz(t4, "O3'") - _xyz(g5, "P")) == pytest.approx(1.60, abs=0.05)
+    # epsilon trans at the junctions (B-form; Blommers et al.), alpha trans at P4 and P5 (their 31P reading)
+    from mdatk.handswap import _dihedral
+    eps = _dihedral(*(_xyz(r, n) for r, n in ((t4, "C4'"), (t4, "C3'"), (t4, "O3'"), (g5, "P"))))
+    assert abs(eps) > 120
+    for a, b in ((g3, t4), (t4, g5)):
+        alpha = _dihedral(*(_xyz(r, n) for r, n in ((a, "O3'"), (b, "P"), (b, "O5'"), (b, "C5'"))))
+        assert abs(alpha) > 120
     # t4 pairs with A11 as built: N3-H3...N1
     a11 = res[10]
     assert np.linalg.norm(_xyz(t4, "N3") - _xyz(a11, "N1")) < 3.2

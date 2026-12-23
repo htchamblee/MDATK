@@ -245,22 +245,24 @@ The force field may be the weak point, so the models were scored before any MD. 
 builder. Since this analysis the builder can build DL7 itself
 (`mdatk build helix --seq 'GCG(L)TGCG' --na dna`; README, *Single nucleotides of the other hand*). It mirrors
 the monomer onto the base, fits the two phosphodiesters closed, and relaxes the backbone two nucleotides on
-each side with the bases fixed. Each model is one frame, so "within" counts restraints and not frames:
+each side with the bases fixed and each ε held trans. Each model is one frame, so "within" counts restraints and not frames:
 
 | Model | NOE within | non-NOEs silent | t4 χ | t4 NOEs within | t4 non-NOEs silent |
 |---|---|---|---|---|---|
 | mini-OL21 | 52.2 % | 37/41 | 143° | 5/12 | 26/30 |
 | mini-OL24 | 52.2 % | 37/41 | 140° | 5/12 | 26/30 |
 | CHARMM36 model | 47.8 % | 36/41 | 144° | 4/12 | 25/30 |
-| MDATK builder | 43.5 % | 34/41 | 156° | 5/12 | 24/30 |
+| MDATK builder | 43.5 % | 36/41 | 145° | 5/12 | 26/30 |
 | NMR | | silent | 150–183° | | |
 
-The builder's model is the only one with t4 χ in the NMR range. Its lower overall score comes from the
+On t4's restraints the builder's model ties the published ones. Its lower overall score comes from the
 builder's fiber B-DNA away from the junction: C10H1′–A11H8 and A11H1′–C12H6 sit at 2.7 Å, below their lower
 bounds. On the junction it trades restraints with the published models. It is better on t4H4′–G5H2′ (5.4 Å,
-silent; the others put it at 3.9–4.1 Å) and t4H6–G5H8, and worse on G3H2″–t4H5′ (3.3 Å, against 4.6). Its
-t4→G5 junction keeps C3′–O3′–P at 131° (the published model: 126° after minimisation), so it is a starting
-model for minimisation and not a structure to score on its own.
+silent; the others put it at 3.9–4.1 Å) and t4H6–G5H8, and worse on G3H2″–t4H5′ (3.2 Å, against 4.6). Its
+backbone is the one Blommers et al. read from the ³¹P shifts: α trans at P4 and P5, ζ gauche, and ε trans
+throughout. The published minimised model instead has α and ζ both trans at P4, and ε(t4) at +32°.
+C3′–O3′–P(G5) is 126° in both. With a starting model of the NMR's junction state, arms could start where the
+data say the junction is, instead of hoping MD finds it.
 
 ## Steps
 
