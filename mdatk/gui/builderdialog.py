@@ -281,10 +281,9 @@ class BuilderWindow(Gtk.Window):
                               f"bases), C3'-endo sugars, 10.8 bp per turn (twist {builder.TWIST:.2f}°, rise "
                               f"{builder.RISE:.3f} Å). Other pairings and "
                               "triplexes: the PDB 4JRD nucleotide with fitted helices and backbones (starting "
-                              "models: minimise; the report lists link gaps, clashes and mismatches). DNA: Arnott "
-                              "B-DNA fiber geometry, C3'-exo sugars, 10 bp per turn (twist "
-                              f"{builder.DNA_TWIST:.1f}°, rise {builder.DNA_RISE:.2f} Å), each phosphate turned "
-                              f"{builder.DNA_PHOSPHATE_TURN:g}° about O3'-O5' to clear C2'(i)-OP2(i+1); "
+                              "models: minimise; the report lists link gaps, clashes and mismatches). DNA: a B-DNA unit "
+                              "from high-resolution crystal structures (Arnott bases), C2'-endo sugars, 10 bp per "
+                              f"turn (twist {builder.DNA_TWIST:.1f}°, rise {builder.DNA_RISE:.2f} Å); "
                               "Watson-Crick duplexes (G·T wobbles allowed) and single strands only. The L helix "
                               "is the exact mirror image of the D helix."), False, False, 0)
         return W.scrolled(box)

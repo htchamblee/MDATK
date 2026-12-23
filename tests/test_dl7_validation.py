@@ -70,7 +70,58 @@ def test_the_shipped_project(tmp_path):
     assert len(set(seeds)) == 12
 
 
-def test_the_nmr_tables():
+def test_the_follow_up_project(tmp_path):
+    """dl7_followup.mdatk.toml: the shipped file is make_followup_plan.py's; six arms, their questions in the
+    settings (the builder model, the NMR buffer, the junction term, the NOE restraints), and it plans."""
+    shipped = Project.load(os.path.join(HERE, "dl7_followup.mdatk.toml"))
+    gen = module("make_followup_plan")
+    made = gen.plan()
+    strip = lambda wf: [(n.id, n.tool, n.title, n.folder_tag,  # noqa: E731
+                         {k: v for k, v in TOOLS[n.tool].normalise(n.settings).items()
+                          if k not in ("script_file", "path")})
+                        for n in wf.nodes]
+    assert strip(shipped.workflow) == strip(made.workflow), "regenerate: python3 validation/dl7/make_followup_plan.py"
+    assert [(e.source, e.output, e.target, e.input) for e in shipped.workflow.edges] == \
+        [(e.source, e.output, e.target, e.input) for e in made.workflow.edges]
+    nodes = shipped.workflow.nodes
+    tools = [n.tool for n in nodes]
+    assert tools.count("amber-md") == 18 and tools.count("amber-build") == 6 and tools.count("structure-builder") == 1
+    builder = next(n for n in nodes if n.tool == "structure-builder")
+    assert builder.settings["sequence"] == "GCG(L)TGCG" and builder.settings["nucleic_acid"] == "dna"
+    builds = {n.folder_tag: n.settings for n in nodes if n.tool == "amber-build"}
+    assert builds["N21"]["salt_conc"] == gen.NMR_NA_MM and builds["S21"]["salt_conc"] == 150.0
+    assert "addDihedral :4@C3' :4@O3' :5@P :5@O5' 0.45 1 0.0" in builds["J21"]["parmed_extra"]
+    assert "0.49" in builds["J24"]["parmed_extra"] and not builds["S21"].get("parmed_extra")
+    assert sum(n.settings.get("script_file", "").endswith("noe_restraints.py") for n in nodes) == 1
+    total = 0.0
+    for n in nodes:
+        if n.tool == "amber-md":
+            prod = n.settings["stages"][-1]
+            total += prod["nstlim"] * prod["dt"] * prod["segments"] / 1000.0
+    assert total == pytest.approx(3 * (4 * 50 + 2 * 200))  # 1.8 us in all
+    seeds = [tuple(s.get("ig") for s in n.settings["stages"]) for n in nodes if n.tool == "amber-md"]
+    assert len(set(seeds)) == 18
+    plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
+    missing_data = lambda m: "data/DL7" in m or "not found" in m or "does not exist" in m  # noqa: E731
+    bad = [(s.label, i.message) for s in plan.steps.values() for i in s.issues
+           if i.level in ("error", "warning") and not missing_data(i.message)]
+    assert not bad and not [i for i in plan.issues if i.level == "error"]
+
+
+def test_noe_restraints(tmp_path):
+    """noe_restraints.py: the 23 observed NOEs as upper-bound restraints (the methyl an r^-6 group), merged with
+    another DISANG file."""
+    nr = module("noe_restraints")
+    names = ["H1'", "H2'", "H2''", "H71", "H72", "H73", "H8"]
+    labels = ["DG", "DT"]
+    pointers = [1, 4]
+    rows = [dict(pair="G3H1'-t4H2'", row="1", res1="1", atoms1="H1'", res2="2", atoms2="H2'", upper="3.96"),
+            dict(pair="G3H8-t4CH3", row="6", res1="1", atoms1="H2'", res2="2", atoms2="H71 H72 H73", upper="4.59")]
+    names = ["H1'", "H2'", "H8", "H2'", "H71", "H72", "H73"]
+    text = "\n".join(nr.restraints(rows, names, labels, pointers, 5.0, 0.5))
+    assert " iat=1,4," in text and "r3=3.96, r4=4.46, rk2=0.0, rk3=5.0" in text
+    assert " iat=2,-2," in text and "igr2=5,6,7," in text and "ir6=1," in text
+
     """Blommers, Tondelli & Garbesi 1994, Tables 4 and 3 as transcribed: 68 rows, 23 observed NOEs (the 23 pairs Bao,
     Xu & Huang plot), 45 non-NOEs of which two are printed twice and two contradict observed NOEs; 14 residues."""
     an = module("dl7_analysis")
@@ -175,8 +226,12 @@ def test_junction_torsions_of_ideal_duplexes(duplexes):
     # t4's H2' / H2'' the other way: the same pairs with the other proton
     k = [n["pair"] for n in noe].index("G3H1'-t4H2'")
     j = [n["pair"] for n in noe].index("G3H1'-t4H2''")
-    assert np.allclose(d.noe_alt[k], d.noe[j]) and np.allclose(d.noe_alt[j], d.noe[k])
-    assert all(noe[i]["res1"] == 4 or noe[i]["res2"] == 4 for i in d.noe_alt)
+    assert np.allclose(d.noe_alt[4][k], d.noe[j]) and np.allclose(d.noe_alt[4][j], d.noe[k])
+    assert all(noe[i]["res1"] == 4 or noe[i]["res2"] == 4 for i in d.noe_alt[4])
+    # and A11's (no coupling sums in Table 3)
+    k = [n["pair"] for n in noe].index("A11H2'-C12H6")
+    j = [n["pair"] for n in noe].index("A11H2''-C12H6")
+    assert np.allclose(d.noe_alt[11][k], d.noe[j]) and np.allclose(d.noe_alt[11][j], d.noe[k])
 
 
 def test_maximum_entropy_reweighting():
@@ -240,6 +295,73 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     d = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "D" and r["kind"] != "residue"}
     l_ = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "L" and r["kind"] != "residue"}
     assert all(abs(d[k] - l_[k]) < 2e-3 for k in d)
+    # A11's H2' / H2'' both ways, and the relaxation-matrix intensities: a mirror image scores the same
+    assert "A11 H2' / H2'' named the other way" in text and "observed NOEs with A11's swapped" in text
+    assert "-- intensities: the full relaxation matrix" in text and "non-NOEs at 500 ms" in text
+    inten = list(csv.DictReader(open(tmp_path / "dl7_intensities.csv")))
+    whole = {(r["arm"], r["tau_c_ns"]): r for r in inten if r["restraint"] == "(all)"}
+    assert len(whole) == 2 * 3
+    for tau in ("1.5", "2.5", "3.5"):
+        assert abs(float(whole[("D", tau)]["r6"]) - float(whole[("L", tau)]["r6"])) < 1e-3
+        assert 0.0 < float(whole[("D", tau)]["r6"]) < 1.0
+    assert len(list(csv.DictReader(open(tmp_path / "dl7_h2_swap.csv")))) == 2 * 2 * 2
+
+
+def test_blocks(duplexes, tmp_path, monkeypatch):
+    """--blocks: each replica cut into consecutive blocks; a state held in the first frames and lost in the last
+    shows as such (here: the same duplex, the second half noisier)."""
+    warnings.filterwarnings("ignore")
+    an = module("dl7_analysis")
+    atoms = [ln for ln in open(duplexes["D"]).read().splitlines() if ln.startswith("ATOM")]
+    rng = np.random.default_rng(3)
+    out = []
+    for m in range(1, 5):
+        out.append(f"MODEL     {m:4d}")
+        for ln in atoms:
+            x = np.array([float(ln[30:38]), float(ln[38:46]), float(ln[46:54])])
+            x = x + (rng.normal(0, 0.4, 3) if m > 2 else 0.0)
+            out.append(ln[:30] + "".join(f"{v:8.3f}" for v in x) + ln[54:])
+        out.append("ENDMDL")
+    traj = tmp_path / "rep1" / "t.pdb"
+    traj.parent.mkdir()
+    traj.write_text("\n".join(out) + "\nEND\n")
+    monkeypatch.chdir(tmp_path)
+    assert an.main(["--arm", "X", str(traj), str(traj), "--blocks", "2", "--no-junction"]) == 0
+    text = (tmp_path / "dl7_analysis.txt").read_text()
+    assert "-- the run in 2 blocks" in text
+    rows = list(csv.DictReader(open(tmp_path / "dl7_blocks.csv")))
+    assert [r["block"] for r in rows] == ["1", "2"]
+    first, second = rows
+    assert first["P4_trans"] == "0.0" and float(first["r6"]) < float(second["r6"])  # ideal B-DNA: gauche(-) at P4
+
+
+def test_relaxation_matrix():
+    an = module("dl7_analysis")
+    pytest.importorskip("scipy")
+    # two protons 2.45 Å apart (a cytidine H5-H6), and a third far away
+    s = np.zeros((3, 3))
+    s[0, 1] = s[1, 0] = 2.45 ** -6
+    s[0, 2] = s[2, 0] = s[1, 2] = s[2, 1] = 30.0 ** -6
+    a0 = an.noesy(s, 1.5e-9, 0.0)
+    assert np.allclose(a0, np.eye(3))
+    a = an.noesy(s, 1.5e-9, 0.2)
+    assert np.allclose(a, a.T) and 0.0 < a[0, 1] < 0.2 and a[0, 2] < 1e-4
+    # the initial build-up is the cross relaxation of the two-spin system: sigma = q (6 J(2w) - J(0))
+    tiny = an.noesy(s, 1.5e-9, 1e-4)
+    w = 2 * np.pi * 500e6
+    q = 0.1 * 1e-14 * 2.6752e8 ** 4 * 1.0546e-34 ** 2 * 2.45 ** -6 * 1e60
+    sigma = q * (6 * 1.5e-9 / (1 + 4 * (w * 1.5e-9) ** 2) - 1.5e-9)
+    assert tiny[0, 1] == pytest.approx(-sigma * 1e-4, rel=1e-2)
+    # spin diffusion: a third proton relays magnetisation (0 - 1 - 2 in a line, 0-2 far apart)
+    s3 = np.zeros((3, 3))
+    s3[0, 1] = s3[1, 0] = s3[1, 2] = s3[2, 1] = 2.0 ** -6
+    s3[0, 2] = s3[2, 0] = 4.0 ** -6
+    direct = np.zeros((2, 2))
+    direct[0, 1] = direct[1, 0] = 4.0 ** -6
+    assert an.noesy(s3, 2.5e-9, 0.4)[0, 2] > 2 * an.noesy(direct, 2.5e-9, 0.4)[0, 1]
+    # the R factors: a perfect fit up to the scale
+    r = an.r_factors([0.01, 0.02, 0.004], [0.02, 0.04, 0.008])
+    assert r["r6"] == pytest.approx(0.0, abs=1e-9) and r["scale"] == pytest.approx(0.5)
 
 
 if __name__ == "__main__":

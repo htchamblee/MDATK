@@ -1756,6 +1756,23 @@ REFERENCE_DATA = [
         "url": '',
         "verified": 'web:https://data.rcsb.org/rest/v1/core/entry/7JNH (primary citation of PDB 7JNH)',
     },
+    {
+        "key": 'berman2000pdb',
+        "text": (
+            'Berman H. M., Westbrook J., Feng Z., Gilliland G., Bhat T. N., Weissig H., Shindyalov I. N., Bourne '
+            'P. E. Nucleic Acids Res. 2000, 28, 235-242. doi:10.1093/nar/28.1.235'
+        ),
+        "bibtex": (
+            '@article{berman2000pdb,\n  author = {Berman, H. M. and Westbrook, J. and Feng, Z. and Gilliland, G. '
+            'and Bhat, T. N. and Weissig, H. and Shindyalov, I. N. and Bourne, P. E.},\n  title = {{The Protein '
+            'Data Bank}},\n  journal = {Nucleic Acids Research},\n  year = {2000},\n  volume = {28},\n  number = '
+            '{1},\n  pages = {235--242},\n  doi = {10.1093/nar/28.1.235}\n}'
+        ),
+        "doi": '10.1093/nar/28.1.235',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1093/nar/28.1.235 (title, journal, volume, issue, '
+                     'pages, year; Crossref lists the first author only, the others from memory)'),
+    },
 ]
 
 RESOURCE_DATA = [
@@ -2085,7 +2102,8 @@ RESOURCE_DATA = [
         "id": 'arnott-bdna',
         "name": 'Arnott B-DNA fiber model (MDATK helix builder)',
         "keys": ['arnott1972dna'],
-        "note": "Monomer coordinates from AmberTools' dat/leap/parm/nucgen.dat ($ABDNA).",
+        "note": ("Base coordinates from AmberTools' dat/leap/parm/nucgen.dat ($ABDNA); the sugar-phosphate "
+                 "backbone is the crystal-derived B-DNA unit."),
     },
     {
         "id": 'phenix',
@@ -2134,6 +2152,17 @@ RESOURCE_DATA = [
         "name": 'Parallel poly(A) duplex, PDB 4JRD (MDATK parallel helices and triplexes)',
         "keys": ['safaee2013'],
         "note": 'Nucleotide conformation and helix of the parallel / Hoogsteen pairings in the structure builder.',
+    },
+    {
+        "id": 'bdna-crystal',
+        "name": 'Crystal-derived B-DNA unit (MDATK helix builder)',
+        "keys": ['berman2000pdb'],
+        "note": ('The mean nucleotide of 182 Watson-Crick paired, stacked BI steps (S-type, anti) of 41 DNA-only '
+                 'crystal structures at 1.6 Å or better, from the PDB: 1CW9, 1D23, 1D49, 1ENN, 1FQ2, 1IKK, 1JGR, 1L6B,'
+                 ' 1NVY, 1PUY, 1S2R, 1SK5, 1ZF0, 1ZF5, 1ZF7, 2QEG, 355D, 3BSE, 3DNB, 3U2N, 423D, 431D, 463D, 476D, '
+                 '4C64, 4GJU, 4KW0, 4KWX, 4MKW, 4R49, 4R4D, 5CJY, 5DNB, 6CQ3, 6JKN, 6JV5, 7JLH, 7RQT, 8F2W, 8RI3 and '
+                 "8RI5 (tools/derive_bdna_unit.py, tools/bdna_unit.json), on the builder's 10-fold screw; the bases "
+                 'are the Arnott ones.'),
     },
     {
         "id": 'arna-crystal',

@@ -763,7 +763,7 @@ def test_dna_names_phosphate5_and_the_ccd_l_component():
     assert [(r.chain, r.name) for r in s.residues()] == [("A", "DG5"), ("A", "DC"), ("A", "LDG"), ("A", "LDC"),
                                                          ("B", "DG5"), ("B", "DC3"), ("C", "LDG"), ("C", "LDC")]
     assert any(n.startswith("L-DNA: 4 residue(s) (A:3-4, C:1-2) have MDATK's Amber-style names") for n in notes)
-    assert any(n.startswith("B-DNA phosphates turned 6° about O3'-O5'") for n in notes)
+    assert not any("phosphates turned" in n for n in notes)  # the crystal-derived B-DNA unit needs no turn
     # OP3 only on the free 5' ends (not B:1, the partner's 5' end at the junction); the CCD names an L 5' end with
     # its phosphate as the component itself
     s, _text, notes = build("D:GC 3'-5' L:GC", scheme="ccd", phosphate5=True)
@@ -843,7 +843,8 @@ def test_cli_builds_logs_title_and_citations(tmp_path):
     assert main(["build", "chimera", "--design", "D:GC 3'-5' L:GC", "--na", "dna", "--hydrogens", "--scheme", "amber",
                  "--no-terminal-names", "-o", str(out), "-p", str(proj)]) == 0
     entry = read_log(str(proj))[-1]
-    assert entry["title"] == "Chimera 5'-D-DNA(2)-p-L-DNA(2)-3'" and entry["citations"] == ["arnott1972dna"]
+    assert entry["title"] == "Chimera 5'-D-DNA(2)-p-L-DNA(2)-3'"
+    assert entry["citations"] == ["arnott1972dna", "berman2000pdb"]
     s = pt.read_pdb(str(out))
     assert [r.name for r in s.residues()][:4] == ["DG", "DC", "LDG", "LDC"]
     assert "HO5'" in residue(s, "A", 1).coords() and "H5'" in residue(s, "A", 1).coords()
@@ -851,7 +852,7 @@ def test_cli_builds_logs_title_and_citations(tmp_path):
     assert "OP3" in pt.read_pdb(str(out)).segments[0][0].coords()
     assert main(["build", "chimera", "--design", "D-RNA:GGC 3'-5' D-DNA:GCC", "-o", str(out), "-p",
                  str(proj)]) == 0
-    assert read_log(str(proj))[-1]["citations"] == ["arnott1972"] + ARNA_CRYSTAL + ["arnott1972dna"]
+    assert read_log(str(proj))[-1]["citations"] == ["arnott1972"] + ARNA_CRYSTAL + ["arnott1972dna", "berman2000pdb"]
     assert main(["build", "chimera", "--design", "D:GC 5'-5' L:GX", "-o", str(tmp_path / "bad.pdb"), "-p",
                  str(proj)]) == 1
     entry = read_log(str(proj))[-1]

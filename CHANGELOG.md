@@ -14,6 +14,31 @@ the notes below.
 
 ## Unreleased
 
+- **B-DNA is built from a crystal-derived unit.** The builder's DNA nucleotide was the Arnott B-DNA fibre
+  monomer (C3'-exo, χ −98°, ε +155°, its phosphate turned 6° to clear a clash), whose H1'(i)–H6/H8(i+1) of
+  2.72 Å lay below the NOE lower bounds of B-DNA in solution. It is now the mean BI nucleotide of 182 Watson-Crick
+  paired, stacked steps from 41 DNA-only crystal structures at 1.6 Å or better, regularised to their mean
+  geometry and backbone torsions, with the Arnott bases. `tools/derive_bdna_unit.py` derives it as
+  `tools/derive_arna_unit.py` derives the A-RNA unit. It sits on the same 10-fold screw, so helix lengths and
+  chimeras keep their geometry: C2'-endo (phase 150°), χ −108°, α −48°, β 172°, γ 44°, ε −175°, ζ −112°,
+  propeller −12°, H1'(i)–H6/H8(i+1) 3.39 Å (crystals: 3.48 ± 0.50 Å), no phosphate turn needed
+  (C2'(i)–OP2(i+1) 3.16 Å). The model check finds no heavy-atom clash and no hydrogen contact (the fibre model
+  had 41 hydrogen contacts in a 10-bp duplex). G·T wobbles are refitted on it (G O6–T N3 2.84 Å, N1–O2
+  2.92 Å, against 2.73 / 3.14 Å). In D/L DNA chimeras the end pairs at a junction stack a little closer
+  (4.42 Å, against 4.86), but with the partner strands linked, which cannot stack and is warned, they end
+  8.77 Å apart, against 6.71. DNA builds and chimeras cite the PDB (Berman et al. 2000) for the unit; the note
+  and REMARK about the turned phosphate are gone.
+- **DL7 analysis: intensities, H2′ / H2″ assignments and time blocks** (`validation/dl7/dl7_analysis.py`).
+  Most NOE misses of the first runs are below Blommers et al.'s lower bounds (NOEFIT −10 %), so the report
+  now also scores Table 4's 200 ms intensities with a full relaxation matrix of every non-exchangeable proton
+  (spin diffusion included; R6, the sixth-root R, at several correlation times). It scores t4's and A11's
+  H2′ / H2″ both ways: A11's were not assigned from couplings, and the swap improves R6 in every model.
+  `--blocks N` scores each replica in consecutive blocks, to show whether a starting state holds.
+- **DL7 follow-up project** (`validation/dl7/dl7_followup.mdatk.toml`, `make_followup_plan.py`): 1.8 µs of arms
+  that each ask one question. S21 / S24 start from the builder model in the NMR's junction state (does the force
+  field hold it?). N21 uses the NMR's buffer, 285 mM Na⁺. J21 / J24 add one torsion term on ζ(t4) only, from
+  the first runs' reweighting, tested on what it was not fitted to. R21 holds the 23 NOEs as upper-bound
+  restraints (`noe_restraints.py`).
 - **The builder puts single nucleotides of the other hand in a helix.** `(L)` in front of a base puts an L
   nucleotide in a D helix, and `(D)` a D nucleotide in an L helix: `mdatk build helix --seq 'GCG(L)TGCG' --na
   dna` builds DL7 (Blommers et al. 1994), which D/L chimeras of whole duplexes can't. Marks work in strand 1
@@ -21,8 +46,9 @@ the notes below.
   window's *Helix* page and the planner step. The builder's monomer is mirrored onto the base it replaces, so
   the pair stays as built. A rigid fit closes its two phosphodiesters, then the sugar-phosphate backbone of it
   and of two neighbours on each side is relaxed against the ideal helix's bond lengths and angles, with every
-  centre keeping its hand and ε trans. For DL7 this gives α trans at P4 and P5 and C3'-O3'-P 126°, as in
-  the published minimised model. Each site gets a note and REMARK 951 with the junction geometry. The planner step
+  centre keeping its hand and ε and ζ at the helix's values. For DL7 this gives α trans and ζ gauche(−) at P4
+  and P5 (the state Blommers et al. read from the ³¹P shifts), both junctions at C3'-O3'-P 122–124° and t4 χ
+  160°, inside the NMR range. Each site gets a note and REMARK 951 with the junction geometry. The planner step
   reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it feeds. New module `mdatk/handswap.py`;
   [Single nucleotides of the other hand](README.md#single-nucleotides-of-the-other-hand).
 - **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's

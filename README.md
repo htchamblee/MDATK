@@ -3177,26 +3177,32 @@ at the origin.
 **B-form DNA.** `--na dna` (*Nucleic acid: DNA (B-form)* in the window and in the planner step) builds
 DNA with the same options: Watson-Crick duplexes (mismatches and G·T wobbles in an explicit partner) and
 single strands; the Hoogsteen and hh pairings and the pyrimidine-motif triplex below are RNA only. U is
-read as T. Every nucleotide is the Arnott B-DNA fibre monomer (Arnott & Hukins 1972, which every DNA build cites; the `$ABDNA` table
-of the same `nucgen.dat`, embedded) on NAB's B-DNA screw, with the axis and dyad of the A-RNA helix:
-C3'-exo sugars (pseudorotation phase 192°), χ ≈ −98°, 10 bp per turn (twist 36.0°, rise 3.38 Å),
-Watson-Crick pairs with C1'–C1' 10.9 Å and O3'–P 1.60 Å. As published, its backbone (ε 155°, ζ −95°)
-puts OP2 of every nucleotide 2.69 Å from C2' of the one before (1.91 Å from its H2''), a heavy-atom clash
-of the [model check](#model-checks) at every step. The builder therefore turns P, OP1 and OP2 by 6° about
-the line O3'(i−1)–O5'(i), a crankshaft that keeps both bonds of the phosphodiester, the O3'–P–O5' angle
-and the PO2 group: C2'(i)–OP2(i+1) becomes 2.88 Å, C3'–O3'–P 123.2° and P–O5'–C5' 115.9° (published
-119.4° / 118.8°; 2.9 and 3.1 standard deviations from the targets of Parkinson et al. 1996), ε 155°,
-ζ −91°, α −53°, β −143°. 6° is the smallest whole turn that keeps every heavy-atom contact of the
-phosphate 0.05 Å outside the clash distance; the 10° that would also clear H2''–OP2 for the hydrogen
-check makes both angles validation outliers (5.1 and 4.4 standard deviations). A note and `REMARK 951
-PHOSPHATE TURNED 6 DEG ABOUT O3'-O5'` say so. The model check finds no heavy-atom clash in Watson-Crick
-duplexes, single strands and G·T wobbles of either hand; its hydrogen contacts, which only report (as
-for the A-form RNA), list H2''(i)…OP2(i+1) at 2.11 Å, the fibre model's own H1'(i)…H5'(i+1) at 1.84 Å
-and, before a thymine, its methyl 1.94 Å from H2'' and 2.47–2.48 Å from C6 / C8 of the 5' neighbour.
+read as T. Every nucleotide is a B-DNA unit derived from crystal structures, on NAB's B-DNA screw (10 bp
+per turn: twist 36.0°, rise 3.38 Å) with the axis and dyad of the A-RNA helix. `tools/derive_bdna_unit.py`
+derives it, as `tools/derive_arna_unit.py` derives the A-RNA unit:
+
+- the data: the 182 Watson-Crick paired, stacked BI steps (S-type sugars, anti) of the 41 DNA-only crystal
+  structures at 1.6 Å or better without bound ligands (`tools/bdna_unit.json` lists them; every DNA build cites
+  them with the PDB);
+- the unit: their mean nucleotide on the screw, regularised to their mean bond lengths, angles, backbone
+  torsions and step distances, with the Arnott bases (Arnott & Hukins 1972, the `$ABDNA` table of `nucgen.dat`)
+  moved rigidly onto it;
+- the result: C2'-endo sugars (phase 150°), χ −108°, the BI backbone (α −48°, β 172°, γ 44°, ε −175°,
+  ζ −112°), Watson-Crick pairs with C1'–C1' 10.7 Å and propeller −12°, O3'–P 1.59 Å (C3'–O3'–P 122.8°,
+  P–O5'–C5' 118.7°, C2'(i)–OP2(i+1) 3.16 Å), and H1'(i)–H6/H8(i+1) 3.39 Å and H2''(i)–H6/H8(i+1) 2.21 Å, as in
+  the crystals (3.48 ± 0.50 and 2.42 ± 0.45 Å). The [model check](#model-checks) finds no heavy-atom clash and
+  no hydrogen contact in Watson-Crick duplexes, single strands and G·T wobbles of either hand.
+
+The steps fit a 37.8° / 3.28 Å screw best (9.5 bp per turn, from overwound GC-rich crystal duplexes); on the
+builder's 10-fold screw the unit fits them within 0.01 Å r.m.s. per atom as well and keeps every helix-level
+length. Until 0.1.6 the nucleotide was the Arnott fibre monomer itself (C3'-exo, χ −98°, ε +155°, its
+phosphate turned 6° to clear OP2 from the previous C2'), whose H1'(i)–H6/H8(i+1) of 2.72 Å lay below the NOE
+lower bounds of B-DNA in solution.
+
 With `--hydrogens` the 2'-deoxyribose carries H2' and H2'' as IUPAC and Amber's DNA libraries name them
-(H2'' cis to O3' and to H1', 2.27 Å from it; H2' trans to O3') and thymine a staggered methyl (H71–H73
+(H2'' cis to O3' and to H1', 2.30 Å from it; H2' trans to O3') and thymine a staggered methyl (H71–H73
 on C7). G·T pairs of an explicit partner are wobbles, turned in their base plane (as the G·U ones were before
-0.1.5) but kept clear of the sugars and the neighbours (G O6–T N3 2.73 Å, G N1–T O2 3.14 Å).
+0.1.5) kept clear of the sugars and the neighbours (G O6–T N3 2.84 Å, G N1–T O2 2.92 Å).
 
 **Residue names.** `--scheme` (*Residue names*) names every residue for its nucleic acid and hand, with
 the schemes of the [PDB clean-up](#pdb-clean-up); the records are ATOM but for the L residues of `pdb`:
@@ -3502,7 +3508,8 @@ two stages:
 2. A relaxation then frees the sugar-phosphate backbone of that nucleotide and of two neighbours on each
    side, atom by atom. It is held to the bond lengths and angles of the ideal helix, with every centre
    keeping its hand (the sugar's chirality, and which atom is H2'/H2'', H5'/H5'' and OP1/OP2) and each ε
-   at the helix's value (trans; mirrored for the new nucleotide). Bases do not move.
+   and ζ at the helix's value (ε trans, ζ gauche(−); mirrored for the new nucleotide), so α takes up the
+   junction. Bases do not move.
 
 The note and REMARK 951 give each junction's geometry, χ, how far the base moved and the closest
 contact. A junction that does not close is a WARNING, and any leftover angle strain is flagged like any
@@ -3510,12 +3517,17 @@ other strained link. The model is a starting model: minimise it before productio
 
 In RNA the junctions close to within 5° of every target, but the L ribose closes only with χ near the
 syn edge (about +80° read mirrored, from every χ start): its base is held where the D helix puts it. No
-RNA data have checked that. In B-DNA, C3'-O3'-P sits at 124–126°. DL7 comes out with hands
-DDDLDDDDDDDDDD, C3'-O3'-P(G5) at 126° (as in the published model of Bao, Xu & Huang 2026, minimised with
-the force field), and ε trans throughout. α is trans at P4 and P5 with ζ gauche, the state Blommers et
-al. read from the ³¹P shifts. t4 χ is 145° (the NMR range: 150–183°; the published model: 143°). On t4's
-restraints it ties the published model: 5 of 12 NOEs within bounds and 26 of 30 non-NOEs silent
-([DL7 validation](docs/VALIDATION_DL7.md)).
+RNA data have checked that. DL7 comes out with:
+
+- hands DDDLDDDDDDDDDD;
+- both junctions at C3'-O3'-P 122–124°;
+- α trans and ζ gauche(−) at P4 and P5, and ε trans throughout: the state Blommers et al. read from the
+  ³¹P shifts (the published model of Bao, Xu & Huang 2026, minimised with the force field, has α and ζ
+  both trans at P4);
+- t4 χ 160°, inside the NMR range of 150–183° (the published model: 143°).
+
+Against the NMR data it scores 60.9 % of the NOEs within bounds and 37 of 41 non-NOEs silent, against
+52.2 % and 37 for the published model ([DL7 validation](docs/VALIDATION_DL7.md)).
 
 ```bash
 mdatk build helix --seq 'GCG(L)TGCG' --na dna --hydrogens --scheme amber --start 1,8 -o dl7.pdb

@@ -43,10 +43,11 @@ def ter_count(text):
 
 # sha256 of the PDB text and the notes that MDATK 0.0.17 wrote for these builds (before the option existed); the RNA
 # builds re-recorded for 0.1.3, whose Watson-Crick A-RNA segments are the crystal-derived unit of MDATK-BUG-115
-# (0.0.17-0.1.2: 4661b746... and 48c45ed8...), with the option off as before
+# (0.0.17-0.1.2: 4661b746... and 48c45ed8...), with the option off as before; the DNA build re-recorded for the
+# crystal-derived B-DNA unit (0.0.17-0.1.6, the Arnott fiber monomer: a876d631...)
 BEFORE = [
     ("D-DNA:GCA 3'-5' L-DNA:GCA", {"scheme": "amber"},
-     "a876d631fcbb5e6dec702d7f0aa645defb10752b99934b442136d02188da0109"),
+     "27c0d42649a25ec474777bd43e5661c9e6dc3fff7fa4f684bf294b9f54aa817e"),
     ("D-RNA:GC 5'-3' L-RNA:GC", {"hydrogens": True},
      "391e9cc4eba183f59d0b9ff3fa42ecff3862ffc21896f7ef7da869d94044153d"),
     ("D:GC 3'-3' L:GC", {"scheme": "amber", "chains": "P,Q,R,S"},
@@ -112,8 +113,9 @@ def test_both_links_close_without_clashes_and_pass_the_model_check():
         contact = float(re.search(r"closest heavy-atom contact between the segments (\d+\.\d+) Å", junction)[1])
         stack = float(re.search(r"end pairs (\d+\.\d+) Å apart", junction)[1])
         assert contact >= 3.0, junction
-        # RNA stacks as well as unlinked; a D/L B-DNA junction cannot with both backbones closed (named in a warning)
-        assert stack <= (5.0 if design == RNA53 else 8.0), junction
+        # RNA stacks as well as unlinked; a D/L B-DNA junction cannot with both backbones closed (named in a warning):
+        # 8.77 Å on the crystal-derived B-DNA unit (6.71 on the Arnott fiber of 0.1.6; unlinked 4.42 against 4.86)
+        assert stack <= (5.0 if design == RNA53 else 9.0), junction
         warnings = [n for n in notes if n.startswith("WARNING: junction")]
         assert all(re.fullmatch(r"WARNING: junction 1 \(3'-5'\) did not close: end pairs \d\.\d\d Å apart \(target "
                                 r"3\.6\); fit cost .*", w) for w in warnings), warnings
