@@ -296,7 +296,18 @@ direction, not size, and they agree with the reweighting: the data want P5 trans
 **Couplings and ³¹P shifts** (added afterwards, from the same trajectories): every sugar's coupling sums
 (Haasnoot–Altona; Table 3, ±1 Hz) and each phosphate's downfield offset from its α-or-ζ-trans population (about
 1.6 ppm for the whole population; Blommers et al.: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and P11
-+0.6–1.0). The report gives both (`dl7_analysis.py`, *Couplings*, *31P*).
++0.6–1.0). Neither separates the conventions; both point at the force fields:
+
+- *Couplings.* 13–15 of the 30 measured sums fall within 1 Hz in every arm, RMS deviation 2.0 Hz; A and C21 agree
+  sum for sum. With OL21, Σ2′ comes out 3–5 Hz high for G1, G5, G7 and G13 (MD about 30.5 Hz, NMR 25.4–27.2): their
+  sugars are more mixed than the force field's nearly pure S. With OL24, C6, G7 and C10 come out too N-type (Σ1′
+  12.6–13.8 Hz against 14.8–15.7; Σ2″ 23–26 against 20–22). t4's own sums fit best with OL24 (B, C24: Σ2′ 29.7–30.2
+  against 29.2; A, C21: 30.5).
+- *³¹P.* Every arm puts P4 where the NMR does (+0.86 to +1.00 ppm against +1.0). None puts P5 downfield (−0.31 and
+  −0.32 ppm for A and B, −0.44 for C21 and C24, against +0.6–1.0 if P5 rather than P13 is the downfield one). Every
+  arm puts P6 (G5–C6) downfield (+0.58 to +0.84 ppm) where the NMR finds the bulk, which spreads over 0.85–1.0 ppm
+  in every arm, against the NMR's narrow band. That is the NOE reweighting's verdict again, from an independent
+  observable: the force fields put the junction's trans state at P6 instead of P5.
 
 **What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
