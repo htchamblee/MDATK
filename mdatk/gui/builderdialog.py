@@ -218,7 +218,8 @@ class BuilderWindow(Gtk.Window):
         self.na.connect("changed", lambda *_: self._on_na())
         f.add("Nucleic acid", self.na, "RNA: the A-form (crystal-derived), every pairing and the triplexes; DNA: the "
               "Arnott B-form, Watson-Crick duplexes and single strands")
-        self.seq = W.entry("e.g. GGCAUCGAUGCC", "Strand 1, 5'->3' (RNA: T is read as U; DNA: U is read as T)")
+        self.seq = W.entry("e.g. GGCAUCGAUGCC", "Strand 1, 5'->3' (RNA: T is read as U; DNA: U is read as T). "
+                           "(L) before a base: an L nucleotide in a D helix, e.g. GCG(L)TGCG; (D) a D one in an L helix")
         f.add("Sequence (5'->3')", self.seq)
         self.partner_mode = W.combo(PARTNER_LABELS)
         self.partner_mode.set_active_id("auto")
@@ -280,10 +281,9 @@ class BuilderWindow(Gtk.Window):
                               f"bases), C3'-endo sugars, 10.8 bp per turn (twist {builder.TWIST:.2f}°, rise "
                               f"{builder.RISE:.3f} Å). Other pairings and "
                               "triplexes: the PDB 4JRD nucleotide with fitted helices and backbones (starting "
-                              "models: minimise; the report lists link gaps, clashes and mismatches). DNA: Arnott "
-                              "B-DNA fiber geometry, C3'-exo sugars, 10 bp per turn (twist "
-                              f"{builder.DNA_TWIST:.1f}°, rise {builder.DNA_RISE:.2f} Å), each phosphate turned "
-                              f"{builder.DNA_PHOSPHATE_TURN:g}° about O3'-O5' to clear C2'(i)-OP2(i+1); "
+                              "models: minimise; the report lists link gaps, clashes and mismatches). DNA: a B-DNA unit "
+                              "from high-resolution crystal structures (Arnott bases), C2'-endo sugars, 10 bp per "
+                              f"turn (twist {builder.DNA_TWIST:.1f}°, rise {builder.DNA_RISE:.2f} Å); "
                               "Watson-Crick duplexes (G·T wobbles allowed) and single strands only. The L helix "
                               "is the exact mirror image of the D helix."), False, False, 0)
         return W.scrolled(box)
@@ -522,7 +522,7 @@ class BuilderWindow(Gtk.Window):
         if self.page() == "helix":
             opts = self.helix_options()
             msgs = builder.check_helix(opts["sequence"], opts["partner"], opts["pairing"], opts["triplex"],
-                                       opts["third"], na=opts["na"])
+                                       opts["third"], na=opts["na"], chirality=opts["chirality"])
             self._show("\n".join(f"{level.upper()}: {text}" for level, text in msgs))
         elif self.page() == "chimera":  # the chain ids too, by the rule of the build (and of the planner step)
             opts = self.chimera_options()

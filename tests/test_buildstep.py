@@ -138,7 +138,8 @@ def test_dna_helix_command_checks_ports_data_describe_and_files():
     assert TOOL.describe(s) == "L-DNA helix GGCAT" and TOOL.describe(stale) == "D-DNA helix AAGAG"
     assert TOOL.describe(settings(nucleic_acid="dna")) == "D-DNA helix (no sequence)"
     assert TOOL.describe(settings(sequence="AAGAG", pairing="hoogsteen")) == "D-RNA helix (hoogsteen) AAGAG"
-    assert TOOL.resources(s) == ["arnott-bdna"] and TOOL.resources(stale) == ["arnott-bdna"]
+    assert TOOL.resources(s) == ["arnott-bdna", "bdna-crystal"] and TOOL.resources(stale) == ["arnott-bdna",
+                                                                                               "bdna-crystal"]
     # the Hoogsteen duplex: the 4JRD nucleotide on the geometry of the RNA triplex crystal structures (BUG-107)
     assert TOOL.resources(settings(sequence="AAGAG", pairing="hoogsteen")) == ["arnott-arna", "pdb-4jrd",
                                                                                "rna-triplex-crystal"]
@@ -191,9 +192,11 @@ def test_chimera_ports_data_describe_citations_and_files():
     # citations: the fiber models of the nucleic acids used
     assert TOOL.resources(s) == ["arnott-arna", "arna-crystal"]  # the crystal-derived A-RNA unit (BUG-115)
     assert TOOL.resources(settings(mode="chimera", design="D-DNA:GGC 3'-5' D-RNA:GCC")) == ["arnott-bdna",
+                                                                                            "bdna-crystal",
                                                                                             "arnott-arna",
                                                                                             "arna-crystal"]
-    assert TOOL.resources(settings(mode="chimera", design="D:GC 3'-5' L:GC", chimera_na="dna")) == ["arnott-bdna"]
+    assert TOOL.resources(settings(mode="chimera", design="D:GC 3'-5' L:GC", chimera_na="dna")) == [
+        "arnott-bdna", "bdna-crystal"]
     assert TOOL.resources(settings(mode="chimera", design="D:GC 3'-5'")) == []
     # the script: its title as 'mdatk build chimera' logs it, no secondary structure
     files = TOOL.generate(s, CTX)

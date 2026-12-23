@@ -24,20 +24,17 @@ Ideal helices (:func:`build_helix`)
     their bases collide.  An L helix is the mirror image (x -> -x) of the D helix, a left-handed
     duplex of L-nucleotides with L residue names from :mod:`mdatk.pdbtools`.
 
-    DNA (``na='dna'``) is the Arnott B-DNA fiber monomer (Arnott & Hukins 1972; the ``$ABDNA`` "ARNOTT
-    BDNA MONOMER UNIT" of the same nucgen.dat) on the same screw and dyad with NAB's B-DNA helix (twist
-    36.0 degrees, rise 3.38 A, 10 residues per turn): C3'-exo sugars (pseudorotation phase about 192
-    degrees, S-type), chi about -98 degrees, Watson-Crick pairs with C1'-C1' 10.9 A and O3'-P links of
-    1.60 A.  As published, its backbone (epsilon 155, zeta -95 degrees) puts OP2 2.69 A from C2' of the
-    previous nucleotide (and 1.91 A from its H2''), a heavy-atom clash of a model check; so the phosphate (P,
-    OP1, OP2) is turned 6 degrees about the line O3'(i-1)-O5'(i) (``DNA_PHOSPHATE_TURN``), a crankshaft
-    that keeps both bridge bonds, the O3'-P-O5' angle and the PO2 group: C2'(i)-OP2(i+1) 2.88 A, C3'-O3'-P
-    123.2 and P-O5'-C5' 115.9 degrees (published 119.4 / 118.8; 2.9 and 3.1 standard deviations from the
-    targets of Parkinson et al. 1996, where the 10 degrees that would also clear H2'' make both validation
-    outliers), epsilon 155, zeta -91, alpha -53, beta -143.  The model check then finds no heavy-atom
-    clash in Watson-Crick and G-T helices; its hydrogen contacts (reported only, as for the A-form RNA)
-    list H2''(i)-OP2(i+1) at 2.11 A, the fiber model's own H1'(i)-H5'(i+1) of 1.84 A and, before a thymine,
-    the methyl 1.94 A from H2'' and 2.47-2.48 A from C6 / C8 of the 5' neighbour.  The 2'-deoxyribose
+    DNA (``na='dna'``) is a B-DNA unit derived from crystal structures (``_BDNA_BACKBONE``; 182 Watson-Crick
+    paired, stacked BI steps of 41 DNA-only crystal structures at 1.6 A or better, tools/derive_bdna_unit.py) with
+    the Arnott B-DNA bases (Arnott & Hukins 1972; nucgen.dat's ``$ABDNA``) on NAB's B-DNA screw and dyad (twist
+    36.0 degrees, rise 3.38 A, 10 residues per turn): C2'-endo sugars (pseudorotation phase 150 degrees), chi -108
+    degrees and the BI backbone (alpha -48, beta 172, gamma 44, epsilon -175, zeta -112 degrees), Watson-Crick
+    pairs with C1'-C1' 10.7 A and propeller -12 degrees, O3'-P links of 1.59 A (C3'-O3'-P 122.8, P-O5'-C5' 118.7
+    degrees; C2'(i)-OP2(i+1) 3.16 A), H1'(i)-H6/H8(i+1) 3.39 A and H2''(i)-H6/H8(i+1) 2.21 A as in crystal B-DNA
+    (3.48 +- 0.50 and 2.42 +- 0.45 A).  The model check finds no heavy-atom clash and no hydrogen contact in
+    Watson-Crick duplexes, single strands and G-T wobbles of either hand.  Until 0.1.6 it was the Arnott fiber
+    monomer itself (C3'-exo, chi -98, epsilon +155, its phosphate turned 6 degrees to clear OP2 from the previous
+    C2'), whose H1'(i)-H6/H8(i+1) of 2.72 A lay below the NOE lower bounds of B-DNA in solution.  The 2'-deoxyribose
     carries the methylene H2' / H2'' (H2'' cis to O3' and H1', H2' trans to O3', as IUPAC, Amber's DNA
     libraries, the CCD's model coordinates and its L-DNA components name them) and thymine the methyl
     H71-H73, staggered on C5-C7.  G-T pairs of an explicit partner get the wobble turns ``DNA_WOBBLE_TURN``
@@ -226,19 +223,35 @@ _DNA_BASES = {
           ("N3", 2.36, 85.2, 0.23), ("C4", 2.98, 111.9, 0.32), ("O4", 2.82, 136.3, 0.27),
           ("C5", 4.38, 106.9, 0.47), ("C7", 5.40, 119.8, 0.58), ("C6", 5.01, 92.3, 0.52)),
 }
+# The B-DNA repeat unit.  The Arnott fiber monomer above has chi -98 degrees, a C3'-exo sugar (phase 192), epsilon
+# +155 and beta -143: not the BI backbone of B-DNA in crystals and in solution, and its H1'(i)-H6/H8(i+1) is 2.72 Å
+# (crystal 3.48 +- 0.50 Å; the NOE lower bounds of DL7 in solution, Blommers et al. 1994, 3.2 Å or more).
+# tools/derive_bdna_unit.py derives this unit from the 182 Watson-Crick paired, stacked BI steps (both strands; S-type
+# sugars, anti) of 41 DNA-only crystal structures at 1.6 Å or better without bound ligands (tools/bdna_unit.json: the
+# entries, steps, means and SDs): the mean nucleotide on the builder's screw (DNA_TWIST, DNA_RISE: the steps fit
+# 37.8 degrees and 3.28 Å best, 9.5 base pairs per turn, from overwound GC-rich crystal duplexes; on 36.0 / 3.38 the
+# unit fits them within 0.01 Å r.m.s. per atom as well), then regularised as the A-RNA unit: the Arnott bases with
+# C1' moved rigidly (rotation: axis, degrees; then shift, Å) and the sugar-phosphate backbone (cylindrical
+# coordinates as _DNA_BACKBONE), near the mean, at the mean bond lengths and angles of the same nucleotides (O3'-P
+# to the next nucleotide included), the circular means of their backbone torsions and the mean C1'(i)- and
+# C2'(i)-C6/C8(i+1), C1'-C1', Watson-Crick H-bond distances and propeller.  Result: alpha -48, beta 172, gamma 44,
+# delta 133, epsilon -175, zeta -112, chi -108 (experiment -59, 170, 49, 135, -170, -111, -106), phase 150
+# (C2'-endo), propeller -11.9 (-11.0), H1'(i)-H6/H8(i+1) 3.39 Å, H2''(i)-H6/H8(i+1) 2.21 Å (3.48 +- 0.50,
+# 2.42 +- 0.45); no heavy-atom clash or hydrogen contact of the model check
+_BDNA_BASE_TURN = ((-0.246440, -0.914516, -0.320823), 8.6022)
+_BDNA_BASE_SHIFT = (-0.2648, 0.0143, -0.1452)
+_BDNA_BACKBONE = (("P", 9.380, 92.26, 2.283),
+                  ("OP1", 10.694, 89.07, 2.684),
+                  ("OP2", 9.408, 99.19, 1.330),
+                  ("O5'", 8.523, 84.53, 1.705),
+                  ("C5'", 8.312, 77.01, 2.580),
+                  ("C4'", 7.636, 68.84, 1.861),
+                  ("O4'", 6.197, 69.92, 1.790),
+                  ("C3'", 8.130, 67.83, 0.430),
+                  ("O3'", 8.613, 58.79, 0.243),
+                  ("C2'", 6.948, 71.21, -0.416))
 DNA_BACKBONE_NAMES = tuple(n for n, *_ in _DNA_BACKBONE)
 DNA_BASE_NAMES = {b: tuple(n for n, *_ in atoms) for b, atoms in _DNA_BASES.items()}
-# The phosphate (P, OP1, OP2) of the B-DNA monomer is turned by this many degrees about the line O3'(i-1)-O5'(i), a
-# crankshaft (see _dna_phosphate): O3'-P, P-O5', the angle O3'-P-O5' and the PO2 group stay as published, only
-# C3'-O3'-P, P-O5'-C5' and epsilon, zeta, alpha, beta change.  As published (epsilon 155, zeta -95) OP2 is 2.69 Å
-# from C2' of the previous nucleotide (and 1.91 Å from its H2'', cis to O3'), a heavy-atom clash of the model check.
-# 6 is the smallest whole turn that keeps every heavy-atom contact of the phosphate 0.05 Å outside the clash
-# distance (C2'-OP2 2.88 Å), with C3'-O3'-P 123.2 and P-O5'-C5' 115.9 degrees (published 119.4 / 118.8; Parkinson
-# et al. 1996: 119.7 +- 1.2 and 120.9 +- 1.6, so 2.9 and 3.1 standard deviations).  Clearing H2''-OP2 for the
-# hydrogen check as well (2.24 Å) would take 10, which makes both angles validation outliers (5.1 and 4.4
-# standard deviations, beyond the usual 4); the hydrogen check lists H2''-OP2 (2.11 Å) with the fiber model's
-# other hydrogen contacts instead
-DNA_PHOSPHATE_TURN = 6.0
 # hydrogens of a 2'-deoxynucleotide: the C2' methylene instead of H2' / O2' / HO2' (H2'' is the hydrogen cis to O3'
 # and to H1', about 2.3 Å from H1' in every pucker, H2' the one trans to O3': a positive volume C2'(C1', C3', H2')
 # in a D sugar, the pro-S hydrogen.  So IUPAC and NMR practice, Amber's DNA libraries (DNA.OL15, OL21, OL24) and
@@ -254,14 +267,13 @@ _DNA_H_RULES = {
     "T": (("H3", "N3", "nh", ("C2", "C4")), ("H71", "C7", "ch3", ("C5", "C4")), ("H72", "C7", "ch3", ("C5", "C4")),
           ("H73", "C7", "ch3", ("C5", "C4")), ("H6", "C6", "sp2", ("C5", "N1"))),
 }
-# G-T wobble on the B-DNA template: the least squares of WOBBLE_TURN (G O6-T N3 and G N1-T O2 to 2.85 Å, in-plane
-# turns about C1').  On its own it gives G -13.5, T 11.5 (2.82 / 3.06 Å), which turns the T onto its own sugar
-# (chi -98: C6-O5' 2.60 Å) and onto C2' of its 5' neighbour (C7 2.67 Å), clashes of a model check.  So the fit
-# also keeps the heavy atoms of both bases 0.05 Å outside the model check's clash distance (van der Waals contact
-# - 0.4 Å) from their own sugar-phosphate, the neighbours on both strands and the partner backbone, phosphates as
-# built (DNA_PHOSPHATE_TURN; the A-form's WOBBLE_TURN is fitted the same way): G O6-T N3 2.73 Å, G N1-T O2
-# 3.14 Å, at most 0.29 Å off
-DNA_WOBBLE_TURN = {"G": -10.1, "T": 3.5}
+# G-T wobble on the B-DNA unit: the least squares of WOBBLE_TURN (G O6-T N3 and G N1-T O2 to 2.85 Å, in-plane
+# turns about C1'), the heavy atoms of both bases 0.05 Å outside the model check's clash distance (van der Waals
+# contact - 0.4 Å) from their own sugar-phosphate, the neighbours on both strands and the partner backbone (the
+# A-form's WOBBLE_TURN is fitted the same way): G O6-T N3 2.84 Å, G N1-T O2 2.92 Å, every contact 0.18 Å or more
+# outside.  On the crystal-derived unit (chi -105) the contacts do not bind; on the Arnott fiber of 0.1.6 (chi -98)
+# the plain fit turned the T onto its own sugar, and the kept-clear turns were G -10.1, T 3.5 (2.73 / 3.14 Å)
+DNA_WOBBLE_TURN = {"G": -14.4, "T": 11.6}
 DNA_COMPLEMENT = {"A": "T", "T": "A", "G": "C", "C": "G"}
 DNA_WATSON_CRICK_PAIRS = frozenset({"AT", "TA", "GC", "CG"})
 DNA_WOBBLE_PAIRS = frozenset({"GT", "TG"})
@@ -332,25 +344,15 @@ def _hydrogens(heavy: Dict[str, np.ndarray], base: str, na: str = "rna") -> Dict
 
 
 @lru_cache(maxsize=None)
-def _dna_phosphate() -> Tuple[Tuple[str, Tuple[float, float, float]], ...]:
-    """P, OP1 and OP2 of the B-DNA monomer (helix frame, cached) turned by ``DNA_PHOSPHATE_TURN`` about the line
-    from O3' of the previous nucleotide (the monomer one step back on the screw, where the builder puts it) to
-    O5': both ends of the axis stay where they are, so the bridge bonds, the O3'-P-O5' angle and the PO2 group
-    keep the published geometry and a 5'-phosphate's OP3 still points at the previous O3'.  The table itself
-    stays as published; a positive turn moves OP2 away from the previous C2'."""
-    xyz = {n: _cartesian(r, p, z) for n, r, p, z in _DNA_BACKBONE}
-    o3 = _screw(xyz["O3'"], -1, DNA_TWIST, DNA_RISE)
-    turn = _turn_matrix(xyz["O5'"] - o3, DNA_PHOSPHATE_TURN)
-    return tuple((n, tuple((xyz[n] - o3) @ turn.T + o3)) for n in ("P", "OP1", "OP2"))
-
-
-@lru_cache(maxsize=None)
 def _template(base: str, na: str = "rna") -> Tuple[Tuple[str, Tuple[float, float, float]], ...]:
     """The monomer of ``base`` in the helix frame: heavy atoms, then hydrogens (cached, read-only); RNA the
-    Watson-Crick A-RNA unit (``_WC_BACKBONE``), DNA with the turned phosphate of :func:`_dna_phosphate`."""
+    Watson-Crick A-RNA unit (``_WC_BACKBONE``), DNA the B-DNA unit (``_BDNA_BACKBONE``), each with the Arnott base
+    (and C1') moved onto it."""
     if na == "dna":
-        heavy = {n: _cartesian(r, p, z) for n, r, p, z in _DNA_BACKBONE + _DNA_BASES[base]}
-        heavy.update((n, np.array(x)) for n, x in _dna_phosphate())
+        turn, shift = _turn_matrix(np.array(_BDNA_BASE_TURN[0]), _BDNA_BASE_TURN[1]), np.array(_BDNA_BASE_SHIFT)
+        arnott = {n: _cartesian(r, p, z) @ turn.T + shift for n, r, p, z in _DNA_BACKBONE[-1:] + _DNA_BASES[base]}
+        backbone = {n: _cartesian(r, p, z) for n, r, p, z in _BDNA_BACKBONE}
+        heavy = {n: backbone[n] if n in backbone else arnott[n] for n in DNA_BACKBONE_NAMES + DNA_BASE_NAMES[base]}
     else:  # the crystal-derived backbone and the Arnott base (with C1') moved onto it
         turn, shift = _turn_matrix(np.array(_WC_BASE_TURN[0]), _WC_BASE_TURN[1]), np.array(_WC_BASE_SHIFT)
         arnott = {n: _cartesian(r, p, z) @ turn.T + shift for n, r, p, z in _BACKBONE[-1:] + _BASES[base]}
@@ -362,7 +364,7 @@ def _template(base: str, na: str = "rna") -> Tuple[Tuple[str, Tuple[float, float
 
 def template(base: str, hydrogens: bool = True, na: str = "rna") -> Dict[str, np.ndarray]:
     """Atom name -> coordinates of the A-form monomer (helix frame, D sugar, strand 1, level 0); ``na``
-    'dna': of the B-DNA monomer (bases A, C, G, T; the phosphate turned by ``DNA_PHOSPHATE_TURN``)."""
+    'dna': of the B-DNA unit (bases A, C, G, T)."""
     base = base.upper()
     if check_na(na) == "dna":
         if base not in _DNA_BASES:
@@ -536,6 +538,27 @@ def parse_sequence(text: str, what: str = "sequence", na: str = "rna") -> Tuple[
     return seq, notes
 
 
+def _hand_marks(sequence: str, partner: Optional[str]):
+    """The hand marks of strand 1 and of an explicit partner strand (None for 'auto' / 'none'):
+    :func:`mdatk.handswap.parse_marks`."""
+    from . import handswap
+
+    marks1 = handswap.parse_marks(sequence)
+    mode = "auto" if partner is None else partner.strip()
+    marks2 = handswap.parse_marks(mode, "partner") if mode and mode.lower() not in ("auto", "none") else None
+    return marks1, marks2
+
+
+def marked_hands(sequence: str, partner: Optional[str] = "auto") -> set:
+    """The hands named by the marks of ``sequence`` and an explicit ``partner`` ({'L'} for ``GCG(L)TGCG``; empty
+    for plain sequences and for marks that do not parse, which the build reports)."""
+    try:
+        marks1, marks2 = _hand_marks(sequence, partner)
+    except BuildError:
+        return set()
+    return set(marks1.positions.values()) | (set(marks2.positions.values()) if marks2 is not None else set())
+
+
 def complement(seq: str, na: str = "rna") -> str:
     """Watson-Crick complement, 5'->3' (reverse complement); ``na`` 'dna': the DNA complement."""
     table = DNA_COMPLEMENT if check_na(na) == "dna" else COMPLEMENT
@@ -588,11 +611,16 @@ def auto_partner(seq: str, pairing: str = "wc", na: str = "rna") -> str:
 def resolve_partner(sequence: str, partner: str = "auto", pairing: str = "wc", na: str = "rna"
                     ) -> Tuple[str, Optional[str], List[str]]:
     """(sequence, partner sequence 5'->3' or None, notes) for ``partner`` 'auto', 'none' or a sequence;
-    ``na`` 'dna': DNA sequences (pairing wc only)."""
+    ``na`` 'dna': DNA sequences (pairing wc only).  Hand marks (``GCG(L)TGCG``, :mod:`mdatk.handswap`) are
+    dropped: the sequences returned are plain."""
     pairing = check_pairing(pairing)
     na = check_na(na)
     if na == "dna" and pairing != "wc":
         raise BuildError(_dna_only(pairing, None))
+    marks1, marks2 = _hand_marks(sequence, partner)
+    sequence = marks1.text
+    if marks2 is not None:
+        partner = marks2.text
     seq, notes = parse_sequence(sequence, na=na)
     mode = "auto" if partner is None else partner.strip()
     if not mode:
@@ -724,10 +752,22 @@ def protonated_cytosines(sequence: str, partner: str = "auto", pairing: str = "w
 
 
 def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", triplex: Optional[str] = None,
-                third: str = "auto", na: str = "rna") -> List[Tuple[str, str]]:
+                third: str = "auto", na: str = "rna", chirality: Optional[str] = None) -> List[Tuple[str, str]]:
     """Sequence-level messages [(level, text)] (levels 'error', 'warning', 'info'); ``na`` 'dna': a B-form
-    DNA helix (Watson-Crick duplex or single strand)."""
+    DNA helix (Watson-Crick duplex or single strand).  Hand marks (``GCG(L)TGCG``, :mod:`mdatk.handswap`) are
+    checked against ``chirality`` when it is given."""
+    from . import handswap
+
+    hand_notes: List[str] = []
     try:
+        marks1, marks2 = _hand_marks(sequence, partner)
+        sequence = marks1.text
+        if marks2 is not None:
+            partner = marks2.text
+        if (marks1.positions or (marks2 is not None and marks2.positions)) and (
+                check_pairing(pairing) != "wc" or check_triplex(triplex)):
+            raise BuildError("nucleotides of the other hand are built in Watson-Crick duplexes and single strands "
+                             "only")
         pairing = check_pairing(pairing)
         motif = check_triplex(triplex)
         dna = check_na(na) == "dna"
@@ -743,9 +783,17 @@ def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", tripl
         refused = _refused(seq, other, third_seq, pairing, motif, "dna" if dna else "rna")
         if refused:
             raise BuildError(refused)
+        hand = (chirality or "D").strip().upper()
+        hand_notes += handswap.check_marks(marks1, hand, len(seq)) if chirality else []
+        if marks2 is not None and chirality:
+            hand_notes += handswap.check_marks(marks2, hand, len(seq), "partner")
+        if not chirality and (marks1.positions or (marks2 is not None and marks2.positions)):
+            hand_notes.append("nucleotide(s) of the other hand marked: the mirrored monomer on the base, its "
+                              "phosphodiesters fitted closed and the backbone around it relaxed (a starting model: "
+                              "minimise before production)")
     except BuildError as exc:
         return [("error", str(exc))]
-    out = [("info", n) for n in notes]
+    out = [("info", n) for n in notes + hand_notes]
     if other is None:
         out.append(("info", f"single strand of {len(seq)} nucleotides in the {'B' if dna else 'A'}-form helix "
                             "geometry"))
@@ -899,16 +947,33 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     ``na`` 'dna': an ideal B-form DNA helix (the Arnott B-DNA monomer; G·T wobbles, U read as T) with the
     same options; pairing wc only, no triplex.  Names DA ... / L: 0DA ... (amber: DA5 ..., L: LDA ...).
     """
+    from . import handswap
+
     pairing = check_pairing(pairing)
     motif = check_triplex(triplex)
     na = check_na(na)
     dna = na == "dna"
     if dna and (pairing != "wc" or motif):
         raise BuildError(_dna_only(pairing, motif))
+    marks1, marks2 = _hand_marks(sequence, partner)
     seq, other, msgs = resolve_partner(sequence, partner, pairing, na=na)
     chirality = (chirality or "D").strip().upper()
     if chirality not in ("D", "L"):
         raise BuildError(f"chirality must be D or L, got {chirality!r}")
+    other_hand = "L" if chirality == "D" else "D"
+    sites = [(0, p) for p in sorted(marks1.positions)]  # (strand, position) of the nucleotides of the other hand
+    if marks2 is not None:
+        sites += [(1, p) for p in sorted(marks2.positions)]
+    if sites:
+        if pairing != "wc" or motif:
+            raise BuildError("nucleotides of the other hand are built in Watson-Crick duplexes and single strands "
+                             "only")
+        msgs += handswap.check_marks(marks1, chirality, len(seq))
+        if marks2 is not None:
+            msgs += handswap.check_marks(marks2, chirality, len(seq), "partner")
+        if phosphate5 and any(p == 0 for _s, p in sites):
+            raise BuildError("a nucleotide of the other hand at a 5' end is built without the 5'-phosphate: turn "
+                             "off the 5'-phosphate (or move the mark)")
     if other is None and pairing != "wc":
         raise BuildError("a single strand has no pairing: choose a partner strand (or pairing wc)")
     if motif and (other is None or pairing != "wc"):
@@ -936,6 +1001,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     # per strand: (chain, first residue number, [(base, atoms)]) 5'->3'
     built: List[Tuple[str, int, List[Tuple[str, List[Tuple[str, np.ndarray]]]]]] = []
     rebuilt = pairing != "wc" or motif is not None
+    swapped: list = []  # the fits of the nucleotides of the other hand (mdatk.handswap)
     plus: List[Tuple[int, int]] = []  # (strand, residue) of the C+ of canonical G·C+ Hoogsteen pairs
     protonated: set = set()  # those written N3-protonated (CH)
     if not rebuilt:
@@ -949,6 +1015,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
             built.append((chain, first, [(b, _strand_residue(b, level, is_partner, five, three, phosphate5,
                                                              hydrogens, wob, na))
                                          for b, level, is_partner, five, three, wob in residues]))
+        swapped = handswap.swap_hands(built, sites, na, hydrogens) if sites else []
     else:
         kind = pairing if pairing != "wc" else "triplex-" + motif
         sequences = [seq, other] + ([third_seq] if motif else [])
@@ -967,7 +1034,7 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
         seg = []
         for k, (b, atoms) in enumerate(residues):
             name = PROTONATED_C if (si, k) in protonated else "D" + b if dna else b  # DNA: named by the scheme
-            res = Residue(name, chain, first + k, chirality=chirality)
+            res = Residue(name, chain, first + k, chirality=other_hand if (si, k) in sites else chirality)
             for name, xyz in atoms:
                 res.atoms.append(Atom("ATOM", name, "", "", _element(name)))
                 coords.append(xyz)
@@ -1008,17 +1075,11 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
     what = f"duplex of {n} base pairs" if other is not None else f"single strand of {n} nucleotides"
     if motif:
         what = f"triplex of {n} base triples"
-    phosphates = dna and (n > 1 or phosphate5)  # the model has B-DNA phosphates (turned: DNA_PHOSPHATE_TURN)
-    if phosphates:
-        c2_op2, c3_o3_p, p_o5_c5 = _dna_link_geometry()
     if dna:
         s.header = [f"REMARK 951 MDATK IDEAL B-FORM DNA ({hand}), {what}",
-                    f"REMARK 951 ARNOTT B-DNA FIBER MONOMER, TWIST {DNA_TWIST:.1f} DEG, RISE {DNA_RISE:.2f} A, "
-                    "HELIX AXIS Z"]
-        if phosphates:
-            s.header.append(f"REMARK 951 PHOSPHATE TURNED {DNA_PHOSPHATE_TURN:g} DEG ABOUT O3'-O5' "
-                            f"(C2'(I)-OP2(I+1) {c2_op2:.2f} A)")
-        s.header.append(f"REMARK 951 STRAND {chain1} {seq}")
+                    f"REMARK 951 CRYSTAL B-DNA MONOMER, TWIST {DNA_TWIST:.1f} DEG, RISE {DNA_RISE:.2f} A, "
+                    "HELIX AXIS Z",
+                    f"REMARK 951 STRAND {chain1} {seq}"]
     elif not rebuilt:
         s.header = [f"REMARK 951 MDATK IDEAL A-FORM RNA ({hand}), {what}",
                     f"REMARK 951 CRYSTAL A-RNA MONOMER, TWIST {TWIST:.2f} DEG, RISE {RISE:.3f} A, "
@@ -1040,10 +1101,6 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
                                  + ("wobble geometry (bases turned in their plane about C1')" if dna else
                                     "wobble geometry (each nucleotide turned as fitted to crystal G·U pairs)")
                                  + "; minimise before production")
-    if phosphates:
-        out_notes.append(f"Phosphates turned {DNA_PHOSPHATE_TURN:g}° about O3'-O5' from the Arnott B-DNA fiber model "
-                         f"to clear C2'(i)-OP2(i+1): {c2_op2:.2f} Å, C3'-O3'-P {c3_o3_p:.1f}°, P-O5'-C5' "
-                         f"{p_o5_c5:.1f}°")
     if motif:
         s.header.append(f"REMARK 951 STRAND {ids[2]} {third_seq} (THIRD STRAND, "
                         f"{'PARALLEL' if motif == 'hoogsteen' else 'ANTIPARALLEL'} TO STRAND {chain1})")
@@ -1065,6 +1122,10 @@ def build_helix(sequence: str, partner: str = "auto", chirality: str = "D", chai
                 pairs.append((segs[0][k], seq[k], segs[t_][j], bases[j]))
         out_notes += _hbond_notes(pairs)
     out_notes += _link_angle_notes(s)
+    for rep in swapped:
+        out_notes.append(rep.note(other_hand))
+        s.header.append(f"REMARK 951 {other_hand}-NUCLEOTIDE {rep.label}: MIRRORED MONOMER ON THE BASE, JUNCTIONS "
+                        f"FITTED; MINIMISE BEFORE PRODUCTION")
     atoms_note = f"{sum(len(r.atoms) for r in s.residues())} atoms" + (
         ", hydrogens included" if hydrogens else ", heavy atoms only")
     if not rebuilt:
@@ -3298,7 +3359,9 @@ def add_commands(sub) -> list:
 
     h = sub.add_parser("helix", help="ideal helix (D or L), single strand or duplex: A-form RNA (also other "
                                      "pairings and triplexes) or B-form DNA")
-    h.add_argument("--seq", "--sequence", dest="seq", required=True, help="strand 1, 5'->3' (e.g. GGCAU)")
+    h.add_argument("--seq", "--sequence", dest="seq", required=True,
+                   help="strand 1, 5'->3' (e.g. GGCAU); (L) before a base puts an L nucleotide in a D helix "
+                   "(GCG(L)TGCG, as DL7), (D) a D one in an L helix")
     h.add_argument("--partner", default="auto", help="auto (Watson-Crick complement), none (single strand) or "
                    "the partner sequence 5'->3' (same length; mismatches / G·U, DNA: G·T allowed)")
     h.add_argument("--na", "--nucleic-acid", dest="na", choices=NUCLEIC_ACIDS, default="rna",

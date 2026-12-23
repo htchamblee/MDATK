@@ -18,6 +18,11 @@ Each arm runs three replicas of the paper's protocol (298 K, 12 Å cutoff, termi
 heating at 1 fs, 10 ns NPT, 1 µs of production at 2 fs with a frame every 40 ps). That is 12 µs in all, of an
 8,300-atom system.
 
+The C arms have one extra stage before the 10 ns NPT: *settle*, 200 ps of NPT as 40 pmemd runs of 5 ps. The
+paper's systems start at 0.74 g/cc, and pmemd.cuda stops when the box shrinks too far within one run ("Periodic box
+dimensions have changed too much"); in one 10 ns run that happened 14 ps in. Each short run starts with a new
+grid for its box. See docs/VALIDATION_DL7.md, *Protocol*.
+
 ## Before the MD: mirror checks
 
 The plan's first steps need no MD:
@@ -110,7 +115,88 @@ On the paper's starting structures (one frame each, OL21 / OL24):
    - per restraint, r_eff and the 5–95 % range;
    - the non-NOEs that stay silent;
    - every residue's S-type fraction and χ against Table 3;
-   - t4 N3–A11 N1. For comparison with the paper's 1 µs it reads every frame; `--start`
-   and `--step` in its arguments leave out the beginning or thin the frames.
+   - t4 N3–A11 N1;
+   - t4's and A11's H2′ / H2″ named the other way (`dl7_h2_swap.csv`; see below);
+   - the 200 ms intensities against a full relaxation matrix (`dl7_intensities.csv`; see below);
+   - the junction states (`dl7_junction.csv` too; see below).
+
+   For comparison with the paper's 1 µs it reads every frame; `--start` and `--step` in its arguments leave out
+   the beginning or thin the frames. The junction analysis needs scipy and takes a few minutes for four arms of
+   75,000 frames; `--no-junction` leaves it out.
+
+### Junction states
+
+The NOE scores of the first runs barely tell the arms apart (docs/VALIDATION_DL7.md, *Junction states*), and every arm misses the same
+non-NOEs across the G3–t4 and t4–G5 steps. Blommers et al. found the ³¹P resonances of P4 and P5, the
+phosphates on either side of t4, and of one partner-strand phosphate about 1 ppm downfield, and read it as one of
+α / ζ trans there, where every other phosphate has gauche(−). That may be a junction state that parameters fitted to
+homochiral DNA, mirrored or not, do not hold. For every arm the report gives:
+
+- per phosphate, the rotamers of ζ and α, how often either (and both) is trans, ε and γ;
+- every restraint across a phosphate, split by that phosphate's state: do the frames in the NMR's state meet the
+  non-NOEs the arm misses?
+- a maximum-entropy reweighting of the frames to the restraints (all 64, and the 42 with t4) at increasing
+  strength (`--maxent-limits`, default 0.1 0.3 1 3 10): the effective sample left, the observed-NOE fit, the
+  restraints still outside and the trans populations at the flagged phosphates. At the strongest reweighting to
+  t4's restraints that keeps 10 % of the frames, the free-energy change each phosphate's trans state would need
+  (kcal/mol, 298 K; negative: that state must be lower).
+
+A state the runs never visit cannot be reweighted into them: "never visited" at P4 or P5 means every parameter set
+here puts the NMR's junction state too high, and short runs restrained to it (or umbrella sampling along α / ζ)
+are the next step.
+
+### Intensities and the H2′ / H2″ assignments
+
+In every arm most of the observed NOEs' misses are on the lower bounds. In the first runs about 35 % of (restraint,
+frame) values fell below them and 7–10 % above the upper bounds. The bounds are Blommers et al.'s NOEFIT distances
+−10 % / +25 %, so "within" partly measures how they were made. Table 4 also lists every NOE's intensity in the 200 ms
+NOESY (500 MHz, 25 °C, D₂O, scaled with the cytidine H5–H6 cross peaks), and the report scores those directly:
+
+- the full relaxation matrix of every non-exchangeable proton, from the r⁻⁶ of each pair averaged over the frames
+  (spin diffusion included; rigid isotropic tumbling; no leakage term);
+- one fitted scale, because Table 4's own scale is not absolute (the computed intensities run 1.4–5× higher);
+- at the correlation times of `--tau-c` (default 1.5, 2.5 and 3.5 ns; Blommers et al. used 1.5 ns, from
+  Stokes–Einstein);
+- R6 = Σ|I_obs^1/6 − (s·I_calc)^1/6| / Σ I_obs^1/6, the sixth-root R of CORMA / MARDIGRAS, which weighs errors like
+  distances (0: a perfect fit), with the linear R and the correlation of the logarithms;
+- per NOE at the first correlation time, and the non-NOEs computed at 500 ms on the same scale against Table 4's
+  weakest NOE (`--detection`, 0.001).
+
+Lower R6 is better; the absolute value belongs to the model of motion. Single structures hardly separate (τc 1.5 ns):
+the paper's minimised OL21 and OL24 models 0.177 and 0.181, its CHARMM36 model 0.190, MDATK's builder model 0.187
+(0.158 on the fiber B-DNA of 0.1.6). The measure is made for ensembles, where the short excursions of a flexible
+duplex count: the first runs' arms reach 0.134–0.149, and they differ at t4's NOEs (docs/VALIDATION_DL7.md,
+*Results of the first runs*).
+
+Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.csv`, and the intensity columns
+"A11 swapped"):
+
+- **t4**: Blommers et al. assign it by its coupling sum, and the analysis names by position (H2″ cis to O3′).
+- **A11**: Table 3 has no coupling sums for it, so its H2′ / H2″ were not told apart by couplings. Its intensities to
+  C12 also run opposite to B-DNA's: A11H2′–C12H6 is 0.014 and A11H2″–C12H6 0.001, where B-DNA puts H2″ nearer.
+  Swapped, R6 improves in every single structure tried (mini-OL21 0.177 → 0.168, mini-OL24 0.181 → 0.171,
+  CHARMM36 0.190 → 0.168, builder model 0.187 → 0.172).
+  On the bounds the swap trades within-fraction for RMS: neither naming puts A11's H2′ and H2″ as far from C12 as
+  the lower bounds ask.
+
+Both are assignment questions: the report gives the swapped scores beside the scores as named, never instead.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).
+
+## Follow-up runs
+
+`dl7_followup.mdatk.toml` (written by `make_followup_plan.py`, `--check` to plan it) holds six independent arms,
+1.8 µs in all, each asking one question about the junction state the first runs under-populate
+(docs/VALIDATION_DL7.md, *Follow-up runs*):
+
+- **S21, S24**: MDATK's builder model, which starts in the NMR's junction state; does OL21 / OL24 hold it?
+  (3 × 50 ns, 1 ns NPT equilibration so that a fast decay shows.)
+- **N21**: S21 in the NMR's buffer, 285 mM Na⁺ instead of 150 mM.
+- **J21, J24**: arms A / B with one torsion term k(1 + cos ζ) on ζ of t4 only (k 0.45 / 0.49 kcal/mol, from the
+  first runs' reweighting at P5), added by ParmEd in the Amber build; 3 × 200 ns, tested on what it was not
+  fitted to.
+- **R21**: arm A held to the 23 observed NOEs as upper-bound restraints (`noe_restraints.py`, merged with the
+  terminal-pair restraints into one DISANG file); 3 × 50 ns.
+
+Its analysis step runs `dl7_analysis.py --blocks 10` over all six arms (`dl7_followup.txt` and the CSV tables).
+Disable the arms you don't need before writing the scripts.

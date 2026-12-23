@@ -67,8 +67,10 @@ def test_the_builder_cites_the_crystal_structures_of_its_geometry():
     assert C.helix_resources("rna", "hoogsteen") == ["arnott-arna", "pdb-4jrd", "rna-triplex-crystal"]
     assert C.helix_resources("rna", "wc", "hoogsteen") == ["arnott-arna", "pdb-4jrd", "rna-triplex-crystal"]
     assert C.helix_resources("rna", "hh") == ["arnott-arna", "pdb-4jrd"]
-    assert C.helix_resources("dna") == ["arnott-bdna"] and C.helix_resources("dna", "wc", "none") == ["arnott-bdna"]
-    assert C.chimera_resources(["dna", "rna", "dna"]) == ["arnott-bdna", "arnott-arna", "arna-crystal"]
+    # the crystal-derived B-DNA unit (41 entries): the PDB itself
+    assert C.helix_resources("dna") == C.helix_resources("dna", "wc", "none") == ["arnott-bdna", "bdna-crystal"]
+    assert C.chimera_resources(["dna", "rna", "dna"]) == ["arnott-bdna", "bdna-crystal", "arnott-arna",
+                                                          "arna-crystal"]
     pdb = {"arna-crystal": "1QCU 2V7R 2VUQ 3GVN 3NJ6 434D 5AY3 5DA6 6XUR 7QUA 8PFQ 9EN6 9YDI",
            "rna-triplex-crystal": "3P22 4PLX 6SVS 7JNH"}
     for rid, ids in pdb.items():

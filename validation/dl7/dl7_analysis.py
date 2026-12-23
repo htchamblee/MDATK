@@ -13,6 +13,28 @@ glycosidic torsion.
   glycosidic torsion chi (O4'-C1'-N9-C4, O4'-C1'-N1-C2; t4's raw L value) against the NMR range.  The pseudorotation
   phase P (Altona & Sundaralingam) is S-type in 180 +/- 90 deg for a D sugar, 0 +/- 90 for an L one.
 - t4 N3 - A11 N1 (the Watson-Crick hydrogen bond): median and fraction below 3.2 A.
+- H2' / H2'' named the other way, for t4 and for A11: each restraint either way, and every observed NOE and non-NOE
+  pooled with that residue's names swapped.  A11's H2' / H2'' have no coupling sums in Table 3, so Blommers et al.
+  could not tell them apart from couplings, and their intensities to C12 run opposite to B-DNA's (A11H2'-C12H6
+  0.014, A11H2''-C12H6 0.001).  An assignment question, reported beside the scores as named, never instead of them.
+- Intensities.  Table 4 also gives each NOE's intensity in the 200 ms NOESY (500 MHz, 25 C, D2O; scaled with the
+  cytidine H5-H6 cross peaks).  The bounds are those intensities turned into distances (NOEFIT, -10 % / +25 %), and
+  in every arm most misses are on the lower bounds.  The intensities themselves are compared with the full
+  relaxation matrix of every non-exchangeable proton (spin diffusion included; rigid isotropic tumbling, the r^-6 of
+  each pair averaged over the frames), with one fitted scale, at several correlation times (Blommers et al. used
+  1.5 ns): R6 = sum |I_obs^(1/6) - (s I_calc)^(1/6)| / sum I_obs^(1/6), the sixth-root R of CORMA / MARDIGRAS, the
+  linear R, and the correlation of the logarithms; with A11's H2' / H2'' as named and swapped; per NOE at the first
+  correlation time; and the non-NOEs, computed at 500 ms on the same scale, against Table 4's weakest NOE (0.001).
+  No leakage term, and internal motion is taken as fast against tumbling: lower R6 is better, but the absolute value
+  is a model's.
+- Junction states.  Blommers et al. found the 31P resonances of P4 and P5 (the phosphates on either side of t4) and of
+  one partner-strand phosphate about 1 ppm downfield, and read it as one of alpha / zeta trans there instead of the
+  gauche(-) of every other phosphate.  Per phosphate: the rotamers of zeta and alpha (gauche(-), gauche(+), trans) and
+  how often either is trans; the restraints across each phosphate split by that state; t4's H2' / H2'' restraints
+  with the two protons named the other way (a check of that assignment); and a maximum-entropy reweighting of the
+  frames to the restraints (all of them, and t4's only) at increasing strength, with the effective sample it leaves,
+  the trans populations it implies and, at the strongest reweighting keeping 10 % of the frames, the free-energy
+  change each phosphate's trans state would need.  A state the runs never visit cannot be reweighted into them.
 
 A side naming several protons (the t4 methyl) uses the r^-6 mean of its proton pairs in each frame (--group sum: their
 sum).  H2' / H2'' are named by position by default, the same in every arm: H2'' is the C2' hydrogen cis to O3'
@@ -25,9 +47,12 @@ Every arm is reported pooled over its replicas and per replica (mean +/- standar
 
 Usage: python3 dl7_analysis.py --arm NAME TOPOLOGY TRAJECTORIES [--arm ...] [--noe CSV] [--residues CSV]
        [--start N] [--step N] [--group mean|sum] [--h2-names geometry|topology] [-o REPORT] [--table CSV]
+       [--junction-table CSV] [--maxent-limits L ...] [--no-junction] [--tau-c NS ...] [--detection I]
+       [--intensity-table CSV] [--h2-table CSV] [--no-intensities] [--blocks N] [--blocks-table CSV]
 TRAJECTORIES: commas or new lines (a custom script step's $MDATK_IN_ variable); one folder is one replica, its files
 joined in the order given (the segments of a production run).  Residue numbers are DL7's: G1-G7 on the first strand,
-C8-C14 on the second.  Needs MDAnalysis and numpy.
+C8-C14 on the second.  Needs MDAnalysis and numpy, and scipy for the junction analysis and the intensities
+(--no-junction --no-intensities: without).
 """
 
 import argparse
@@ -40,6 +65,15 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 T4, A11 = 4, 11
+# H2' / H2'' scored both ways: t4 (the L residue) and A11, whose H2' / H2'' have no coupling sums in Table 3 (so no
+# stereospecific assignment from couplings) and whose intensities to C12 run opposite to B-DNA's
+ALT_H2 = (T4, A11)
+H2_SWAP = {"H2'": "H2''", "H2''": "H2'"}
+# protons that exchange with the solvent: deuterated in the D2O NOESY of Table 4's non-exchangeable NOEs
+EXCHANGEABLE = {"H1", "H3", "H21", "H22", "H41", "H42", "H61", "H62", "H5T", "H3T"}
+# Blommers et al.: NOESY at 500 MHz, 25 C, 200 ms (Table 4's intensities, scaled with the cytidine H5-H6 cross
+# peaks), non-NOEs: no cross peak up to 500 ms; their relaxation matrix used a correlation time of 1.5 ns
+NMR_MHZ, MIX_NOE, MIX_LONGEST, TAU_C_PAPER = 500.0, 0.200, 0.500, 1.5
 PAPER = {  # Bao, Xu & Huang 2026, DL7 with the unflipped force fields
     "observed NOEs": "about 45 % within, RMS 0.6-0.7 A (C36, OL21, OL24)",
     "t4 S-type": "C36 99.51, OL21 99.92, OL24 100.00 %", "C12 S-type": "C36 64.47, OL21 95.96, OL24 82.11 %",
@@ -76,7 +110,8 @@ def read_noe(path):
         seen.add(key)
         out.append(dict(pair=r["pair"], res1=int(r["res1"]), atoms1=r["atoms1"].split(), res2=int(r["res2"]),
                         atoms2=r["atoms2"].split(), lower=float(r["lower"]),
-                        upper=float(r["upper"]) if r.get("upper") else math.inf, kind=r.get("kind", "noe")))
+                        upper=float(r["upper"]) if r.get("upper") else math.inf, kind=r.get("kind", "noe"),
+                        intensity=float(r["noe"]) if r.get("noe") else None))
     return out
 
 
@@ -87,6 +122,16 @@ def read_residues(path):
             for r in read_csv(path)]
 
 
+def swap_h2(res, name, which):
+    """``name`` of residue ``res`` with H2' / H2'' exchanged when ``res`` is ``which``."""
+    return H2_SWAP.get(name, name) if res == which else name
+
+
+def names_h2(n, which):
+    """Whether restraint ``n`` names an H2' or H2'' of residue ``which``."""
+    return any(n[f"res{side}"] == which and set(n[f"atoms{side}"]) & set(H2_SWAP) for side in (1, 2))
+
+
 # ------------------------------------------------------------------------------------------------ geometry
 def dihedral(p0, p1, p2, p3):
     b0, b1, b2 = p0 - p1, p2 - p1, p3 - p2
@@ -94,6 +139,17 @@ def dihedral(p0, p1, p2, p3):
     v = b0 - np.sum(b0 * b1n, axis=-1, keepdims=True) * b1n
     w = b2 - np.sum(b2 * b1n, axis=-1, keepdims=True) * b1n
     return np.degrees(np.arctan2(np.sum(np.cross(b1n, v) * w, axis=-1), np.sum(v * w, axis=-1)))
+
+
+def step_torsions(res):
+    """The backbone torsions around the phosphate between residue ``res`` and the next one, as (residue, atom)
+    quadruples: epsilon and zeta of ``res``, alpha, beta and gamma of the next residue."""
+    a, b = res, res + 1
+    return {"epsilon": ((a, "C4'"), (a, "C3'"), (a, "O3'"), (b, "P")),
+            "zeta": ((a, "C3'"), (a, "O3'"), (b, "P"), (b, "O5'")),
+            "alpha": ((a, "O3'"), (b, "P"), (b, "O5'"), (b, "C5'")),
+            "beta": ((b, "P"), (b, "O5'"), (b, "C5'"), (b, "C4'")),
+            "gamma": ((b, "O5'"), (b, "C5'"), (b, "C4'"), (b, "C3'"))}
 
 
 def phase(rings):
@@ -106,7 +162,8 @@ def phase(rings):
 class Replica:
     """The per-frame quantities of one replica."""
 
-    def __init__(self, top, files, noe, residues, start=0, step=1, group="mean", h2="geometry"):
+    def __init__(self, top, files, noe, residues, start=0, step=1, group="mean", h2="geometry", relax=True,
+                 blocks=1):
         import MDAnalysis as mda
 
         u = mda.Universe(top, list(files) if len(files) > 1 else files[0])
@@ -134,6 +191,17 @@ class Replica:
             return need.setdefault((resid, name), len(need))
 
         pair_idx = [[(idx(n["res1"], a), idx(n["res2"], b)) for a in n["atoms1"] for b in n["atoms2"]] for n in noe]
+        # the same restraints with t4's, or A11's, H2' / H2'' named the other way (a check of those assignments)
+        alt_idx = {res: {k: [(idx(n["res1"], swap_h2(n["res1"], a, res)), idx(n["res2"], swap_h2(n["res2"], b, res)))
+                             for a in n["atoms1"] for b in n["atoms2"]]
+                         for k, n in enumerate(noe) if names_h2(n, res)}
+                   for res in ALT_H2}
+        # the backbone torsions around every phosphate between consecutive residues of a strand
+        tors_idx = {}
+        for res in sorted(r["res"] for r in residues):
+            if all(len(u.select_atoms(f"resid {rr} and name {a}")) == 1
+                   for rr, a in ((res, "O3'"), (res + 1, "P"), (res + 1, "O5'"), (res + 1, "C5'"))):
+                tors_idx[res] = {t: [idx(rr, a) for rr, a in atoms] for t, atoms in step_torsions(res).items()}
         ring = ("C4'", "O4'", "C1'", "C2'", "C3'")
         sugar, chi, hand_atoms = {}, {}, {}
         for r in residues:
@@ -146,9 +214,42 @@ class Replica:
         order = sorted(need, key=need.get)
         atoms = sum((u.select_atoms(f"resid {r} and name {a}") for r, a in order[1:]),
                     u.select_atoms(f"resid {order[0][0]} and name {order[0][1]}"))
-        xyz = np.array([atoms.positions.copy() for _ts in u.trajectory[start::step]])
+        # every non-exchangeable proton, for the relaxation matrix: <r^-6> of each pair over the frames
+        # DL7's own residues only: a solvated topology's water hydrogens (TIP3P H1 / H2) would make millions of pairs
+        dl7 = " ".join(str(r["res"]) for r in residues)
+        protons = u.select_atoms(f"resid {dl7} and name H*") if relax else None
+        if protons is not None:
+            protons = protons[[a.name not in EXCHANGEABLE and not a.name.startswith("HO") for a in protons]]
+            self.rm_keys = [(int(a.resid), rename.get((int(a.resid), a.name), a.name)) for a in protons]
+            iu = np.triu_indices(len(protons), 1)
+        n_total = len(u.trajectory[start::step])
+        nb = max(1, min(blocks, n_total))
+        acc = np.zeros((nb, len(iu[0]))) if protons is not None else None  # per block: the sum of r^-6
+        frames = []
+        report = max(1, n_total // 10)
+        print(f"{self.name}: reading {n_total} frames" + (f" ({len(protons)} protons)" if protons is not None else ""),
+              file=sys.stderr, flush=True)
+        for f, _ts in enumerate(u.trajectory[start::step]):
+            if f and f % report == 0:
+                print(f"   {self.name}: {f} / {n_total} frames", file=sys.stderr, flush=True)
+            frames.append(atoms.positions.copy())
+            if protons is not None:
+                x = protons.positions
+                acc[f * nb // n_total] += np.linalg.norm(x[iu[0]] - x[iu[1]], axis=1) ** -6
+        xyz = np.array(frames)
         if not len(xyz):
             raise SystemExit(f"ERROR: {self.name}: no frame from frame {start}")
+        self.rm_s, self.rm_keys, self.rm_blocks = None, getattr(self, "rm_keys", None), []
+        self.block_of = (np.arange(len(xyz)) * nb // len(xyz)) if len(xyz) else np.zeros(0, int)
+        if protons is not None:
+            def square(v):
+                m = np.zeros((len(protons), len(protons)))
+                m[iu] = v
+                return m + m.T
+
+            counts = np.bincount(self.block_of, minlength=nb)
+            self.rm_s = square(acc.sum(axis=0) / len(xyz))
+            self.rm_blocks = [square(acc[b] / counts[b]) for b in range(nb)]
         self.frames = len(xyz)
         self.noe = []  # per restraint: per-frame distance
         for pairs in pair_idx:
@@ -166,6 +267,13 @@ class Replica:
             south = (p >= 90.0) & (p < 270.0)
             self.south[res] = south if self.hand[res] == "D" else ~south  # S-type of an L sugar: P shifted by 180
         self.hbond = np.linalg.norm(xyz[:, hb[0]] - xyz[:, hb[1]], axis=1)
+        self.noe_alt = {res: {} for res in alt_idx}  # residue -> restraint -> per-frame distance
+        for res, table in alt_idx.items():
+            for k, pairs in table.items():
+                inv6 = np.array([np.linalg.norm(xyz[:, i] - xyz[:, j], axis=1) ** -6 for i, j in pairs])
+                self.noe_alt[res][k] = (inv6.sum(axis=0) if group == "sum" else inv6.mean(axis=0)) ** (-1.0 / 6.0)
+        self.torsions = {res: {t: dihedral(*(xyz[:, i] for i in v)) for t, v in tors.items()}
+                         for res, tors in tors_idx.items()}
 
 
 # ------------------------------------------------------------------------------------------------ measures
@@ -209,6 +317,401 @@ def in_range(values, lo, hi):
     return 100.0 * float(np.mean((values >= lo) & (values <= hi)))
 
 
+def h2_report(name, reps, noe):
+    """t4's and A11's H2' / H2'' named the other way: each restraint either way, and the observed NOEs and
+    non-NOEs pooled with that residue's names swapped."""
+    lines, rows = [], []
+    for res in ALT_H2:
+        alt = reps[0].noe_alt.get(res) or {}
+        if not alt:
+            continue
+        label = "t4" if res == T4 else "A11"
+        lines.append(f"   {label} H2' / H2'' named the other way: {'restraint':16s} {'r_eff as named':>14s} "
+                     f"{'within':>7s} {'swapped':>8s} {'within':>7s}")
+        for k in sorted(alt):
+            n = noe[k]
+            a = noe_stats(np.concatenate([rep.noe[k] for rep in reps]), n["lower"], n["upper"])
+            b = noe_stats(np.concatenate([rep.noe_alt[res][k] for rep in reps]), n["lower"], n["upper"])
+            lines.append(f"      {n['pair']:16s} ({n['kind']:7s}) {a['r_eff']:14.2f} {a['within']:6.1f}% "
+                         f"{b['r_eff']:8.2f} {b['within']:6.1f}%")
+        swapped = [_SwappedReplica(rep, res) for rep in reps]
+        for kind in ("noe", "non-noe"):
+            sat0, rms0 = pooled(reps, noe, kind)
+            sat1, rms1 = pooled(swapped, noe, kind)
+            what = "observed NOEs" if kind == "noe" else "non-NOEs"
+            lines.append(f"      {what} with {label}'s swapped: {sat1:.1f} % within (as named {sat0:.1f} %), "
+                         f"RMS outside {rms1:.2f} A (as named {rms0:.2f} A)")
+            rows.append(dict(arm=name, item=f"{what}, {label} H2'/H2'' swapped", as_named=round(sat0, 2),
+                             swapped=round(sat1, 2), rms_as_named=round(rms0, 3), rms_swapped=round(rms1, 3)))
+    return lines, rows
+
+
+class _SwappedReplica:
+    """A replica's restraint distances with one residue's H2' / H2'' names exchanged."""
+
+    def __init__(self, rep, res):
+        self.noe = [rep.noe_alt[res].get(k, d) for k, d in enumerate(rep.noe)]
+
+
+# ------------------------------------------------------------------------------------------------ relaxation matrix
+def noesy(s, tau_c, tau_m, mhz=NMR_MHZ):
+    """NOESY intensities (fractions of each proton's equilibrium magnetisation) at mixing time ``tau_m`` (s) of the
+    protons whose mean r^-6 (Å^-6) matrix is ``s``: the full relaxation matrix (spin diffusion included) of rigid
+    isotropic tumbling with correlation time ``tau_c`` (s), the r^-6 averaged over the frames (internal motion fast
+    against tumbling).  No leakage term: the protons' own relaxation by other nuclei is left out."""
+    from scipy.linalg import expm
+
+    gamma, hbar, mu = 2.6752e8, 1.0546e-34, 1e-7
+    w = 2.0 * math.pi * mhz * 1e6
+    q = 0.1 * mu ** 2 * gamma ** 4 * hbar ** 2 * s * 1e60  # Å^-6 -> m^-6
+    j0, j1, j2 = tau_c, 1.5 * tau_c / (1 + (w * tau_c) ** 2), 6.0 * tau_c / (1 + 4 * (w * tau_c) ** 2)
+    r = q * (j2 - j0)
+    np.fill_diagonal(r, (q * (j0 + 2 * j1 + j2)).sum(axis=1))
+    return expm(-r * tau_m)
+
+
+def intensity_rows(noe):
+    """The observed NOEs of Table 4 between non-exchangeable protons, with their intensities (Table 4's 'NOE')."""
+    return [(k, n) for k, n in enumerate(noe) if n["kind"] == "noe" and n.get("intensity") is not None
+            and not set(n["atoms1"] + n["atoms2"]) & EXCHANGEABLE]
+
+
+def calc_intensity(a, index, n, swap=None, group="mean"):
+    """Computed cross-peak intensity of restraint ``n``: over its proton pairs, the mean (``group`` 'mean': per proton,
+    as a normalised volume) or the sum ('sum': a methyl's three protons in one peak); None when a proton is missing."""
+    total, count = 0.0, 0
+    for x in n["atoms1"]:
+        for y in n["atoms2"]:
+            i = index.get((n["res1"], swap_h2(n["res1"], x, swap) if swap else x))
+            j = index.get((n["res2"], swap_h2(n["res2"], y, swap) if swap else y))
+            if i is None or j is None:
+                return None
+            total += a[i, j]
+            count += 1
+    return total / count if group == "mean" else total
+
+
+def r_factors(obs, calc):
+    """With one fitted scale s (the geometric mean of observed / computed): (R^(1/6) = sum |I_obs^(1/6) -
+    (s I_calc)^(1/6)| / sum I_obs^(1/6), the sixth-root R of CORMA / MARDIGRAS that weighs errors like distances;
+    the linear R = sum |I_obs - s I_calc| / sum I_obs; s; the correlation of the logarithms; the linear R on Table
+    4's own scale, s = 1)."""
+    obs, calc = np.asarray(obs), np.maximum(np.asarray(calc), 1e-12)
+    scale = float(np.exp(np.mean(np.log(obs) - np.log(calc))))
+    r6 = float(np.sum(np.abs(obs ** (1 / 6) - (scale * calc) ** (1 / 6))) / np.sum(obs ** (1 / 6)))
+    r_lin = float(np.sum(np.abs(obs - scale * calc)) / np.sum(obs))
+    corr = float(np.corrcoef(np.log(obs), np.log(calc))[0, 1]) if len(obs) > 2 else float("nan")
+    return dict(r6=r6, r=r_lin, scale=scale, corr=corr, r_table=float(np.sum(np.abs(obs - calc)) / np.sum(obs)))
+
+
+BLANK = dict(r6="", r6_replicas="", r="", scale="", log_corr="", r_table_scale="", r6_a11_swapped="", r_a11_swapped="",
+             log_corr_a11_swapped="")
+
+
+def intensity_report(name, reps, noe, tau_cs, detection, group="mean"):
+    """Table 4's 200 ms intensities against the full relaxation matrix of the frames' mean r^-6 (pooled, and per
+    replica), for each correlation time, with A11's H2' / H2'' as named and swapped; per restraint at the first
+    correlation time; and the non-NOEs at 500 ms, on the fitted scale, against ``detection``."""
+    if reps[0].rm_s is None:
+        return [], []
+    lines, rows = [], []
+    index = {key: i for i, key in enumerate(reps[0].rm_keys)}
+    pooled_s = sum(rep.rm_s * rep.frames for rep in reps) / sum(rep.frames for rep in reps)
+    items = intensity_rows(noe)
+
+    def score(a, swap=None):
+        pairs = [(n["intensity"], calc_intensity(a, index, n, swap, group)) for _k, n in items]
+        return r_factors(*zip(*[(o, c) for o, c in pairs if c is not None]))
+
+    lines.append(f"   -- intensities: the full relaxation matrix ({NMR_MHZ:.0f} MHz, {1000 * MIX_NOE:.0f} ms, every "
+                 f"non-exchangeable proton, <r^-6> over the frames, spin diffusion included) against Table 4's "
+                 f"{len(items)} NOEs between non-exchangeable protons, with one fitted scale s (Table 4's own scale, "
+                 f"set by the cytidine H5-H6 peaks, is not absolute). R6 = sum |I_obs^(1/6) - (s I_calc)^(1/6)| / "
+                 f"sum I_obs^(1/6) (0: a perfect fit; weighs errors like distances); R: the linear R")
+    lines.append(f"    tau_c  {'R6':>6s} {'per replica':>14s} {'R':>6s} {'s':>5s} {'log corr':>8s}"
+                 f" {'A11 swapped: R6':>16s} {'R':>6s} {'log corr':>8s}")
+    first = None
+    for tau in tau_cs:
+        a = noesy(pooled_s, tau * 1e-9, MIX_NOE)
+        r0, r1 = score(a), score(a, A11)
+        per = [score(noesy(rep.rm_s, tau * 1e-9, MIX_NOE))["r6"] for rep in reps]
+        lines.append(f"   {tau:5.1f} ns {r0['r6']:6.3f} {spread(per, 3):>14s} {r0['r']:6.3f} {r0['scale']:5.2f} "
+                     f"{r0['corr']:8.3f} {r1['r6']:16.3f} {r1['r']:6.3f} {r1['corr']:8.3f}")
+        rows.append(dict(arm=name, tau_c_ns=tau, restraint="(all)", observed="", calculated="",
+                         calculated_a11_swapped="",
+                         r6=round(r0["r6"], 4), r6_replicas=spread(per, 3), r=round(r0["r"], 4),
+                         scale=round(r0["scale"], 4), log_corr=round(r0["corr"], 4),
+                         r_table_scale=round(r0["r_table"], 4), r6_a11_swapped=round(r1["r6"], 4),
+                         r_a11_swapped=round(r1["r"], 4), log_corr_a11_swapped=round(r1["corr"], 4)))
+        if first is None:
+            first = (tau, a, r0["scale"])
+    tau, a, scale = first
+    lines.append(f"   at tau_c {tau:g} ns, s {scale:.2f}: {'restraint':16s} {'observed':>8s} {'s I_calc':>9s} "
+                 f"{'ratio':>6s} {'A11 swapped':>11s}")
+    for _k, n in items:
+        c = calc_intensity(a, index, n, None, group)
+        c2 = calc_intensity(a, index, n, A11, group) if names_h2(n, A11) else None
+        if c is None:
+            continue
+        lines.append(f"      {n['pair']:16s} {n['intensity']:8.3f} {scale * c:9.4f} {scale * c / n['intensity']:6.2f} "
+                     + (f"{scale * c2:11.4f}" if c2 is not None else ""))
+        rows.append(dict(arm=name, tau_c_ns=tau, restraint=n["pair"], observed=n["intensity"],
+                         calculated=round(scale * c, 5),
+                         calculated_a11_swapped=round(scale * c2, 5) if c2 is not None else "",
+                         **dict(BLANK, scale=round(scale, 4))))
+    # the non-NOEs: no cross peak up to 500 ms (on the scale fitted at 200 ms)
+    a500 = noesy(pooled_s, tau * 1e-9, MIX_LONGEST)
+    loud = []
+    nons = [n for n in noe if n["kind"] == "non-noe" and not set(n["atoms1"] + n["atoms2"]) & EXCHANGEABLE]
+    for n in nons:
+        c = calc_intensity(a500, index, n, None, group)
+        if c is not None and scale * c >= detection:
+            loud.append(f"{n['pair']} {scale * c:.4f}")
+    lines.append(f"   non-NOEs at {1000 * MIX_LONGEST:.0f} ms (spin diffusion included, scale s): "
+                 f"{len(nons) - len(loud)} of {len(nons)} below {detection:g} (Table 4's weakest NOE)"
+                 + (f"; above: {', '.join(loud)}" if loud else ""))
+    rows.append(dict(arm=name, tau_c_ns=tau, restraint=f"(non-NOEs below {detection:g} at 500 ms)",
+                     observed=len(nons), calculated=len(nons) - len(loud), calculated_a11_swapped="",
+                     **dict(BLANK, scale=round(scale, 4))))
+    return lines, rows
+
+
+def blocks_report(name, reps, noe, residues, tau_c, group="mean"):
+    """The run in consecutive blocks (each replica cut alike; block b pools block b of every replica): observed NOEs
+    within, non-NOEs silent, alpha or zeta trans at P4, P5 and P6, t4 chi, and R6 of the intensities at ``tau_c``.
+    How a state that the run starts in (a model built in the NMR's junction state) holds or decays."""
+    nb = len(reps[0].rm_blocks) if reps[0].rm_blocks else int(reps[0].block_of.max()) + 1
+    if nb < 2:
+        return [], []
+    names = {r["res"]: r["name"] for r in residues}
+    t4 = next(r for r in residues if r["name"] == "t4")
+    steps = [res for res in (3, 4, 5) if res in reps[0].torsions]
+    index = {key: i for i, key in enumerate(reps[0].rm_keys)} if reps[0].rm_keys else {}
+    items = intensity_rows(noe)
+    lines = [f"   -- the run in {nb} blocks (block b: block b of every replica; P4 = {names[3]}-{names[4]}, "
+             f"P5 = {names[4]}-{names[5]}, P6 = {names[5]}-{names[6]}: alpha or zeta trans)",
+             f"   {'block':>5s} {'NOE within':>10s} {'non-NOEs':>8s} "
+             + " ".join(f"{'P' + str(res + 1):>6s}" for res in steps)
+             + f" {'t4 chi':>7s} {'in NMR':>7s}" + (f" {'R6':>6s}" if index else "")]
+    rows = []
+    for b in range(nb):
+        sel = [rep.block_of == b for rep in reps]
+        part = [_Block(rep, m) for rep, m in zip(reps, sel)]
+        sat, _rms = pooled(part, noe, "noe")
+        quiet, of = silent(part, noe)
+        trans = [100.0 * float(np.mean(np.concatenate([junction_state({t: v[m] for t, v in rep.torsions[res].items()})
+                                                       for rep, m in zip(reps, sel)]))) for res in steps]
+        chi = np.concatenate([rep.chi[T4][m] for rep, m in zip(reps, sel)])
+        chi_in = in_range(chi, *t4["chi"]) if t4["chi"] else float("nan")
+        r6 = None
+        if index:
+            frames = [int(m.sum()) for m in sel]
+            s_b = sum(rep.rm_blocks[b] * f for rep, f in zip(reps, frames)) / max(sum(frames), 1)
+            a = noesy(s_b, tau_c * 1e-9, MIX_NOE)
+            pairs = [(n["intensity"], calc_intensity(a, index, n, None, group)) for _k, n in items]
+            r6 = r_factors(*zip(*[(o, c) for o, c in pairs if c is not None]))["r6"]
+        lines.append(f"   {b + 1:5d} {sat:9.1f}% {quiet:4d}/{of:<3d} " + " ".join(f"{t:5.1f}%" for t in trans)
+                     + f" {circ_mean(chi):6.1f}d {chi_in:6.1f}%" + (f" {r6:6.3f}" if r6 is not None else ""))
+        rows.append(dict(arm=name, block=b + 1, noe_within=round(sat, 2), non_noes_silent=quiet, non_noes=of,
+                         **{f"P{res + 1}_trans": round(t, 2) for res, t in zip(steps, trans)},
+                         t4_chi=round(circ_mean(chi), 2), t4_chi_in_nmr=round(chi_in, 2),
+                         r6=round(r6, 4) if r6 is not None else ""))
+    return lines, rows
+
+
+class _Block:
+    """The restraint distances of one block of a replica's frames."""
+
+    def __init__(self, rep, mask):
+        self.noe = [d[mask] for d in rep.noe]
+
+
+# ------------------------------------------------------------------------------------------------ junction
+KT = 0.0019872 * 298.0  # kcal/mol at the runs' 298 K
+# The phosphates Blommers et al. found about 1 ppm downfield (one of alpha / zeta trans instead of gauche(-)):
+# P4 and P5, around the L residue, and one on the partner strand, which the text names once as C10-A11 and once
+# as C12-G13 (both flagged).  Key: the residue before the phosphate.
+NMR_TRANS = {3: "P4: NMR alpha or zeta trans", 4: "P5: NMR alpha or zeta trans",
+             10: "P11: named in the text (C10-A11)", 12: "P13: named in the text (C12-G13)"}
+
+
+def rotamer(phi):
+    """gauche(+) [0, 120), trans (|phi| >= 120), gauche(-) (-120, 0): the raw value (an L residue's own torsions
+    read mirrored: its gauche(-) is the mirror image of a D residue's gauche(+))."""
+    phi = np.asarray(phi)
+    return np.where(np.abs(phi) >= 120.0, "t", np.where(phi >= 0.0, "g+", "g-"))
+
+
+def junction_state(tors):
+    """Per frame: alpha or zeta of the phosphate trans (the state the NMR's 31P shifts indicate at P4 and P5)."""
+    return (np.abs(tors["alpha"]) >= 120.0) | (np.abs(tors["zeta"]) >= 120.0)
+
+
+def maxent(dists, noe, prior=None, limit=10.0):
+    """Maximum-entropy weights of the frames (least change from ``prior``, uniform when None) under which every
+    restraint's r^-6 average lies within its bounds: an observed NOE's <d^-6>^(-1/6) between its bounds, a non-NOE's
+    at least its lower bound.  The dual problem with each Lagrange multiplier in [0, limit]: a restraint that no
+    reweighting can meet stays violated instead of the weights collapsing onto a few frames.  Returns (weights,
+    multipliers); needs scipy."""
+    from scipy.optimize import minimize
+
+    cols, bound = [], []
+    for d, n in zip(dists, noe):
+        s = np.asarray(d, dtype=float) ** -6
+        if n["lower"] > 0:  # <d^-6> <= lower^-6
+            cols.append(s * n["lower"] ** 6)
+            bound.append(1.0)
+        if math.isfinite(n["upper"]):  # <d^-6> >= upper^-6
+            cols.append(-s * n["upper"] ** 6)
+            bound.append(-1.0)
+    h, b = np.array(cols).T, np.array(bound)
+    frames = h.shape[0]
+    logw0 = np.log(prior / prior.sum()) if prior is not None else np.full(frames, -math.log(frames))
+
+    def dual(lam):
+        a = logw0 - h @ lam
+        top = a.max()
+        z = np.exp(a - top)
+        w = z / z.sum()
+        return top + math.log(z.sum()) + lam @ b, b - h.T @ w
+
+    fit = minimize(dual, np.zeros(len(b)), jac=True, method="L-BFGS-B", bounds=[(0.0, limit)] * len(b))
+    a = logw0 - h @ fit.x
+    w = np.exp(a - a.max())
+    return w / w.sum(), fit.x
+
+
+def weighted_stats(dist, w, lower, upper=math.inf):
+    r_eff = float(np.sum(w * dist ** -6) ** (-1 / 6))
+    out = outside(dist, lower, upper)
+    return dict(r_eff=r_eff, within=100.0 * float(np.sum(w * (out == 0.0))))
+
+
+def ess(w):
+    """Kish effective sample size as a fraction of the frames."""
+    return float(1.0 / np.sum(w ** 2) / len(w))
+
+
+MIN_FRAMES = 10  # frames each state needs in the runs before a free-energy change is estimated
+QUOTE_ESS = 0.10  # the free-energy changes are quoted at the strongest reweighting keeping this much of the frames
+
+
+def ddg(p0, p1, frames, effective):
+    """The free-energy change (kcal/mol) that turns a state's population ``p0`` in the runs (``frames`` frames) into
+    ``p1`` after reweighting (``effective`` frames' worth): negative when the state must be lower in free energy.
+    Returns (value or None, text).  Fewer than MIN_FRAMES frames in either state, or fewer effective frames after
+    reweighting: no estimate.  A reweighted
+    population closer to 0 or 1 than one effective frame is a bound (the reweighting emptied the state)."""
+    if frames * p0 < MIN_FRAMES or frames * (1.0 - p0) < MIN_FRAMES:
+        return None, ("never visited" if p0 == 0.0 else "always" if p0 == 1.0 else "too few frames")
+    if effective < MIN_FRAMES:
+        return None, "too few left"  # the reweighting rests on a handful of frames
+    floor = 1.0 / effective
+    bound = ""
+    if p1 < floor:
+        p1, bound = floor, ">"
+    elif p1 > 1.0 - floor:
+        p1, bound = 1.0 - floor, "<"
+    value = -KT * math.log((p1 / (1.0 - p1)) / (p0 / (1.0 - p0)))
+    return value, f"{bound}{value:+.2f}"
+
+
+def junction_report(name, reps, noe, residues, limits):
+    """Lines and table rows of the junction analysis of one arm."""
+    names = {r["res"]: r["name"] for r in residues}
+    steps = sorted(set.intersection(*(set(rep.torsions) for rep in reps)))
+    lines, rows = ["   -- junction states (raw torsions; an L residue's own torsions read mirrored). NMR (31P shifts, "
+                   "Blommers et al.): one of alpha / zeta trans at P4 and P5 and one partner-strand phosphate, both "
+                   "trans being high in energy; gauche(-) at every other phosphate"], []
+    lines.append(f"   {'phosphate':11s} {'zeta g-/g+/t %':>16s} {'alpha g-/g+/t %':>16s} {'both t %':>8s} "
+                 f"{'eps t %':>7s} {'gamma g+/g-/t %':>16s} {'a or z trans %':>15s}  NMR")
+    state = {}
+    for res in steps:
+        tors = {t: np.concatenate([rep.torsions[res][t] for rep in reps]) for t in reps[0].torsions[res]}
+        st = junction_state(tors)
+        state[res] = st
+        per = [100.0 * float(np.mean(junction_state(rep.torsions[res]))) for rep in reps]
+
+        def pct(t, order):
+            c = rotamer(tors[t])
+            return "/".join(f"{100.0 * float(np.mean(c == k)):.0f}" for k in order)
+
+        label = f"{names[res]}-{names[res + 1]}"
+        both = 100.0 * float(np.mean((np.abs(tors["alpha"]) >= 120.0) & (np.abs(tors["zeta"]) >= 120.0)))
+        lines.append(f"   {label:11s} {pct('zeta', ('g-', 'g+', 't')):>16s} {pct('alpha', ('g-', 'g+', 't')):>16s} "
+                     f"{both:8.0f} {100.0 * float(np.mean(rotamer(tors['epsilon']) == 't')):7.0f} "
+                     f"{pct('gamma', ('g+', 'g-', 't')):>16s} {spread(per):>15s}  {NMR_TRANS.get(res, '')}")
+        rows.append(dict(arm=name, item=f"{label} alpha or zeta trans", md=round(float(np.mean(st)) * 100, 3),
+                         replicas=spread(per), reweighted="", ddg_kcal="", note=NMR_TRANS.get(res, "")))
+    # the restraints across a phosphate, split by its state
+    lines.append(f"   {'restraint':16s} {'kind':7s} {'across':>11s} {'trans frames':>12s} "
+                 f"{'r_eff trans':>11s} {'within':>7s} {'r_eff other':>11s} {'within':>7s}")
+    for k, n in enumerate(noe):
+        lo, hi = sorted((n["res1"], n["res2"]))
+        if hi != lo + 1 or lo not in state:
+            continue
+        d = np.concatenate([rep.noe[k] for rep in reps])
+        st = state[lo]
+        cells = []
+        for sel in (st, ~st):
+            if sel.any():
+                s = noe_stats(d[sel], n["lower"], n["upper"])
+                cells.append(f"{s['r_eff']:11.2f} {s['within']:6.1f}%")
+            else:
+                cells.append(f"{'-':>11s} {'-':>7s}")
+        lines.append(f"   {n['pair']:16s} {n['kind']:7s} {names[lo] + '-' + names[hi]:>11s} "
+                     f"{100.0 * float(np.mean(st)):11.1f}% {cells[0]} {cells[1]}")
+    # maximum-entropy reweighting, at increasing strength, to every restraint and to t4's only
+    dists = [np.concatenate([rep.noe[k] for rep in reps]) for k in range(len(noe))]
+    obs = [k for k, n in enumerate(noe) if n["kind"] == "noe"]
+    flagged = [res for res in steps if res in NMR_TRANS]
+    sets = (("all", list(range(len(noe)))), ("t4", [k for k, n in enumerate(noe) if T4 in (n["res1"], n["res2"])]))
+    chosen = {}
+    for set_name, keys in sets:
+        lines.append(f"   maximum-entropy reweighting to {'all ' if set_name == 'all' else ''}{len(keys)} restraints"
+                     f"{' with t4' if set_name == 't4' else ''} (effective sample: frames' worth left; outside: "
+                     f"restraints whose r^-6 mean is still out of bounds)")
+        lines.append(f"   {'limit':>6s} {'eff. sample':>11s} {'NOE within':>10s} {'outside':>8s} "
+                     + " ".join(f"{'trans ' + names[r] + '-' + names[r + 1]:>13s}" for r in flagged))
+        md_cells = " ".join(f"{100.0 * float(np.mean(state[r])):12.1f}%" for r in flagged)
+        md_within = np.mean([noe_stats(dists[k], noe[k]["lower"], noe[k]["upper"])["within"] for k in obs])
+        md_out = sum(not noe[k]["lower"] <= noe_stats(dists[k], noe[k]["lower"])["r_eff"] <= noe[k]["upper"]
+                     for k in keys)
+        lines.append(f"   {'MD':>6s} {100.0:10.1f}% {md_within:9.1f}% {md_out:8d} {md_cells}")
+        for lim in limits:
+            w, _lam = maxent([dists[k] for k in keys], [noe[k] for k in keys], limit=lim)
+            within = np.mean([weighted_stats(dists[k], w, noe[k]["lower"], noe[k]["upper"])["within"] for k in obs])
+            out = sum(not noe[k]["lower"] * 0.995 <= weighted_stats(dists[k], w, noe[k]["lower"])["r_eff"]
+                      <= noe[k]["upper"] * 1.005 for k in keys)
+            cells = " ".join(f"{100.0 * float(np.sum(w * state[r])):12.1f}%" for r in flagged)
+            lines.append(f"   {lim:6g} {100.0 * ess(w):10.1f}% {within:9.1f}% {out:8d} {cells}")
+            if ess(w) >= QUOTE_ESS:
+                chosen[set_name] = (lim, w, keys)
+    # the free-energy changes at the strongest reweighting to t4's restraints that keeps QUOTE_ESS of the frames
+    if "t4" not in chosen:
+        lines.append(f"   no reweighting to t4's restraints keeps {100 * QUOTE_ESS:.0f} % of the frames: the runs do not "
+                     "hold the ensemble the NMR describes (no free-energy estimate)")
+        return lines, rows
+    lim, w, keys = chosen["t4"]
+    per = [maxent([rep.noe[k] for k in keys], [noe[k] for k in keys], limit=lim)[0] for rep in reps]
+    lines.append(f"   at limit {lim:g} (the strongest reweighting to t4's restraints keeping {100 * QUOTE_ESS:.0f} % "
+                 f"of the frames):")
+    lines.append(f"   {'phosphate':11s} {'a or z trans: MD':>17s} {'reweighted':>11s} {'replicas':>15s} "
+                 f"{'ddG (kcal/mol)':>15s}")
+    for res in steps:
+        p0 = float(np.mean(state[res]))
+        p1 = float(np.sum(w * state[res]))
+        reps_p1 = [100.0 * float(np.sum(wr * junction_state(r.torsions[res]))) for wr, r in zip(per, reps)]
+        g, gtxt = ddg(p0, p1, len(w), ess(w) * len(w))
+        label = f"{names[res]}-{names[res + 1]}"
+        lines.append(f"   {label:11s} {100.0 * p0:16.1f}% {100.0 * p1:10.1f}% {spread(reps_p1):>15s} {gtxt:>15s}"
+                     + (f"  {NMR_TRANS[res]}" if res in NMR_TRANS else ""))
+        rows.append(dict(arm=name, item=f"{label} alpha or zeta trans (reweighted to t4, limit {lim:g})",
+                         md=round(100.0 * p0, 3), replicas=spread(reps_p1), reweighted=round(100.0 * p1, 3),
+                         ddg_kcal=round(g, 3) if g is not None else "", note=NMR_TRANS.get(res, "")))
+    return lines, rows
+
+
 # ------------------------------------------------------------------------------------------------ report
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -225,6 +728,29 @@ def main(argv=None):
                          "names")
     ap.add_argument("-o", "--output", default="dl7_analysis.txt")
     ap.add_argument("--table", default="dl7_noe.csv", help="per arm and restraint: r_eff, 5-95 %%, within, RMS outside")
+    ap.add_argument("--junction-table", default="dl7_junction.csv",
+                    help="per arm and phosphate: alpha or zeta trans in the runs and reweighted, and the free-energy "
+                         "change that would take")
+    ap.add_argument("--maxent-limits", type=float, nargs="+", default=[0.1, 0.3, 1.0, 3.0, 10.0],
+                    help="the strengths of the maximum-entropy reweighting: the largest Lagrange multiplier of each "
+                         "(default 0.1 0.3 1 3 10)")
+    ap.add_argument("--no-junction", action="store_true", help="leave out the junction analysis (needs scipy)")
+    ap.add_argument("--tau-c", type=float, nargs="+", default=[TAU_C_PAPER, 2.5, 3.5],
+                    help="rotational correlation times (ns) of the relaxation matrix; the first is reported per "
+                         "restraint (default 1.5 2.5 3.5: Blommers et al.'s 1.5 first)")
+    ap.add_argument("--detection", type=float, default=0.001,
+                    help="the intensity below which a non-NOE shows no cross peak at 500 ms (default 0.001: Table "
+                         "4's weakest NOE)")
+    ap.add_argument("--intensity-table", default="dl7_intensities.csv",
+                    help="per arm: R at each correlation time, and each NOE's observed and computed intensity")
+    ap.add_argument("--h2-table", default="dl7_h2_swap.csv",
+                    help="per arm: the observed NOEs and non-NOEs with t4's and A11's H2' / H2'' as named and swapped")
+    ap.add_argument("--blocks", type=int, default=1,
+                    help="cut every replica into this many consecutive blocks and report each (junction states, t4 "
+                         "chi, NOE scores, R6): how a starting state holds (default 1: none)")
+    ap.add_argument("--blocks-table", default="dl7_blocks.csv", help="per arm and block (with --blocks)")
+    ap.add_argument("--no-intensities", action="store_true",
+                    help="leave out the relaxation-matrix intensities (needs scipy)")
     args = ap.parse_args(argv)
     noe = read_noe(args.noe)
     residues = read_residues(args.residues)
@@ -232,10 +758,10 @@ def main(argv=None):
     lines = [f"DL7 (Blommers, Tondelli & Garbesi 1994): {n_obs} observed NOEs and {len(noe) - n_obs} non-NOEs "
              f"(Table 4), {len(residues)} residues (Table 3); frames from {args.start} every {args.step}; proton "
              f"groups: r^-6 {args.group}; H2' / H2'' by {args.h2_names}", ""]
-    rows, summary = [], []
+    rows, summary, junction_rows, h2_rows, intensity_rows_out, block_rows = [], [], [], [], [], []
     for name, top, trajs in args.arm:
-        reps = [Replica(top, files, noe, residues, args.start, args.step, args.group, args.h2_names)
-                for files in replicas(trajs)]
+        reps = [Replica(top, files, noe, residues, args.start, args.step, args.group, args.h2_names,
+                        relax=not args.no_intensities, blocks=args.blocks) for files in replicas(trajs)]
         if not reps:
             raise SystemExit(f"ERROR: arm {name}: no trajectories")
         lines.append(f"== {name}: {top}")
@@ -283,13 +809,31 @@ def main(argv=None):
                              below=round(float(np.mean(s_md)), 2)))
         hb = np.concatenate([r.hbond for r in reps])
         lines.append(f"   t4 N3 - A11 N1: median {np.median(hb):.2f} A, {100 * np.mean(hb < 3.2):.1f} % below 3.2 A")
+        hl, hr = h2_report(name, reps, noe)
+        lines += hl
+        h2_rows += hr
+        intensity = None
+        if not args.no_intensities:
+            il, ir = intensity_report(name, reps, noe, args.tau_c, args.detection, args.group)
+            lines += il
+            intensity_rows_out += ir
+            intensity = next((r for r in ir if r["restraint"] == "(all)"), None)
+        if args.blocks > 1:
+            bl, br = blocks_report(name, reps, noe, residues, args.tau_c[0], args.group)
+            lines += bl
+            block_rows += br
+        if not args.no_junction:
+            jl, jr = junction_report(name, reps, noe, residues, args.maxent_limits)
+            lines += jl
+            junction_rows += jr
         lines.append("")
-        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"]))
+        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity))
     lines.append(f"{'arm':10s} {'NOE within':>11s} {'RMS out':>8s} {'non-NOEs':>9s} {'t4 chi':>7s} {'t4 chi NMR':>11s} "
-                 f"{'t4 S':>6s} {'C12 S':>6s}")
-    for name, sat, rms, quiet, of, t4, c12 in summary:
+                 f"{'t4 S':>6s} {'C12 S':>6s} {'R6':>6s} {'R6 A11 sw':>11s}")
+    for name, sat, rms, quiet, of, t4, c12, inten in summary:
+        ri = f"{inten['r6']:6.3f} {inten['r6_a11_swapped']:11.3f}" if inten else ""
         lines.append(f"{name:10s} {sat:10.1f}% {rms:7.2f}A {quiet:4d}/{of:<4d} {t4[2]:6.1f}d {t4[1]:10.1f}% "
-                     f"{t4[0]:5.1f}% {c12[0]:5.1f}%")
+                     f"{t4[0]:5.1f}% {c12[0]:5.1f}% {ri}")
     t4n = next(r for r in residues if r["name"] == "t4")
     c12n = next(r for r in residues if r["name"] == "C12")
     lines.append(f"{'NMR':10s} {'':>11s} {'':>8s} {'silent':>9s} {t4n['chi'][0]:3.0f}-{t4n['chi'][1]:<3.0f} {'':>11s} "
@@ -305,6 +849,26 @@ def main(argv=None):
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
+    if block_rows:
+        with open(args.blocks_table, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(block_rows[0]))
+            w.writeheader()
+            w.writerows(block_rows)
+    if h2_rows:
+        with open(args.h2_table, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(h2_rows[0]))
+            w.writeheader()
+            w.writerows(h2_rows)
+    if intensity_rows_out:
+        with open(args.intensity_table, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(intensity_rows_out[0]))
+            w.writeheader()
+            w.writerows(intensity_rows_out)
+    if junction_rows:
+        with open(args.junction_table, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(junction_rows[0]))
+            w.writeheader()
+            w.writerows(junction_rows)
     return 0
 
 

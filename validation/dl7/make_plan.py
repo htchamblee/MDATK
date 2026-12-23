@@ -43,12 +43,17 @@ def build_settings(ff):
                 buffer=16.0, neutralize=True, cation="Na+", salt_mode="concentration", salt_conc=150.0)
 
 
-def stages(seed):
+def stages(seed, settle=False):
     """The paper's protocol (docs/VALIDATION_DL7.md): 298 K, 12 A cutoff, Langevin (gamma 1/ps), Monte Carlo
     barostat, the terminal pairs held in every stage; 1 us of production in 10 segments of 100 ns (a stage runs
     'segments' runs of nstlim steps each: 50,000,000 steps at 2 fs), a frame every
     40 ps.  The heating and equilibration stages have their own seeds; the production none (a fixed seed would
-    repeat the same random forces in every segment)."""
+    repeat the same random forces in every segment).
+
+    settle: the C arms' extra NPT stage before eq-npt, 200 ps as 40 pmemd runs of 5 ps.  The paper's systems start at
+    0.74 g/cc (MDATK's builds at 0.81), and pmemd.cuda sets its non-bonded grid once per run: in one 10 ns run the box
+    shrinks too far within 14 ps and pmemd.cuda stops ("Periodic box dimensions have changed too much").  Each
+    segment is a new run, with a new grid for the box it starts from."""
     common = dict(temp0=298.0, cut=12.0, thermostat="langevin", gamma_ln=1.0, distres=True)
 
     def st(**kw):
@@ -63,6 +68,11 @@ def stages(seed):
            posres=True, posres_mask=SOLUTE_HEAVY, posres_wt=10.0, ig=seed + 3),
         st(name="eq-nvt", title="Unrestrained NVT (400 ps)", kind="md", nstlim=200_000, dt=0.002, ensemble="nvt",
            restart="continue", ig=seed + 4),
+    ] + ([
+        st(name="settle", title="NPT density settling (200 ps as 40 runs of 5 ps, for pmemd.cuda's grid)", kind="md",
+           nstlim=2_500, dt=0.002, ensemble="npt", barostat="mc", pres0=1.0, restart="continue", ntwx=0,
+           ntwr=2_500, segments=40),
+    ] if settle else []) + [
         st(name="eq-npt", title="NPT equilibration (10 ns, Monte Carlo barostat)", kind="md", nstlim=5_000_000,
            dt=0.002, ensemble="npt", barostat="mc", pres0=1.0, restart="continue", ig=seed + 5),
         st(name="prod", title="Production (1 us NPT, a frame every 40 ps)", kind="md", nstlim=50_000_000, dt=0.002,
@@ -147,7 +157,7 @@ def plan():
         for r in range(1, REPLICAS + 1):
             seed = 1000 * (k + 1) + 10 * r
             md = add_node(wf, "amber-md", 1440, y + 100 * (r - 1), title=f"Arm {arm}, replica {r}",
-                          settings=dict(stages=stages(seed)))
+                          settings=dict(stages=stages(seed, settle=arm.startswith("C"))))
             md.folder_tag = f"{arm}-rep{r}"
             connect(wf, topnode.id, topport, md.id, "topology")
             connect(wf, crdnode.id, crdport, md.id, "coordinates")

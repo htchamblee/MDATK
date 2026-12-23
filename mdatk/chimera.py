@@ -2266,11 +2266,6 @@ def build_chimera(design, na: str = "rna", scheme: Optional[str] = None, termina
     s, labels, po2, special = _assemble(segments, links, builds, bridges, scheme, terminals, ids, linked)
     out = list(parse_notes)
     out += _segment_notes(segments, builds, labels)
-    if any(seg.na == "dna" for seg in segments):
-        c2_op2, c3_o3_p, p_o5_c5 = builder._dna_link_geometry()
-        out.append(f"B-DNA phosphates turned {builder.DNA_PHOSPHATE_TURN:g}° about O3'-O5' from the Arnott fiber "
-                   f"model to clear C2'(i)-OP2(i+1): {c2_op2:.2f} Å, C3'-O3'-P {c3_o3_p:.1f}°, P-O5'-C5' "
-                   f"{p_o5_c5:.1f}°")
     out += _name_notes(segments, s, scheme, chosen, special, phosphate5, bool(po2))
     read = _read53(links)
     nicks = [labels[(k, 1, 0)] for k, seg in enumerate(segments)

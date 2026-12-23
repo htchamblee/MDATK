@@ -150,12 +150,12 @@ def test_dna_leaves_the_pairing_controls_insensitive_and_builds_the_b_form(windo
     # three-character names at the chain ends too (0.0.17)
     assert s.chain_ids() == ["A", "B"] and [r.name for r in s.segments[0]] == ["LDG", "LDG", "LDC", "LDA", "LDT"]
     assert s.header[0].startswith("REMARK 951 MDATK IDEAL B-FORM DNA (left-handed")
-    assert report(w).startswith(f"Wrote {out}\n") and "Phosphates turned" in report(w)
+    assert report(w).startswith(f"Wrote {out}\n") and "Phosphates turned" not in report(w)  # crystal B-DNA unit
     assert w.host.lines == [f"Structure builder: wrote {out}"]
     entry = read_log(w.host.project_path)[-1]
     assert (entry["step"], entry["title"], entry["files"]) == ("build helix", "Ideal B-form L-DNA helix GGCAT",
                                                                [str(out)])
-    assert entry["citations"] == ["arnott1972dna"]
+    assert entry["citations"] == ["arnott1972dna", "berman2000pdb"]
     # back to RNA: the pairing controls with the RNA choices, and the RNA names again
     w.na.set_active_id("rna")
     assert all(c.get_sensitive() for c in controls) and "LA/LC/LG/LU" in w.scheme.get_active_text()

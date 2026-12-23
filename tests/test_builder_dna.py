@@ -1,8 +1,10 @@
 """Tests of the B-form DNA helices of the structure builder (mdatk.builder, ``na='dna'``): the Arnott B-DNA
-fiber geometry, hydrogens, residue names per scheme and hand, the L mirror image, G·T wobbles, mutations of
+crystal-derived geometry, hydrogens, residue names per scheme and hand, the L mirror image, G·T wobbles, mutations of
 DNA residues, the command line and the model check."""
 
+import json
 import math
+import os
 
 import numpy as np
 import pytest
@@ -17,6 +19,7 @@ from mdatk.citations import RESOURCES
 ARNA_CRYSTAL = list(RESOURCES["arna-crystal"].keys)
 
 SEQ = "GATCGTACGT"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 # --- helpers ----------------------------------------------------------------------------------------
@@ -76,55 +79,61 @@ def base(res):
     return pt.parse_residue_name(res.name).base
 
 
-# --- the Arnott B-DNA geometry ------------------------------------------------------------------------
+# --- the crystal-derived B-DNA geometry ------------------------------------------------------------------
 
 @pytest.mark.parametrize("chirality", ["D", "L"])
-def test_b_dna_fiber_geometry(chirality):
+def test_b_dna_geometry(chirality):
     s, text, notes = dna(chirality=chirality)
     one, two = s.segments
     n = len(SEQ)
     assert [len(seg) for seg in s.segments] == [n, n] and s.chain_ids() == ["A", "B"]
     sign = 1.0 if chirality == "D" else -1.0  # the mirror image: torsions and volumes of the opposite sign
-    # O3'-P links on both strands as the fiber model's (1.595 Å, O3'-P-O5' 101.5°); its phosphate turned 6° about
-    # O3'-O5' opens C3'-O3'-P (published 119.4°) and closes P-O5'-C5' (118.8°), and OP2 is 2.88 Å from the previous
-    # C2' instead of 2.69 Å (epsilon, zeta, alpha, beta: published 155.0, -95.1, -46.9, -146.0)
+    # the crystal-derived unit (tools/derive_bdna_unit.py, tools/bdna_unit.json): O3'-P links at the crystal
+    # nucleotides' mean, the BI backbone at their circular means, no clash of OP2 with the previous C2' (the Arnott
+    # fiber monomer of 0.1.6 put it at 2.69 Å and needed its phosphate turned)
+    exp = json.load(open(os.path.join(ROOT, "tools", "bdna_unit.json")))
+    tors = {k: v[0] for k, v in exp["torsions"].items()}
     d = links(s)
     assert len(d) == 2 * (n - 1) and 1.55 <= min(d) and max(d) <= 1.65
-    assert d == pytest.approx([1.595] * len(d), abs=0.002)
+    assert d == pytest.approx([1.594] * len(d), abs=0.002)
+    assert d[0] == pytest.approx(exp["targets"]["O3'-+P"][0], abs=0.01)
     for seg in s.segments:
         for a, b in zip(seg, seg[1:]):
             ca, cb = a.coords(), b.coords()
-            assert angle(ca["C3'"], ca["O3'"], cb["P"]) == pytest.approx(123.2, abs=0.1)
-            assert angle(ca["O3'"], cb["P"], cb["O5'"]) == pytest.approx(101.5, abs=0.1)
-            assert angle(cb["P"], cb["O5'"], cb["C5'"]) == pytest.approx(115.9, abs=0.1)
-            assert dist(ca["C2'"], cb["OP2"]) == pytest.approx(2.88, abs=0.01)
+            assert angle(ca["C3'"], ca["O3'"], cb["P"]) == pytest.approx(122.76, abs=0.1)
+            assert angle(ca["O3'"], cb["P"], cb["O5'"]) == pytest.approx(101.06, abs=0.1)
+            assert angle(cb["P"], cb["O5'"], cb["C5'"]) == pytest.approx(118.65, abs=0.1)
+            assert dist(ca["C2'"], cb["OP2"]) == pytest.approx(3.16, abs=0.01)
             epsilon = dihedral(ca["C4'"], ca["C3'"], ca["O3'"], cb["P"])
             zeta = dihedral(ca["C3'"], ca["O3'"], cb["P"], cb["O5'"])
             alpha = dihedral(ca["O3'"], cb["P"], cb["O5'"], cb["C5'"])
             beta = dihedral(cb["P"], cb["O5'"], cb["C5'"], cb["C4'"])
-            assert [sign * x for x in (epsilon, zeta, alpha, beta)] == pytest.approx([155.2, -90.6, -52.8, -143.3],
-                                                                                     abs=0.15)
-    # C3'-exo sugars (S-type, phase 192, amplitude 36), chi -98
+            got = [sign * x for x in (epsilon, zeta, alpha, beta)]
+            assert got == pytest.approx([-174.99, -112.45, -47.70, 172.42], abs=0.15)
+            # within the crystal SDs of the means (epsilon 27, zeta 36, alpha 12, beta 15 degrees)
+            for x, k in zip(got, ("epsilon", "zeta", "alpha", "beta")):
+                assert abs(wrap(x - tors[k])) < exp["torsions"][k][1], k
+    # C2'-endo sugars (S-type, phase 150, amplitude 35), chi -108 (crystal 151.5 / 36.1 / -106.1 on average)
     for r in s.residues():
         c = r.coords()
         phase, amp = pucker({k: np.multiply(v, [sign, 1, 1]) for k, v in c.items()})
-        assert phase == pytest.approx(192.0, abs=1.0) and amp == pytest.approx(36.0, abs=1.0)
+        assert phase == pytest.approx(150.5, abs=1.0) and amp == pytest.approx(34.5, abs=1.0)
         n_, x_ = ("N9", "C4") if base(r) in "AG" else ("N1", "C2")
-        assert sign * dihedral(c["O4'"], c["C1'"], c[n_], c[x_]) == pytest.approx(-98.0, abs=1.0)
-        # OA -> OP1: the prochiral phosphate oxygens of a D-nucleotide (as the A-RNA), mirrored for L; the turn about
-        # an axis through O5' leaves the volume as published
+        assert sign * dihedral(c["O4'"], c["C1'"], c[n_], c[x_]) == pytest.approx(-107.6, abs=1.0)
+        # OP1 / OP2: the prochiral phosphate oxygens of a D-nucleotide (as the A-RNA), mirrored for L
         if "P" in c:
-            assert sign * pt.chiral_volume(c["P"], c["OP1"], c["OP2"], c["O5'"]) == pytest.approx(-2.42, abs=0.02)
-    # Watson-Crick pairs of the fiber dyad
+            assert sign * pt.chiral_volume(c["P"], c["OP1"], c["OP2"], c["O5'"]) == pytest.approx(-2.34, abs=0.02)
+    # Watson-Crick pairs on the dyad, near the crystal means (C1'-C1' 10.61, A N1-T N3 2.86, A N6-T O4 3.04,
+    # G N1-C N3 2.92, G N2-C O2 2.84, G O6-C N4 2.91 Å; propeller -11.0, here -11.9)
     for k in range(n):
         a, b = one[k], two[n - 1 - k]
         ca, cb = a.coords(), b.coords()
-        assert dist(ca["C1'"], cb["C1'"]) == pytest.approx(10.86, abs=0.01)
+        assert dist(ca["C1'"], cb["C1'"]) == pytest.approx(10.70, abs=0.01)
         pair = base(a) + base(b)
-        want = {"AT": [("N1", "N3", 2.95), ("N6", "O4", 2.81)],
-                "TA": [("N3", "N1", 2.95), ("O4", "N6", 2.81)],
-                "GC": [("N1", "N3", 2.91), ("N2", "O2", 3.01), ("O6", "N4", 2.70)],
-                "CG": [("N3", "N1", 2.91), ("O2", "N2", 3.01), ("N4", "O6", 2.70)]}[pair]
+        want = {"AT": [("N1", "N3", 2.928), ("N6", "O4", 3.018)],
+                "TA": [("N3", "N1", 2.928), ("O4", "N6", 3.018)],
+                "GC": [("N1", "N3", 2.881), ("N2", "O2", 2.805), ("O6", "N4", 2.900)],
+                "CG": [("N3", "N1", 2.881), ("O2", "N2", 2.805), ("N4", "O6", 2.900)]}[pair]
         for x, y, value in want:
             assert dist(ca[x], cb[y]) == pytest.approx(value, abs=0.01), (a.label, b.label, x, y)
     found, residues = pairs_of(s)
@@ -139,13 +148,12 @@ def test_b_dna_fiber_geometry(chirality):
     hand = "right-handed, D" if chirality == "D" else "left-handed, L: mirror image"
     assert text.splitlines()[:5] == [
         f"REMARK 951 MDATK IDEAL B-FORM DNA ({hand}), duplex of {n} base pairs",
-        "REMARK 951 ARNOTT B-DNA FIBER MONOMER, TWIST 36.0 DEG, RISE 3.38 A, HELIX AXIS Z",
-        "REMARK 951 PHOSPHATE TURNED 6 DEG ABOUT O3'-O5' (C2'(I)-OP2(I+1) 2.88 A)",
-        f"REMARK 951 STRAND A {SEQ}", f"REMARK 951 STRAND B {B.complement(SEQ, 'dna')}"]
+        "REMARK 951 CRYSTAL B-DNA MONOMER, TWIST 36.0 DEG, RISE 3.38 A, HELIX AXIS Z",
+        f"REMARK 951 STRAND A {SEQ}", f"REMARK 951 STRAND B {B.complement(SEQ, 'dna')}",
+        text.splitlines()[4]]
+    assert text.splitlines()[4].startswith("ATOM")
     assert notes[-1].startswith(f"Built an ideal B-form DNA duplex of {n} base pairs ({hand}):")
-    assert notes[-2] == ("Phosphates turned 6° about O3'-O5' from the Arnott B-DNA fiber model to clear "
-                         "C2'(i)-OP2(i+1): 2.88 Å, C3'-O3'-P 123.2°, P-O5'-C5' 115.9°")
-    assert not any("2.69" in m for m in notes)
+    assert not any("Phosphates turned" in m or "2.69" in m for m in notes)
     # the sugar hand of every residue from its geometry
     chir = pt.assign_chirality(s)
     n_l = 2 * n if chirality == "L" else 0
@@ -163,24 +171,24 @@ def test_templates_and_atom_order():
         B.template("U", na="dna")
     with pytest.raises(B.BuildError, match=r"no template for base 'T' \(A, C, G, U\)"):
         B.template("T")
-    # the monomer of nucgen's $ABDNA: the table as published, every atom of the template at its cylindrical
-    # coordinates but the phosphate, which is the published one turned by DNA_PHOSPHATE_TURN (6°) about the line
-    # from O3' of the previous nucleotide (one step back on the screw) to O5' (Rodrigues' rotation, written here)
-    assert B._DNA_BACKBONE[0] == ("P", 8.91, 95.2, 2.08) and B.DNA_PHOSPHATE_TURN == 6.0
-    cyl = {name: np.array([r * math.cos(math.radians(phi)), r * math.sin(math.radians(phi)), z])
-           for name, r, phi, z in B._DNA_BACKBONE + B._DNA_BASES["A"]}
-    t = B.template("A", False, na="dna")
-    assert [n for n in t if not np.allclose(t[n], cyl[n], atol=1e-9)] == ["P", "OP1", "OP2"]
-    back = math.radians(B.DNA_TWIST)
-    o3 = np.array([[math.cos(back), -math.sin(back), 0.0], [math.sin(back), math.cos(back), 0.0], [0, 0, 1]]
-                  ) @ cyl["O3'"] + [0.0, 0.0, B.DNA_RISE]
-    k = (cyl["O5'"] - o3) / np.linalg.norm(cyl["O5'"] - o3)
-    th = math.radians(B.DNA_PHOSPHATE_TURN)
-    for name in ("P", "OP1", "OP2"):
-        v = cyl[name] - o3
-        turned = o3 + v * math.cos(th) + np.cross(k, v) * math.sin(th) + k * (k @ v) * (1 - math.cos(th))
-        assert t[name] == pytest.approx(turned, abs=1e-9), name
-        assert dist(t[name], cyl[name]) == pytest.approx({"P": 0.106, "OP1": 0.229, "OP2": 0.229}[name], abs=1e-3)
+    # the crystal-derived B-DNA unit: the sugar-phosphate atoms at their cylindrical coordinates (_BDNA_BACKBONE,
+    # as tools/bdna_unit.json records them), the Arnott base of nucgen's $ABDNA (with C1') moved rigidly by
+    # _BDNA_BASE_TURN / _BDNA_BASE_SHIFT: every distance within the base as in the Arnott table
+    exp = json.load(open(os.path.join(ROOT, "tools", "bdna_unit.json")))
+    assert [list(r) for r in B._BDNA_BACKBONE] == exp["constants"]["_BDNA_BACKBONE"]
+    assert (B.DNA_TWIST, B.DNA_RISE) == (exp["constants"]["DNA_TWIST"], exp["constants"]["DNA_RISE"])
+    def cyl(r, phi, z):
+        return np.array([r * math.cos(math.radians(phi)), r * math.sin(math.radians(phi)), z])
+
+    for b in "ACGT":
+        t = B.template(b, False, na="dna")
+        for name, r, phi, z in B._BDNA_BACKBONE:
+            assert t[name] == pytest.approx(cyl(r, phi, z), abs=1e-9), name
+        arnott = {name: cyl(r, phi, z) for name, r, phi, z in B._DNA_BACKBONE[-1:] + B._DNA_BASES[b]}
+        names = list(arnott)
+        for i, x in enumerate(names):
+            for y in names[i + 1:]:
+                assert dist(t[x], t[y]) == pytest.approx(dist(arnott[x], arnott[y]), abs=1e-9), (b, x, y)
     # the A-RNA template keeps its table's phosphate (the crystal-derived Watson-Crick unit, MDATK-BUG-115)
     p = B.template("A", False)["P"]
     assert B._WC_BACKBONE[0] == ("P", 9.063, 70.82, -3.307)
@@ -209,9 +217,9 @@ def test_dna_hydrogens(chirality):
             # H2'' is the methylene hydrogen cis to O3' and to H1' (IUPAC, Amber's DNA libraries, the CCD's model
             # coordinates and its L-DNA components), H2' the pro-S one trans to O3': positive volume C2'(C1', C3',
             # H2') in D; the L helix keeps the D names on the mirror image (as for L-RNA)
-            assert dist(c["H2''"], c["O3'"]) == pytest.approx(2.50, abs=0.05) and dist(c["H2'"], c["O3'"]) > 3.2
-            assert dist(c["H2''"], c["H1'"]) == pytest.approx(2.27, abs=0.05) and dist(c["H2'"], c["H1'"]) > 2.9
-            assert sign * dihedral(c["H2''"], c["C2'"], c["C3'"], c["O3'"]) == pytest.approx(-34.4, abs=1.0)
+            assert dist(c["H2''"], c["O3'"]) == pytest.approx(2.57, abs=0.05) and dist(c["H2'"], c["O3'"]) > 3.2
+            assert dist(c["H2''"], c["H1'"]) == pytest.approx(2.30, abs=0.05) and dist(c["H2'"], c["H1'"]) > 2.9
+            assert sign * dihedral(c["H2''"], c["C2'"], c["C3'"], c["O3'"]) == pytest.approx(-32.9, abs=1.0)
             assert sign * pt.chiral_volume(c["C2'"], c["C1'"], c["C3'"], c["H2'"]) > 1.5
             assert sign * pt.chiral_volume(c["C2'"], c["C1'"], c["C3'"], c["H2''"]) < -1.5
             assert sign * pt.chiral_volume(c["C5'"], c["O5'"], c["C4'"], c["H5'"]) > 1.5  # as the RNA rule
@@ -411,13 +419,13 @@ def test_g_t_wobble_turns_are_derived_as_the_g_u_turns():
     turns, hb, worst = _wobble_fit("rna", contacts=True)
     assert turns.tolist() == [-11.8, 8.7] and worst < -0.04
     assert hb == pytest.approx([2.82, 2.94], abs=0.01) and _wobble_fit("rna")[2] > 0
-    # on the B-form the same fit turns the T onto its own sugar and its 5' neighbour
-    turns, hb, worst = _wobble_fit("dna")
-    assert turns.tolist() == [-13.5, 11.5] and worst > 0.3
-    # kept outside the clash distance, it gives the stored turns; a good fit (at most 0.3 Å off): a wobble
+    # on the crystal-derived B-form unit the same fit clears every contact on its own (on the Arnott fiber of 0.1.6
+    # it turned the T onto its own sugar and its 5' neighbour), and kept outside the clash distance it is the same:
+    # the stored turns, a good fit (at most 0.1 Å off): a wobble
+    free, hb_free, worst_free = _wobble_fit("dna")
     turns, hb, worst = _wobble_fit("dna", contacts=True)
-    assert turns.tolist() == [B.DNA_WOBBLE_TURN["G"], B.DNA_WOBBLE_TURN["T"]] and worst < -0.04
-    assert hb == pytest.approx([2.73, 3.14], abs=0.01) and np.abs(hb - 2.85).max() <= 0.3
+    assert free.tolist() == turns.tolist() == [B.DNA_WOBBLE_TURN["G"], B.DNA_WOBBLE_TURN["T"]] and worst < -0.15
+    assert hb == pytest.approx([2.84, 2.92], abs=0.01) and np.abs(hb - 2.85).max() <= 0.1
 
 
 def test_g_t_wobble_pairs_of_an_explicit_partner():
@@ -427,16 +435,15 @@ def test_g_t_wobble_pairs_of_an_explicit_partner():
     g, t = s.segments[0][1], s.segments[1][3]
     assert (g.name, t.name) == ("DG", "DT")
     cg, ct = g.coords(), t.coords()
-    assert dist(cg["O6"], ct["N3"]) == pytest.approx(2.73, abs=0.01)
-    assert dist(cg["N1"], ct["O2"]) == pytest.approx(3.14, abs=0.01)
+    assert dist(cg["O6"], ct["N3"]) == pytest.approx(2.84, abs=0.01)
+    assert dist(cg["N1"], ct["O2"]) == pytest.approx(2.92, abs=0.01)
     found, _ = pairs_of(s)
     kinds = {(a.chain, a.resseq): k for a, b, k in found}
     assert kinds[("A", 2)] == WOBBLE and [kinds[("A", i)] for i in (1, 3, 4, 5)] == [WATSON_CRICK] * 4
     assert ("1 G·T pair(s) built with an approximate wobble geometry (bases turned in their plane about C1'); "
             "minimise before production") in notes
-    assert links(s) == pytest.approx([1.595] * 8, abs=0.002)  # the turns leave the backbone alone
-    # T·G with the T on strand 1 and two wobbles in a row, both hands: no heavy-atom clash of the model check (the
-    # phosphates turned as built)
+    assert links(s) == pytest.approx([1.594] * 8, abs=0.002)  # the turns leave the backbone alone
+    # T·G with the T on strand 1 and two wobbles in a row, both hands: no heavy-atom clash of the model check
     for seq, partner in (("GGCAT", "ATGTC"), ("CTGAG", "CTCGG"), ("CAGGAG", "CTTTTG"), ("CATTAG", "CTGGTG")):
         for chirality in "DL":
             r = MC.check_model(B.build_helix(seq, partner, na="dna", chirality=chirality))
@@ -528,7 +535,7 @@ def test_dna_cli_logs_title_and_citations(tmp_path):
     assert [r.name for r in s.residues()][:2] == ["LDG", "LDG"]
     entry = read_log(str(proj))[-1]
     assert entry["step"] == "build helix" and entry["title"] == "Ideal B-form L-DNA helix GGCAT"
-    assert entry["citations"] == ["arnott1972dna"] and "Built an ideal B-form DNA" in entry["summary"]
+    assert entry["citations"] == ["arnott1972dna", "berman2000pdb"] and "Built an ideal B-form DNA" in entry["summary"]
     assert main(["build", "helix", "--seq", "GGCAT", "--nucleic-acid", "dna", "-o", str(d_dna), "-p",
                  str(proj)]) == 0
     assert read_log(str(proj))[-1]["title"] == "Ideal B-form D-DNA helix GGCAT"
@@ -553,16 +560,20 @@ def test_dna_citation():
     ref = C.REFERENCES["arnott1972dna"]
     assert ref.doi == "10.1016/0006-291X(72)90243-4" and "1972, 47, 1504-1509" in ref.text
     assert "$ABDNA" in C.RESOURCES["arnott-bdna"].note
+    # the crystal-derived unit: the PDB, and the entries its steps come from (tools/bdna_unit.json)
+    res = C.RESOURCES["bdna-crystal"]
+    assert list(res.keys) == ["berman2000pdb"] and C.REFERENCES["berman2000pdb"].doi == "10.1093/nar/28.1.235"
+    used = sorted(e for e, v in json.load(open(os.path.join(ROOT, "tools", "bdna_unit.json")))["units"].items() if v)
+    assert all(e in res.note for e in used) and f"{len(used)} DNA-only crystal structures" in res.note
 
 
 @pytest.mark.parametrize("chirality", ["D", "L"])
 @pytest.mark.parametrize("hydrogens", [False, True])
 def test_model_check_of_dna_duplexes(chirality, hydrogens, monkeypatch):
-    """No failed gate, no link problem, hands as named and no heavy-atom clash, every contact 0.05 Å or more outside
-    the clash distance (the fiber model's C2'(i)-OP2(i+1) of 2.69 Å is 2.88 Å with the phosphate turned).  The
-    hydrogen contacts (reported only) list H2''(i)-OP2(i+1) (2.11 Å; clearing it would take a turn that makes the
-    C3'-O3'-P / P-O5'-C5' angles validation outliers), the fiber model's own H1'(i)-H5'(i+1) (1.84 Å) and, before a
-    thymine, the methyl against H2'' and C8 / C6 of the 5' neighbour (1.94 / 2.48 Å)."""
+    """No failed gate, no link problem, hands as named, no heavy-atom clash and no hydrogen contact, with both clash
+    distances 0.05 Å closer too.  (The Arnott fiber model of 0.1.6 put OP2 2.69 Å from the previous C2' unless its
+    phosphate was turned 6 degrees, and still left 41 hydrogen contacts in this duplex: H2''-OP2, its own
+    H1'(i)-H5'(i+1) and the thymine methyl against the 5' neighbour.)"""
     from mdatk import modelcheck as MC
 
     s, text, _notes = dna(chirality=chirality, hydrogens=hydrogens)
@@ -573,67 +584,8 @@ def test_model_check_of_dna_duplexes(chirality, hydrogens, monkeypatch):
     assert r.clashes.clashes == []
     assert MC.hand_counts(r) == f"A:10{chirality} B:10{chirality}" and r.hand_problems == []
     assert all(h.call == h.name_hand == chirality for h in r.hands)  # 0DA ... read as L-DNA
-    # both clash distances 0.05 Å closer: still no heavy-atom clash, hydrogen contacts of the fiber model only
     monkeypatch.setattr(MC, "H_CLASH", MC.H_CLASH - 0.05)
     near = MC.check_model(text, MC.QCSettings(hydrogen_check=True, clash_tol=MC.CLASH_TOL - 0.05))
-    assert near.clashes.clashes == []
-    if not hydrogens:
-        assert r.hydrogens.hydrogens == 0 and near.hydrogens.clashes == []
-        return
-    steps = {(f"{seg[0].chain}:{a.resseq}", f"{seg[0].chain}:{b.resseq}") for seg in s.segments
-             for a, b in zip(seg, seg[1:])}
-    found = {}
-    for c in near.hydrogens.clashes:
-        (first, x), (second, y) = c.first.rsplit(":", 1), c.second.rsplit(":", 1)
-        assert (first, second) in steps, c  # residue i, then i + 1 of the same strand
-        found.setdefault((x, y), []).append(c.distance)
-    # GATCGTACGT / ACGTACGATC: 18 steps, 5 of them from a purine to a thymine
-    assert {k: len(v) for k, v in found.items()} == {("H1'", "H5'"): 18, ("H2''", "OP2"): 18, ("H2''", "H71"): 5,
-                                                     ("C8", "H72"): 5}
-    for k, value in ((("H1'", "H5'"), 1.84), (("H2''", "OP2"), 2.11), (("H2''", "H71"), 1.94), (("C8", "H72"), 2.48)):
-        assert found[k] == pytest.approx([value] * len(found[k]), abs=0.01), k
-    # as clashes (overlap 0.4 Å): H1'-H5', H2''-OP2 and the methyl's H71 at the H2'' (0.40 Å); C8-H72 just outside
-    # (0.39)
-    assert sorted({(c.first.rsplit(":", 1)[1], c.second.rsplit(":", 1)[1]) for c in r.hydrogens.clashes}) == [
-        ("H1'", "H5'"), ("H2''", "H71"), ("H2''", "OP2")] and len(r.hydrogens.clashes) == 41
+    assert near.clashes.clashes == [] and near.hydrogens.clashes == []
+    assert r.hydrogens.hydrogens == (0 if not hydrogens else r.hydrogens.hydrogens) and r.hydrogens.clashes == []
 
-
-def test_dna_phosphate_turn_is_the_smallest_whole_turn_clear_of_the_heavy_atom_clash(monkeypatch):
-    """DNA_PHOSPHATE_TURN: of the whole turns from 5 to 10 degrees, the smallest that keeps every heavy-atom contact
-    of P, OP1 and OP2 0.05 Å outside the model check's clash distance (C2'(i)-OP2(i+1)), with C3'-O3'-P and
-    P-O5'-C5' inside 4 standard deviations of Parkinson et al. 1996 (119.7 +- 1.2, 120.9 +- 1.6 degrees), where
-    validation reports angle outliers.  Clearing the hydrogen contact H2''(i)-OP2(i+1) as well would take 10, past that
-    limit; the contacts of the other atoms do not change with the turn."""
-    from mdatk import modelcheck as MC
-
-    limit, h_limit = MC.CLASH_TOL - 0.05, MC.H_CLASH - 0.05
-    monkeypatch.setattr(MC, "H_CLASH", 0.0)  # every hydrogen overlap, and with clash_tol 0 every heavy-atom one
-    settings = MC.QCSettings(hydrogen_check=True, clash_tol=0.0, checks=("clashes",))
-
-    def phosphate(c):
-        return any(x.rsplit(":", 1)[1] in ("P", "OP1", "OP2") for x in (c.first, c.second))
-
-    worst, others, angles = {}, {}, {}
-    saved = B.DNA_PHOSPHATE_TURN
-    try:
-        for turn in range(5, 11):
-            B.DNA_PHOSPHATE_TURN = float(turn)
-            B._dna_phosphate.cache_clear()
-            B._template.cache_clear()
-            r = MC.check_model(B.build_helix(SEQ, na="dna", hydrogens=True), settings)
-            lists = (r.clashes.clashes, r.hydrogens.clashes)
-            worst[turn] = [max((c.overlap for c in items if phosphate(c)), default=0.0) for items in lists]
-            others[turn] = [sorted(c for c in items if not phosphate(c)) for items in lists]
-            _c2_op2, c3_o3_p, p_o5_c5 = B._dna_link_geometry()
-            angles[turn] = ((c3_o3_p - 119.7) / 1.2, (120.9 - p_o5_c5) / 1.6)
-    finally:
-        B.DNA_PHOSPHATE_TURN = saved
-        B._dna_phosphate.cache_clear()
-        B._template.cache_clear()
-    clear = [turn for turn, (heavy, _h) in worst.items() if heavy <= limit and max(angles[turn]) < 4.0]
-    assert clear[0] == B.DNA_PHOSPHATE_TURN == 6
-    assert worst[5][0] > limit >= worst[6][0] and worst[6][0] == pytest.approx(0.344, abs=0.003)
-    assert angles[6] == pytest.approx((2.9, 3.1), abs=0.05)
-    # the hydrogen contact of the phosphate clears only at 10, where both angles are outliers
-    assert [turn for turn in worst if worst[turn][1] <= h_limit] == [10] and min(angles[10]) > 4.0
-    assert all(others[turn] == others[6] for turn in others)

@@ -64,7 +64,8 @@ class StructureBuilderTool(Tool):
             Option("nucleic_acid", "Nucleic acid", "radio", "rna", "RNA: the Arnott A-form, with the pairings and "
                    "triplexes below. DNA: the Arnott B-form, a Watson-Crick duplex or a single strand.",
                    choices=NUCLEIC_ACID_CHOICES),
-            Option("sequence", "Sequence (5'->3')", "text", "", "Strand 1; RNA reads T as U, DNA reads U as T.",
+            Option("sequence", "Sequence (5'->3')", "text", "", "Strand 1; RNA reads T as U, DNA reads U as T. "
+                   "(L) before a base: an L nucleotide in a D helix (GCG(L)TGCG), (D) a D one in an L helix.",
                    placeholder="GGCAUCGAUGCC"),
             Option("partner_mode", "Partner strand", "radio", "auto",
                    "Complement (the canonical partners of the pairing: Watson-Crick for wc), none (single "
@@ -280,8 +281,10 @@ class StructureBuilderTool(Tool):
         extra = {key: True for key in ("hydrogens", "phosphate5") if s.get(key)}
         if s["mode"] == "helix":
             dna = self._na(s) == "dna"
-            out = {"chirality": s["chirality"], "l_rna": s["chirality"] == "L" and not dna,
-                   "dna": dna, "l_dna": s["chirality"] == "L" and dna, "rna": not dna, "build": "helix"}
+            hands = {s["chirality"]} | builder.marked_hands(s["sequence"], self._partner(s))
+            l_any = "L" in hands
+            out = {"chirality": hands.pop() if len(hands) == 1 else "mixed", "l_rna": l_any and not dna,
+                   "dna": dna, "l_dna": l_any and dna, "rna": not dna, "build": "helix"}
             plus = builder.protonated_cytosines(s["sequence"], self._partner(s), self._pairing(s), self._triplex(s),
                                                 self._third(s), s["chirality"], s["hydrogens"], self._na(s))
             if plus:
@@ -366,7 +369,8 @@ class StructureBuilderTool(Tool):
                                  ("third",)))
             else:
                 for level, text in builder.check_helix(s["sequence"], self._partner(s), self._pairing(s),
-                                                       self._triplex(s), self._third(s), na=self._na(s)):
+                                                       self._triplex(s), self._third(s), na=self._na(s),
+                                                       chirality=s["chirality"]):
                     keys = ("third",) if "third strand" in text or text.startswith(("third", "triplex")) else (
                         ("partner",) if "partner" in text else ("sequence",))
                     out.append(Issue(level, text, keys))

@@ -140,11 +140,19 @@ As the paper's, on MDATK's *Amber · MD stages* (pmemd.cuda), with the settings 
 | min1, min2 | minimisation, solute heavy atoms restrained (`:1-14&!@H=`, 10 kcal/mol/Å²), then released | `maxcyc` 5000 |
 | heat | 200 ps NVT, Langevin γ = 1 ps⁻¹, 0 → 298 K over 100 ps, dt 1 fs, solute heavy atoms restrained | `dt` 0.001, `ramp` on, `posres` on, `posres_wt` 10 |
 | eq-nvt | 400 ps NVT, dt 2 fs, restraints removed | `ensemble` nvt, `dt` 0.002, `shake` on (bonds to H) |
+| settle (C arms only) | 200 ps NPT as 40 runs of 5 ps, before eq-npt (below) | `segments` 40, `nstlim` 2500, `ntwx` 0 |
 | eq-npt | 10 ns NPT, Monte Carlo barostat, 1 atm | `ensemble` npt, `barostat` mc, `pres0` 1 |
 | prod | 1 µs NPT per replica, frames every 40 ps (25,000), in 10 segments of 100 ns | `ntwx` 20000 at 2 fs |
 
 Every stage has `temp0` 298, `cut` 12 and the terminal-pair restraints; heat, eq-nvt and eq-npt have their own
 seeds per replica, the production none (a fixed seed would repeat in every segment).
+
+- **The C arms' settle stage:** the paper's deposited systems start at 0.74 g/cc (MDATK's builds of A and B at
+  0.81). pmemd.cuda sets up its non-bonded grid once per run and stops when the box shrinks too far from the box it
+  started with ("Periodic box dimensions have changed too much from their initial values"). In a single 10 ns
+  eq-npt run, the C replicas stopped 14 ps in, at 0.85 g/cc. Each of the 40 short runs starts a new pmemd.cuda
+  run with a grid for its own box, so the density settles in steps. The stage only lets the box shrink; eq-npt
+  that follows is the same in all four arms. It belongs in the report as a difference in equilibration only.
 
 - **Cutoff:** 12 Å (`cut` 12). The paper used LJ-PME for the Lennard-Jones terms. MDATK's stages expose no LJ-PME
   setting, so the runs use Amber's long-range dispersion correction. That is the same in all four arms; it
@@ -208,9 +216,147 @@ replica, with the conventions of the paper's SI (proof of the sign rules):
 | A / B worse at t4 or its junctions | test alternative junction conventions before changing anything: (i) junction α / ζ keep the D phases (only t4's internal torsions mirrored); (ii) junction torsions take the hand of the outer oxygen. Each is a small change to `l_handed`. Report any convention change to MDBridge as well |
 | C21 / C24 do not reproduce the paper's numbers (Table S5, Fig. 4D, Fig. S14) | fix the protocol before reading A / B |
 
+### Junction states (added after the first runs)
+
+The first runs did not separate the arms. On the observed NOEs, A and C21 differ by 0.4 points and B and C24 by
+1.7, in opposite directions pair by pair. Every arm misses the same non-NOEs across the two junction steps
+(G3H2″–t4H2′ at 2.8–3.0 Å, t4H4′–G5H2′ at 3.0–3.2 Å, where no cross peak appeared up to 500 ms). Blommers et
+al.'s ³¹P data say what the junction does: the resonances of P4 and P5, and of one partner-strand phosphate, lie
+about 1 ppm downfield of the others, and they read it as one of α / ζ trans at those phosphates instead of the
+gauche(−) of a regular helix. "The incorporation of the mirror image sugar has been achieved by rotations involving
+only the glycosidic torsion angle and the torsion angles α/ζ around the phosphates connecting the L-nucleoside."
+
+Every junction convention here, MDATK's and the paper's, borrows its torsion terms from homochiral DNA. A junction
+state that those terms put too high would be missed by all of them. That is a different question from which
+convention is right, and the analysis now asks it (validation/dl7/README.md, *Junction states*): where the
+arms put α and ζ at every phosphate, whether the frames in the NMR's state meet the restraints the arms miss, and
+how far a maximum-entropy reweighting of the frames to t4's restraints shifts the trans populations at P4 and P5,
+as a free-energy change. If the runs never visit that state, the reweighting cannot help and the answer is that
+every parameter set here puts it too high.
+
 Two cautions. DL7 has one L residue in 14, so the paper's caution that D-residue parameters dominate such systems
 applies. And the NOE bounds of DL7 are its own (derived differently from 1FV7's and 1FV8's), so absolute
 satisfaction is less telling than the difference between arms.
+
+### Results of the first runs (December 2026)
+
+Four arms × three replicas × 1 µs, 25,000 frames per replica, scored by `dl7_analysis.py --blocks 10`.
+
+**The bounds don't separate the arms.** Observed NOEs within bounds: A 58.0 %, B 55.6 %, C21 58.4 %, C24 57.3 %
+(RMS outside 0.49–0.55 Å); non-NOEs silent: 35, 33, 35 and 33 of 41. About 35 % of all (restraint, frame) values
+fall below the lower bounds (NOEFIT −10 %), and only 7–10 % above the upper bounds, so this measure is mostly about
+how the bounds were made.
+
+**The 200 ms intensities do, and the difference is at t4.** R6 against the full relaxation matrix (lower is
+better; one fitted scale):
+
+| Arm | R6, τc 1.5 ns | replicas | τc 2.5 ns | τc 3.5 ns | t4's 9 NOEs | A11's 4 H2′/H2″ NOEs | the other 7 |
+|---|---|---|---|---|---|---|---|
+| A (OL21, MDATK) | 0.134 | ±0.001 | 0.122 | 0.113 | **0.088** | 0.304 | 0.101 |
+| B (OL24, MDATK) | 0.135 | ±0.001 | 0.123 | 0.116 | **0.079** | 0.310 | 0.113 |
+| C21 (OL21, paper) | 0.141 | ±0.001 | 0.129 | 0.118 | 0.107 | 0.300 | 0.101 |
+| C24 (OL24, paper) | 0.149 | ±0.004 | 0.136 | 0.125 | 0.118 | 0.300 | 0.109 |
+
+- MDATK's junction convention fits t4's intensities 20–35 % better than the paper's unflipped topologies with both
+  force fields. The rest of the duplex scores the same in all four arms. The ranking holds at every correlation
+  time, and the gaps are 7–15 times the spread between replicas. (The group R6 values use the scale fitted to all
+  20 NOEs.)
+- Every MD ensemble fits the intensities far better than any single structure (0.16–0.19).
+
+**A11's H2′ / H2″ look swapped in Table 4.** Table 3 has no coupling sums for A11, so the two protons were not
+told apart by couplings, and as named their NOEs are the worst-fitting group in every arm. Named the other way,
+R6 drops in every arm (A 0.134 → 0.111, B 0.135 → 0.110, C21 0.141 → 0.121, C24 0.149 → 0.130), and the
+correlation of the logarithms rises from about 0.3 to about 0.55. On the bounds the swap lowers the RMS outside
+(A 0.49 → 0.38 Å) but also the within-fraction (58.0 → 55.6 %): neither naming puts A11's H2′ and H2″ as far
+from C12 as the lower bounds ask. It remains Blommers et al.'s assignment; the report gives both namings.
+
+**The junction state.** Every arm holds P4 in the NMR's state (91–97 % α or ζ trans) and under-populates P5
+(A 18.5 %, B 21.5 %, C21 6.5 %, C24 5.7 %), while putting P6 (G5–C6), gauche(−) in the NMR, 72–86 % trans.
+Reweighted to t4's restraints at the strongest reweighting that keeps 10 % of the frames, P5's trans state needs
+−0.68, −0.73, −0.47 and −0.37 kcal/mol (lower bounds), and P6's goes down. MDATK's convention visits P5 trans about
+three times as often as the paper's.
+
+**Within each run the blocks agree.** No arm drifts over the microsecond. In arm A the blocks with more P5 trans
+fit the intensities better (correlation with R6 −0.79 over 10 blocks), and so do those with more of t4's χ in the
+NMR range (−0.80); more trans at P4 or P6 fits worse (+0.72, +0.62). Arm B shows the same directions more
+weakly; the C arms barely visit P5 trans. The R6 range within a run is small (0.132–0.135 in A), so these show
+direction, not size, and they agree with the reweighting: the data want P5 trans and less P6 trans.
+
+**What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
+arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
+with OL24 (B 76.6 %, C24 81.6 %; OL21 about 96 %, above it).
+
+On the measure that does not depend on the lower bounds' calibration, MDATK's convention fits t4 measurably better
+than the paper's unflipped topologies with both force fields. Every parameter set still under-weights the junction
+state the ³¹P shifts describe, which the follow-up runs address.
+
+### Starting models (added after the first runs)
+
+The force field may be the weak point, so the models were scored before any MD. The published models
+(`mini.pdb`, vacuum-minimised per force field, and the CHARMM36 model) are scored next to MDATK's builder model
+(`mdatk build helix --seq 'GCG(L)TGCG' --na dna`; README, *Single nucleotides of the other hand*). The builder
+mirrors the monomer onto the base, fits the two phosphodiesters closed, and relaxes the backbone two nucleotides
+on each side with the bases fixed and each ε and ζ held to the helix's. Its DNA is the crystal-derived B-DNA unit
+(README, *B-form DNA*); until 0.1.6 it was the Arnott fiber monomer, whose H1′(i)–H6/H8(i+1) of 2.72 Å fell
+below the lower bounds of C10H1′–A11H8 and A11H1′–C12H6. Each model is one frame, so "within" counts restraints
+and not frames. R6 is the sixth-root R of the 200 ms intensities against the full relaxation matrix at
+τc 1.5 ns (dl7_analysis.py, *Intensities*; lower is better):
+
+| Model | NOE within | non-NOEs silent | t4 χ | t4 NOEs within | t4 non-NOEs silent | R6 |
+|---|---|---|---|---|---|---|
+| mini-OL21 | 52.2 % | 37/41 | 143° | 5/12 | 26/30 | 0.177 |
+| mini-OL24 | 52.2 % | 37/41 | 140° | 5/12 | 26/30 | 0.181 |
+| CHARMM36 model | 47.8 % | 36/41 | 144° | 4/12 | 25/30 | 0.190 |
+| MDATK builder, fiber B-DNA (0.1.6) | 43.5 % | 36/41 | 145° | 5/12 | 26/30 | 0.158 |
+| MDATK builder, crystal B-DNA | 60.9 % | 37/41 | 160° | 7/12 | 26/30 | 0.187 |
+| NMR | | silent | 150–183° | | | |
+
+On the bounds the crystal-unit model scores best and is the only one with t4 χ in the NMR range. Its backbone is
+the one Blommers et al. read from the ³¹P shifts: α trans and ζ gauche(−) at P4 and P5, ε trans throughout, both
+junctions at C3′–O3′–P 122–124°. The published minimised model instead has α and ζ both trans at P4 (the state they
+call high in energy), ε(t4) at +32° and C3′–O3′–P(G5) at 126°. Single-structure R6 hardly separates the models
+(0.16–0.19, the fiber model lowest): it is made for ensembles, where the short excursions of a flexible duplex
+count. A starting model in the NMR's junction state lets an arm start where the data say the junction is, which
+the follow-up runs use.
+
+### Follow-up runs (dl7_followup.mdatk.toml)
+
+The first runs say the junction state of the NMR is under-populated in every arm, and their reweighting asks for
+it 0.4–0.7 kcal/mol lower at P5. The follow-up project asks why, one question per arm, for 1.8 µs in all (the first
+runs: 12 µs). Each arm is independent; disable the ones you don't need before writing the scripts.
+`make_followup_plan.py` writes it.
+
+| Arm | Start | Force field | Change | Length | Question |
+|---|---|---|---|---|---|
+| S21, S24 | builder model (NMR junction state) | OL21, OL24 | none | 3 × 50 ns | Does the force field hold the NMR state? |
+| N21 | builder model | OL21 | NMR buffer: 285 mM Na⁺ (200 mM NaCl + 80 mM sodium phosphate, pH 6.0) | 3 × 50 ns | Does salt move the junction? |
+| J21, J24 | paper's minimised duplex (arms A, B) | OL21, OL24 | k(1 + cos ζ) on ζ(t4) only, k 0.45 / 0.49 kcal/mol | 3 × 200 ns | Does a junction-only correction fix what it was not fitted to? |
+| R21 | paper's minimised duplex (arm A) | OL21 | the 23 NOEs as upper-bound restraints | 3 × 50 ns | Which junction state does an ensemble held to the NOEs take? |
+
+Choices behind them:
+
+- **Stability (S).** The NPT equilibration is 1 ns instead of 10 ns, so that a fast decay of the starting state
+  shows. The analysis cuts every replica into 10 blocks (`--blocks 10`): the junction states, t4 χ, the NOE
+  scores and R6 per block.
+- **NMR conditions (N).** Blommers et al. measured at 25 °C, the runs' 298 K, in 80 mM phosphate buffer at pH 6.0
+  with 200 mM NaCl. At pH 6.0 the buffer is 94 % H₂PO₄⁻, about 85 mM Na⁺, so about 285 mM Na⁺ in all. The arm has
+  285 mM NaCl, the phosphate anions as chloride; the first runs had 150 mM.
+- **Junction correction (J).** One torsion term on ζ of t4 (C3′(4)–O3′(4)–P(5)–O5′(5)), added by ParmEd in the
+  Amber build (*Extra ParmEd commands*: `addDihedral … k 1 0.0 1.2 2.0`). k(1 + cos ζ) lowers trans against
+  gauche by 1.5 k. k is the reweighting's free-energy change at P5 over 1.5: −0.68 / 1.5 for OL21 and −0.73 / 1.5
+  for OL24. The P5 trans state of arms A and B is mostly ζ(t4) trans (17–20 % ζ, 1–2 % α). The term is even in ζ,
+  so it is the same for either hand. Checked with sander on the paper's OL21 system: with k = 0 every energy term
+  is unchanged, so the 1-4 terms are not counted twice; with k = 0.45 only DIHED changes, by k(1 + cos ζ). It is
+  fitted to t4's restraints in arms A and B, so the test is what it was not fitted to: the non-NOEs, the
+  intensities, P4 and P6, χ and the sugars. The free-energy changes are lower bounds (the reweighting is limited
+  by its effective sample), so k may be too small.
+- **NOE restraints (R).** `noe_restraints.py` writes the 23 observed NOEs as upper-bound-only, flat-bottomed
+  restraints (harmonic, 5 kcal/mol/Å², linear from 0.5 Å past the bound; the methyl an r⁻⁶ group) and keeps the
+  terminal-pair restraints in the same DISANG file. The lower bounds are left out, since they are the questionable
+  part of the data, and so are the non-NOEs, which are the test. The restraints are instantaneous: time-averaged
+  restraints (DISAVE) are documented for sander, and the runs use pmemd.cuda (switch the arm to sander, with a
+  `&wt type='DISAVE'` line in its stages' extra namelists, if your Amber's pmemd supports them or time allows), so
+  the force constant is kept soft against loose bounds (NOEFIT + 25 %).
 
 ## Steps
 
