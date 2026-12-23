@@ -335,6 +335,25 @@ def test_blocks(duplexes, tmp_path, monkeypatch):
     assert first["P4_trans"] == "0.0" and float(first["r6"]) < float(second["r6"])  # ideal B-DNA: gauche(-) at P4
 
 
+def test_the_relaxation_matrix_takes_dl7_s_protons_only(duplexes, tmp_path):
+    """A solvated topology: the water hydrogens (TIP3P names H1 / H2) stay out of the relaxation matrix (they made
+    millions of pairs per frame)."""
+    warnings.filterwarnings("ignore")
+    an = module("dl7_analysis")
+    lines = [ln for ln in open(duplexes["D"]).read().splitlines() if ln.startswith("ATOM")]
+    water = []
+    for k in range(3):
+        for name, dx in (("O", 0.0), ("H1", 0.96), ("H2", -0.24)):
+            water.append(f"HETATM{9000 + 3 * k + len(water) % 3:5d}  {name:<3s} WAT W{100 + k:4d}    "
+                         f"{30.0 + 3 * k + dx:8.3f}{30.0:8.3f}{30.0:8.3f}  1.00  0.00           {name[0]}")
+    path = tmp_path / "solvated.pdb"
+    path.write_text("\n".join(lines + ["TER"] + water + ["END"]) + "\n")
+    rep = an.Replica(str(path), [str(path)], an.read_noe(os.path.join(HERE, "dl7_noe_bounds.csv")),
+                     an.read_residues(os.path.join(HERE, "dl7_residues_nmr.csv")))
+    assert rep.rm_keys and all(1 <= res <= 14 for res, _name in rep.rm_keys)
+    assert not any(name in ("H1", "H2") and res > 14 for res, name in rep.rm_keys)
+
+
 def test_relaxation_matrix():
     an = module("dl7_analysis")
     pytest.importorskip("scipy")

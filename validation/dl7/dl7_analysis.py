@@ -215,7 +215,9 @@ class Replica:
         atoms = sum((u.select_atoms(f"resid {r} and name {a}") for r, a in order[1:]),
                     u.select_atoms(f"resid {order[0][0]} and name {order[0][1]}"))
         # every non-exchangeable proton, for the relaxation matrix: <r^-6> of each pair over the frames
-        protons = u.select_atoms("name H*") if relax else None
+        # DL7's own residues only: a solvated topology's water hydrogens (TIP3P H1 / H2) would make millions of pairs
+        dl7 = " ".join(str(r["res"]) for r in residues)
+        protons = u.select_atoms(f"resid {dl7} and name H*") if relax else None
         if protons is not None:
             protons = protons[[a.name not in EXCHANGEABLE and not a.name.startswith("HO") for a in protons]]
             self.rm_keys = [(int(a.resid), rename.get((int(a.resid), a.name), a.name)) for a in protons]
@@ -224,7 +226,12 @@ class Replica:
         nb = max(1, min(blocks, n_total))
         acc = np.zeros((nb, len(iu[0]))) if protons is not None else None  # per block: the sum of r^-6
         frames = []
+        report = max(1, n_total // 10)
+        print(f"{self.name}: reading {n_total} frames" + (f" ({len(protons)} protons)" if protons is not None else ""),
+              file=sys.stderr, flush=True)
         for f, _ts in enumerate(u.trajectory[start::step]):
+            if f and f % report == 0:
+                print(f"   {self.name}: {f} / {n_total} frames", file=sys.stderr, flush=True)
             frames.append(atoms.positions.copy())
             if protons is not None:
                 x = protons.positions
