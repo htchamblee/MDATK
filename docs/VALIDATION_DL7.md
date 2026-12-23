@@ -238,6 +238,58 @@ Two cautions. DL7 has one L residue in 14, so the paper's caution that D-residue
 applies. And the NOE bounds of DL7 are its own (derived differently from 1FV7's and 1FV8's), so absolute
 satisfaction is less telling than the difference between arms.
 
+### Results of the first runs (December 2026)
+
+Four arms × three replicas × 1 µs, 25,000 frames per replica, scored by `dl7_analysis.py --blocks 10`.
+
+**The bounds don't separate the arms.** Observed NOEs within bounds: A 58.0 %, B 55.6 %, C21 58.4 %, C24 57.3 %
+(RMS outside 0.49–0.55 Å); non-NOEs silent: 35, 33, 35 and 33 of 41. About 35 % of all (restraint, frame) values
+fall below the lower bounds (NOEFIT −10 %), and only 7–10 % above the upper bounds, so this measure is mostly about
+how the bounds were made.
+
+**The 200 ms intensities do, and the difference is at t4.** R6 against the full relaxation matrix (lower is
+better; one fitted scale):
+
+| Arm | R6, τc 1.5 ns | replicas | τc 2.5 ns | τc 3.5 ns | t4's 9 NOEs | A11's 4 H2′/H2″ NOEs | the other 7 |
+|---|---|---|---|---|---|---|---|
+| A (OL21, MDATK) | 0.134 | ±0.001 | 0.122 | 0.113 | **0.088** | 0.304 | 0.101 |
+| B (OL24, MDATK) | 0.135 | ±0.001 | 0.123 | 0.116 | **0.079** | 0.310 | 0.113 |
+| C21 (OL21, paper) | 0.141 | ±0.001 | 0.129 | 0.118 | 0.107 | 0.300 | 0.101 |
+| C24 (OL24, paper) | 0.149 | ±0.004 | 0.136 | 0.125 | 0.118 | 0.300 | 0.109 |
+
+- MDATK's junction convention fits t4's intensities 20–35 % better than the paper's unflipped topologies with both
+  force fields. The rest of the duplex scores the same in all four arms. The ranking holds at every correlation
+  time, and the gaps are 7–15 times the spread between replicas. (The group R6 values use the scale fitted to all
+  20 NOEs.)
+- Every MD ensemble fits the intensities far better than any single structure (0.16–0.19).
+
+**A11's H2′ / H2″ look swapped in Table 4.** Table 3 has no coupling sums for A11, so the two protons were not
+told apart by couplings, and as named their NOEs are the worst-fitting group in every arm. Named the other way,
+R6 drops in every arm (A 0.134 → 0.111, B 0.135 → 0.110, C21 0.141 → 0.121, C24 0.149 → 0.130), and the
+correlation of the logarithms rises from about 0.3 to about 0.55. On the bounds the swap lowers the RMS outside
+(A 0.49 → 0.38 Å) but also the within-fraction (58.0 → 55.6 %): neither naming puts A11's H2′ and H2″ as far
+from C12 as the lower bounds ask. It remains Blommers et al.'s assignment; the report gives both namings.
+
+**The junction state.** Every arm holds P4 in the NMR's state (91–97 % α or ζ trans) and under-populates P5
+(A 18.5 %, B 21.5 %, C21 6.5 %, C24 5.7 %), while putting P6 (G5–C6), gauche(−) in the NMR, 72–86 % trans.
+Reweighted to t4's restraints at the strongest reweighting that keeps 10 % of the frames, P5's trans state needs
+−0.68, −0.73, −0.47 and −0.37 kcal/mol (lower bounds), and P6's goes down. MDATK's convention visits P5 trans about
+three times as often as the paper's.
+
+**Within each run the blocks agree.** No arm drifts over the microsecond. In arm A the blocks with more P5 trans
+fit the intensities better (correlation with R6 −0.79 over 10 blocks), and so do those with more of t4's χ in the
+NMR range (−0.80); more trans at P4 or P6 fits worse (+0.72, +0.62). Arm B shows the same directions more
+weakly; the C arms barely visit P5 trans. The R6 range within a run is small (0.132–0.135 in A), so these show
+direction, not size, and they agree with the reweighting: the data want P5 trans and less P6 trans.
+
+**What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
+arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
+with OL24 (B 76.6 %, C24 81.6 %; OL21 about 96 %, above it).
+
+On the measure that does not depend on the lower bounds' calibration, MDATK's convention fits t4 measurably better
+than the paper's unflipped topologies with both force fields. Every parameter set still under-weights the junction
+state the ³¹P shifts describe, which the follow-up runs address.
+
 ### Starting models (added after the first runs)
 
 The force field may be the weak point, so the models were scored before any MD. The published models

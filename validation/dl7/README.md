@@ -165,7 +165,8 @@ NOESY (500 MHz, 25 °C, D₂O, scaled with the cytidine H5–H6 cross peaks), an
 Lower R6 is better; the absolute value belongs to the model of motion. Single structures hardly separate (τc 1.5 ns):
 the paper's minimised OL21 and OL24 models 0.177 and 0.181, its CHARMM36 model 0.190, MDATK's builder model 0.187
 (0.158 on the fiber B-DNA of 0.1.6). The measure is made for ensembles, where the short excursions of a flexible
-duplex count.
+duplex count: the first runs' arms reach 0.134–0.149, and they differ at t4's NOEs (docs/VALIDATION_DL7.md,
+*Results of the first runs*).
 
 Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.csv`, and the intensity columns
 "A11 swapped"):
