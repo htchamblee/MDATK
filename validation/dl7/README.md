@@ -191,6 +191,38 @@ P11 +0.6–1.0. Both read the trajectories you already have.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).
 
+## Torsion scans
+
+`dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) builds DL7's two junctions as dinucleoside
+monophosphates, d(G-(L)T) and d((L)T-G). Each gets an unsolvated Amber build with OL21 and OL24, so MDATK's L-DNA
+typing is applied, and one step of `junction_scan.py all`, which writes:
+
+- `all_d/all_d.parm7`: the same fragment with the L nucleotide typed as D (the paper's typing);
+- `mm_mdatk_*.csv`, `mm_all_d_*.csv` and `mm_scans.txt`: relaxed MM scans of ζ and α of the junction phosphate,
+  every 15°, the neighbouring torsions held (sander, generalized Born, once each way round);
+- `qm_zeta/`, `qm_alpha/`: an ORCA relaxed scan of each torsion with the same torsions held (`*_scan.inp`, r2SCAN-3c,
+  CPCM water), and a script for DLPNO-CCSD(T)/def2-TZVPP single points on its geometries (`*_singlepoints.sh`).
+
+No MD: the plan runs in about ten minutes. Set the Environment of the Amber and scan steps to AmberTools. Then run
+ORCA where it is:
+
+```bash
+cd qm_zeta && orca zeta_scan.inp > zeta_scan.out && bash zeta_scan_singlepoints.sh
+```
+
+Back where AmberTools is, score both typings on the QM geometries and compare:
+
+```bash
+python3 junction_scan.py mm-on-qm <MDATK parm7> --qm qm_zeta --torsion zeta --out mdatk_on_qm_zeta.csv
+python3 junction_scan.py mm-on-qm all_d/all_d.parm7 --qm qm_zeta --qm-parm7 <MDATK parm7> --torsion zeta \
+  --out all_d_on_qm_zeta.csv
+python3 junction_scan.py compare mdatk_on_qm_zeta.csv all_d_on_qm_zeta.csv
+```
+
+The RMS difference from QM, with each profile taken from its own minimum, says which typing reproduces the
+junction. The relaxed MM scans only show where the typings differ (docs/VALIDATION_DL7.md, *Torsion scans of the
+junction*).
+
 ## Follow-up runs
 
 `dl7_followup.mdatk.toml` (written by `make_followup_plan.py`, `--check` to plan it) holds six independent arms,

@@ -36,6 +36,12 @@ the notes below.
   fits better in every arm. `--blocks N` scores each replica in consecutive blocks, to show whether a starting
   state holds. It back-calculates every sugar's coupling sums (Haasnoot–Altona, against Table 3) and each
   phosphate's ³¹P offset from its α / ζ populations.
+- **DL7 junction torsion scans** (`validation/dl7/junction_scan.py`, `dl7_junction_scan.mdatk.toml`,
+  `make_junction_scan_plan.py`). DL7's two junctions as dinucleoside monophosphates built by MDATK, typed by its
+  Amber build (OL21, OL24) and with the L nucleotide typed as D. The plan writes relaxed MM scans of ζ and α of the
+  junction phosphate (sander) and ORCA inputs for the QM scans (r2SCAN-3c relaxed scans, DLPNO-CCSD(T) single
+  points). `mm-on-qm` and `compare` then score both typings on the QM geometries: a test of the junction convention
+  that needs no NMR data.
 - **DL7 follow-up project** (`validation/dl7/dl7_followup.mdatk.toml`, `make_followup_plan.py`): 1.8 µs of arms
   that each ask one question. S21 / S24 start from the builder model in the NMR's junction state (does the force
   field hold it?). N21 uses the NMR's buffer, 285 mM Na⁺. J21 / J24 add one torsion term on ζ(t4) only, from

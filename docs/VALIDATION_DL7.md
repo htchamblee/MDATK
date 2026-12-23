@@ -306,6 +306,37 @@ On the measure that does not depend on the lower bounds' calibration, MDATK's co
 than the paper's unflipped topologies with both force fields. Every parameter set still under-weights the junction
 state the ³¹P shifts describe, which the follow-up runs address.
 
+### Torsion scans of the junction (dl7_junction_scan.mdatk.toml)
+
+The NMR data test the convention only through one duplex's ensemble. A direct test needs no NMR: the energy of
+turning ζ and α at a heterochiral junction, from quantum chemistry, against the force field under each typing.
+`junction_scan.py` and the project `dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) set
+it up:
+
+- **Fragments.** DL7's two junctions as dinucleoside monophosphates built by MDATK's builder: d(G-(L)T), D → L
+  as P4, and d((L)T-G), L → D as P5. Each gets an unsolvated Amber build with OL21 and OL24, which applies MDATK's
+  L-DNA library and junction typing.
+- **Two typings.** MDATK's, where the L oxygens get the types LS / LT with mirrored torsion terms, so ζ takes the
+  hand of O3′ and α of O5′. Against it, the same fragment with the L nucleotide typed as D, as in the paper's
+  systems.
+- **Scans.** ζ and α of the junction phosphate, every 15°, with ε, β, γ, both χ, both sugars' ν2, the terminal
+  hydroxyls and the other of α / ζ held. MM relaxed scans run with sander (generalized Born), once each way round,
+  keeping the lower energy. The QM inputs are ORCA relaxed scans (r2SCAN-3c, CPCM water) with the same torsions
+  held, then DLPNO-CCSD(T)/def2-TZVPP single points on their geometries.
+- **The comparison.** MM single points on the QM geometries under both typings (`junction_scan.py mm-on-qm`),
+  each profile from its own minimum, and the RMS difference from QM (`compare`). Identical geometries, so only the
+  energy terms differ.
+
+The MM side runs in minutes on a workstation and was run here. In each fragment the typings differ only in the
+torsion the convention assigns differently: α of d(G-(L)T), which belongs to the L nucleotide's O5′, and ζ of
+d((L)T-G), which belongs to its O3′. With OL21 the other torsion agrees to within 0.3 kcal/mol, and where the
+typings differ they move the profile by up to 0.7 (ζ of d((L)T-G)) and 1.0 kcal/mol (α of d(G-(L)T)): the size of
+the free-energy change the first runs' reweighting asks for at P5. With OL24 the L nucleotide typed as D also carries D sugar terms (k up
+to 7 kcal/mol). Its relaxed scans rearrange the strained sugar (up to 16 kcal/mol apart, at α 90–120° of
+d(G-(L)T)), so they show where the typings differ, not which is right. Which typing reproduces the junction is the
+QM comparison's answer, and it hasn't been run: it needs ORCA, about 2 × 2 × 24 constrained optimisations of a
+64-atom anion and their single points.
+
 ### Starting models (added after the first runs)
 
 The force field may be the weak point, so the models were scored before any MD. The published models
