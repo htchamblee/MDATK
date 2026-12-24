@@ -169,7 +169,7 @@ duplex count: the first runs' arms reach 0.134–0.149, and they differ at t4's 
 *Results of the first runs*).
 
 Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.csv`, and the intensity columns
-"A11 swapped"):
+"A11 swapped"), and overlapping peaks as sums (the "degenerate" columns):
 
 - **t4**: Blommers et al. assign it by its coupling sum, and the analysis names by position (H2″ cis to O3′).
 - **A11**: Table 3 has no coupling sums for it, so its H2′ / H2″ were not told apart by couplings. Its intensities to
@@ -179,9 +179,49 @@ Two residues' H2′ / H2″ are also scored the other way round (`dl7_h2_swap.cs
   On the bounds the swap trades within-fraction for RMS: neither naming puts A11's H2′ and H2″ as far from C12 as
   the lower bounds ask.
 
-Both are assignment questions: the report gives the swapped scores beside the scores as named, never instead.
+Table 2 settles A11: its H2′ and H2″ both resonate at 2.90 ppm, so their cross peaks overlap and how an intensity
+divides between them is not measured. Scoring each overlapping pair as one summed peak fits better than either
+naming (the first runs: R6 0.093–0.110, against 0.134–0.149 as named and 0.110–0.130 swapped). G3's H2′ / H2″
+(2.62 / 2.69 ppm) are merged the same way.
+
+**Couplings and ³¹P.** The report also back-calculates every sugar's coupling sums (Haasnoot–Altona, against Table
+3, ±1 Hz) and each phosphate's ³¹P offset from its α-or-ζ-trans population (approximate: about 1.6 ppm for the whole
+population), against Blommers et al.'s qualitative ³¹P data: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and
+P11 +0.6–1.0. Both read the trajectories you already have.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).
+
+## Torsion scans
+
+`dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) builds DL7's two junctions as dinucleoside
+monophosphates, d(G-(L)T) and d((L)T-G). Each gets an unsolvated Amber build with OL21 and OL24, so MDATK's L-DNA
+typing is applied, and one step of `junction_scan.py all`, which writes:
+
+- `all_d/all_d.parm7`: the same fragment with the L nucleotide typed as D (the paper's typing);
+- `mm_mdatk_*.csv`, `mm_all_d_*.csv` and `mm_scans.txt`: relaxed MM scans of ζ and α of the junction phosphate,
+  every 15°, the neighbouring torsions held (sander, generalized Born, once each way round);
+- `qm_zeta/`, `qm_alpha/`: an ORCA relaxed scan of each torsion with the same torsions held (`*_scan.inp`, r2SCAN-3c,
+  CPCM water), and a script for DLPNO-CCSD(T)/def2-TZVPP single points on its geometries (`*_singlepoints.sh`).
+
+No MD: the plan runs in about ten minutes. Set the Environment of the Amber and scan steps to AmberTools. Then run
+ORCA where it is:
+
+```bash
+cd qm_zeta && orca zeta_scan.inp > zeta_scan.out && bash zeta_scan_singlepoints.sh
+```
+
+Back where AmberTools is, score both typings on the QM geometries and compare:
+
+```bash
+python3 junction_scan.py mm-on-qm <MDATK parm7> --qm qm_zeta --torsion zeta --out mdatk_on_qm_zeta.csv
+python3 junction_scan.py mm-on-qm all_d/all_d.parm7 --qm qm_zeta --qm-parm7 <MDATK parm7> --torsion zeta \
+  --out all_d_on_qm_zeta.csv
+python3 junction_scan.py compare mdatk_on_qm_zeta.csv all_d_on_qm_zeta.csv
+```
+
+The RMS difference from QM, with each profile taken from its own minimum, says which typing reproduces the
+junction. The relaxed MM scans only show where the typings differ (docs/VALIDATION_DL7.md, *Torsion scans of the
+junction*).
 
 ## Follow-up runs
 

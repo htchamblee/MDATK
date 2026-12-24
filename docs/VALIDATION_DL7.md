@@ -263,12 +263,23 @@ better; one fitted scale):
   20 NOEs.)
 - Every MD ensemble fits the intensities far better than any single structure (0.16–0.19).
 
-**A11's H2′ / H2″ look swapped in Table 4.** Table 3 has no coupling sums for A11, so the two protons were not
-told apart by couplings, and as named their NOEs are the worst-fitting group in every arm. Named the other way,
-R6 drops in every arm (A 0.134 → 0.111, B 0.135 → 0.110, C21 0.141 → 0.121, C24 0.149 → 0.130), and the
-correlation of the logarithms rises from about 0.3 to about 0.55. On the bounds the swap lowers the RMS outside
-(A 0.49 → 0.38 Å) but also the within-fraction (58.0 → 55.6 %): neither naming puts A11's H2′ and H2″ as far
-from C12 as the lower bounds ask. It remains Blommers et al.'s assignment; the report gives both namings.
+**A11's H2′ and H2″ resonate together.** Blommers et al.'s Table 2 puts both at 2.90 ppm (and G3's at 2.62 and
+2.69), so their cross peaks overlap: how an intensity divides between the two protons is not measured, and Table 3
+has no coupling sums for A11 either. As named, A11's four H2′/H2″ NOEs are the worst-fitting group in every arm
+(R6 0.30–0.31). Scored as summed peaks (the observed sum of each overlapping pair against the computed sum), R6
+drops in every arm and the correlation of the logarithms rises from about 0.3 to about 0.8:
+
+| Arm | R6 as named | overlapping pairs summed | log correlation, summed |
+|---|---|---|---|
+| A | 0.134 | **0.093** | 0.81 |
+| B | 0.135 | **0.097** | 0.77 |
+| C21 | 0.141 | **0.102** | 0.79 |
+| C24 | 0.149 | **0.110** | 0.72 |
+
+That explains A11 better than swapping its two names (0.110–0.130, correlation about 0.5–0.6), an earlier reading
+of the same numbers that this replaces. The bounds of those NOEs, made from the split intensities, carry the same
+problem: A11H2″–C12H6 asks for 4.1 Å or more, where every arm and model has about 2.5 Å. The order of the arms is
+unchanged.
 
 **The junction state.** Every arm holds P4 in the NMR's state (91–97 % α or ζ trans) and under-populates P5
 (A 18.5 %, B 21.5 %, C21 6.5 %, C24 5.7 %), while putting P6 (G5–C6), gauche(−) in the NMR, 72–86 % trans.
@@ -282,6 +293,22 @@ NMR range (−0.80); more trans at P4 or P6 fits worse (+0.72, +0.62). Arm B sho
 weakly; the C arms barely visit P5 trans. The R6 range within a run is small (0.132–0.135 in A), so these show
 direction, not size, and they agree with the reweighting: the data want P5 trans and less P6 trans.
 
+**Couplings and ³¹P shifts** (added afterwards, from the same trajectories): every sugar's coupling sums
+(Haasnoot–Altona; Table 3, ±1 Hz) and each phosphate's downfield offset from its α-or-ζ-trans population (about
+1.6 ppm for the whole population; Blommers et al.: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and P11
++0.6–1.0). Neither separates the conventions; both point at the force fields:
+
+- *Couplings.* 13–15 of the 30 measured sums fall within 1 Hz in every arm, RMS deviation 2.0 Hz; A and C21 agree
+  sum for sum. With OL21, Σ2′ comes out 3–5 Hz high for G1, G5, G7 and G13 (MD about 30.5 Hz, NMR 25.4–27.2): their
+  sugars are more mixed than the force field's nearly pure S. With OL24, C6, G7 and C10 come out too N-type (Σ1′
+  12.6–13.8 Hz against 14.8–15.7; Σ2″ 23–26 against 20–22). t4's own sums fit best with OL24 (B, C24: Σ2′ 29.7–30.2
+  against 29.2; A, C21: 30.5).
+- *³¹P.* Every arm puts P4 where the NMR does (+0.86 to +1.00 ppm against +1.0). None puts P5 downfield (−0.31 and
+  −0.32 ppm for A and B, −0.44 for C21 and C24, against +0.6–1.0 if P5 rather than P13 is the downfield one). Every
+  arm puts P6 (G5–C6) downfield (+0.58 to +0.84 ppm) where the NMR finds the bulk, which spreads over 0.85–1.0 ppm
+  in every arm, against the NMR's narrow band. That is the NOE reweighting's verdict again, from an independent
+  observable: the force fields put the junction's trans state at P6 instead of P5.
+
 **What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
 with OL24 (B 76.6 %, C24 81.6 %; OL21 about 96 %, above it).
@@ -289,6 +316,37 @@ with OL24 (B 76.6 %, C24 81.6 %; OL21 about 96 %, above it).
 On the measure that does not depend on the lower bounds' calibration, MDATK's convention fits t4 measurably better
 than the paper's unflipped topologies with both force fields. Every parameter set still under-weights the junction
 state the ³¹P shifts describe, which the follow-up runs address.
+
+### Torsion scans of the junction (dl7_junction_scan.mdatk.toml)
+
+The NMR data test the convention only through one duplex's ensemble. A direct test needs no NMR: the energy of
+turning ζ and α at a heterochiral junction, from quantum chemistry, against the force field under each typing.
+`junction_scan.py` and the project `dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) set
+it up:
+
+- **Fragments.** DL7's two junctions as dinucleoside monophosphates built by MDATK's builder: d(G-(L)T), D → L
+  as P4, and d((L)T-G), L → D as P5. Each gets an unsolvated Amber build with OL21 and OL24, which applies MDATK's
+  L-DNA library and junction typing.
+- **Two typings.** MDATK's, where the L oxygens get the types LS / LT with mirrored torsion terms, so ζ takes the
+  hand of O3′ and α of O5′. Against it, the same fragment with the L nucleotide typed as D, as in the paper's
+  systems.
+- **Scans.** ζ and α of the junction phosphate, every 15°, with ε, β, γ, both χ, both sugars' ν2, the terminal
+  hydroxyls and the other of α / ζ held. MM relaxed scans run with sander (generalized Born), once each way round,
+  keeping the lower energy. The QM inputs are ORCA relaxed scans (r2SCAN-3c, CPCM water) with the same torsions
+  held, then DLPNO-CCSD(T)/def2-TZVPP single points on their geometries.
+- **The comparison.** MM single points on the QM geometries under both typings (`junction_scan.py mm-on-qm`),
+  each profile from its own minimum, and the RMS difference from QM (`compare`). Identical geometries, so only the
+  energy terms differ.
+
+The MM side runs in minutes on a workstation and was run here. In each fragment the typings differ only in the
+torsion the convention assigns differently: α of d(G-(L)T), which belongs to the L nucleotide's O5′, and ζ of
+d((L)T-G), which belongs to its O3′. With OL21 the other torsion agrees to within 0.3 kcal/mol, and where the
+typings differ they move the profile by up to 0.7 (ζ of d((L)T-G)) and 1.0 kcal/mol (α of d(G-(L)T)): the size of
+the free-energy change the first runs' reweighting asks for at P5. With OL24 the L nucleotide typed as D also carries D sugar terms (k up
+to 7 kcal/mol). Its relaxed scans rearrange the strained sugar (up to 16 kcal/mol apart, at α 90–120° of
+d(G-(L)T)), so they show where the typings differ, not which is right. Which typing reproduces the junction is the
+QM comparison's answer, and it hasn't been run: it needs ORCA, about 2 × 2 × 24 constrained optimisations of a
+64-atom anion and their single points.
 
 ### Starting models (added after the first runs)
 
