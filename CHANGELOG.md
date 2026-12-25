@@ -35,7 +35,9 @@ the notes below.
   H2′ / H2″ both ways, and scores overlapping H2′ / H2″ peaks as sums (A11's resonate together, Table 2), which
   fits better in every arm. `--blocks N` scores each replica in consecutive blocks, to show whether a starting
   state holds. It back-calculates every sugar's coupling sums (Haasnoot–Altona, against Table 3) and each
-  phosphate's ³¹P offset from its α / ζ populations.
+  phosphate's ³¹P offset from its α / ζ populations, and splits each phosphate's trans population by the pucker
+  of the sugar on its 5′ side. The maximum-entropy reweighting also takes the coupling sums (alone and with the
+  NOEs), and reports how far the sugars' puckers and the junction's trans populations must move to fit them.
 - **DL7 junction torsion scans** (`validation/dl7/junction_scan.py`, `dl7_junction_scan.mdatk.toml`,
   `make_junction_scan_plan.py`). DL7's two junctions as dinucleoside monophosphates built by MDATK, typed by its
   Amber build (OL21, OL24) and with the L nucleotide typed as D. The plan writes relaxed MM scans of ζ and α of the

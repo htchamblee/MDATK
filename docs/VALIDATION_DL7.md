@@ -308,6 +308,28 @@ direction, not size, and they agree with the reweighting: the data want P5 trans
   arm puts P6 (G5–C6) downfield (+0.58 to +0.84 ppm) where the NMR finds the bulk, which spreads over 0.85–1.0 ppm
   in every arm, against the NMR's narrow band. That is the NOE reweighting's verdict again, from an independent
   observable: the force fields put the junction's trans state at P6 instead of P5.
+- *Sugar pucker and phosphate state.* Throughout the duplex a phosphate is rarely trans while its 5′ sugar is N
+  (1–9 % of those frames at the D–D steps, against 20–90 % while it is S); the 3′ sugar shows no such link. G5 → P6
+  follows the rule: P6 is trans in 7–19 % of the frames where G5 is N and 72–93 % where it is S. But G5 is N in
+  only about 1 % of the frames (300–720 of 75,000) in every arm, where Table 3 allows 0–35 %. At the NMR's
+  most N-rich G5 (65 % S), P6 would be trans about 55–60 % of the time instead of 72–86 %. That is a real share of
+  the P6 error, not all of it, and it can't touch P5: t4 is S in every frame. The couplings themselves don't ask
+  for that, though (next point): G5's sums are off in opposite directions for N (Σ1′ too low, Σ2′ too high), so
+  its misfit lies in the S geometry, not the N fraction, and the G5 route to P6 has no support in the data.
+- *Reweighting to the couplings.* Maximum-entropy weights under which each coupling sum lies within 1 Hz of
+  Table 3, alone and with every NOE restraint:
+  - With OL24 (B, C24) the runs already visit the puckers the NMR describes. At the strongest reweighting keeping
+    10 % of the frames, the RMS deviation falls from 2.0 to 1.1 Hz: C6, G7 and C10 move toward S (50 → 76 %,
+    56 → 76 %, 66–69 → 89 %; −0.55 to −0.85 kcal/mol) and G1 and G13 toward N (92–93 → 78 %, 79–85 → 69–71 %;
+    +0.3 to +0.8). Opposite signs for neighbouring sugars, so no single change to the sugar terms would do it.
+  - With OL21 (A, C21) the fit costs the sample: below 1 % of the frames are left by the time G1 and G7 reach
+    86 % and 76–79 % S. Those puckers are rarely visited at all.
+  - G5 stays 99 % S however hard the couplings pull, in every arm, and P6 barely moves (at most 81 → 77 %).
+    P5's trans population rises a little (by 1–14 points).
+  - With the NOEs too, fewer than 20 % of the frames are left at the weakest setting. There the NOEs drive the
+    familiar shift: P5 trans up (A 18 → 37 %, B 22 → 39 %, C21 7 → 17 %, C24 6 → 11 %), P6 down, t4's χ toward
+    the NMR range, and C10 toward S in every arm, as the couplings also ask. The two data sets don't conflict;
+    the NOEs demand far more of the ensemble. MDATK's arms again reach P5 trans more readily than the paper's.
 
 **What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only

@@ -290,14 +290,22 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     assert "== D:" in text and "== L:" in text and "names swapped by position in residue(s) 4" in text
     assert "observed NOEs:" in text and "non-NOEs:" in text and "of 41 silent" in text and "t4 N3 - A11 N1" in text
     rows = list(csv.DictReader(open(tmp_path / "dl7_noe.csv")))
-    assert len(rows) == 2 * (64 + 14 + 3 * 14 + 12) and {r["arm"] for r in rows} == {"D", "L"}
+    assert len(rows) == 2 * (64 + 14 + 3 * 14 + 12 + 12) and {r["arm"] for r in rows} == {"D", "L"}
+    assert "-- sugar pucker and phosphate state" in text
     assert "-- sugar couplings" in text and "-- 31P" in text and "degenerate: R6" in text
     assert "-- junction states" in text and "maximum-entropy reweighting to all 64 restraints" in text
     assert "P4: NMR alpha or zeta trans" in text and "t4 H2' / H2'' named the other way" in text
     junction = list(csv.DictReader(open(tmp_path / "dl7_junction.csv")))
-    assert len(junction) == 2 * 2 * 12  # per arm: 12 phosphates, in the runs and reweighted
-    d = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "D" and r["kind"] != "residue"}
-    l_ = {r["restraint"]: float(r["r_eff"]) for r in rows if r["arm"] == "L" and r["kind"] != "residue"}
+    # per arm: 12 phosphates, in the runs and reweighted to t4; the reweighting to the couplings (alone and with the
+    # NOEs): 7 sugars' S and P4-P6
+    assert len(junction) == 2 * (2 * 12 + 2 * (7 + 3))
+    assert "maximum-entropy reweighting to the 30 coupling sums" in text
+    def values(arm):
+        return {r["restraint"]: float(r["r_eff"]) for r in rows
+                if r["arm"] == arm and r["kind"] != "residue" and r["r_eff"]}
+
+    d, l_ = values("D"), values("L")
+    assert set(d) == set(l_)
     assert all(abs(d[k] - l_[k]) < 2e-3 for k in d)
     # A11's H2' / H2'' both ways, and the relaxation-matrix intensities: a mirror image scores the same
     assert "A11 H2' / H2'' named the other way" in text and "observed NOEs with A11's swapped" in text
@@ -472,6 +480,46 @@ def test_the_junction_scan_project(tmp_path):
     assert all(n.settings["water"] == "none" for n in shipped.workflow.nodes if n.tool == "amber-build")
     plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
     assert not [i for s in plan.steps.values() for i in s.issues if i.level == "error"]
+
+
+def test_maximum_entropy_with_linear_constraints():
+    """A coupling sum as a linear constraint: met by the runs, the weights stay uniform; asked for more of one
+    state, the reweighting moves its mean into the window and keeps the other constraint."""
+    an = module("dl7_analysis")
+    pytest.importorskip("scipy")
+    n = 400
+    x = np.where(np.arange(n) < n // 2, 10.0, 20.0)  # two states, mean 15
+    w, _lam = an.maxent([], [], linear=[(x, 14.0, 16.0)])
+    assert np.allclose(w, 1.0 / n)
+    w, _lam = an.maxent([], [], linear=[(x, 17.0, 19.0)], limit=50.0)
+    assert 16.95 <= float(np.sum(w * x)) <= 19.0 and an.ess(w) < 1.0
+    # beside an NOE-type restraint on another quantity, both are honoured
+    d = np.where(np.arange(n) % 2 == 0, 3.0, 5.0)
+    w, _lam = an.maxent([d], [dict(lower=3.8, upper=6.0, kind="noe")], linear=[(x, 14.0, 16.0)], limit=50.0)
+    assert 13.95 <= float(np.sum(w * x)) <= 16.05 and float(np.sum(w * d ** -6)) ** (-1 / 6) >= 3.79
+
+
+def test_pucker_and_phosphate_state():
+    """The pucker report: a phosphate trans exactly when its 5' sugar is N gives trans|N 100 %, trans|S 0 % and a
+    negative correlation; a class with too few frames is not quoted."""
+    an = module("dl7_analysis")
+    n = 1000
+    rng = np.random.default_rng(5)
+    north = rng.random(n) < 0.4
+
+    class Rep:
+        pass
+
+    rep = Rep()
+    rep.phase = {5: np.where(north, 10.0, 160.0), 6: np.full(n, 160.0)}
+    gauche = np.full(n, -70.0)
+    rep.torsions = {5: {"zeta": np.where(north, 180.0, -70.0), "alpha": gauche, "epsilon": np.full(n, -170.0),
+                        "beta": np.full(n, 175.0), "gamma": np.full(n, 50.0)}}
+    residues = [dict(res=k, name=nm) for k, nm in ((5, "G5"), (6, "C6"))]
+    lines, rows = an.pucker_phosphate_report("X", [rep], residues)
+    row = next(ln for ln in lines if ln.strip().startswith("G5-C6")).split()
+    assert row[3] == "100.0%" and row[4] == "-" and row[5] == "0.0%"  # trans|N, |east (no frames), |S
+    assert float(row[6]) == pytest.approx(-1.0) and rows[0]["p95"] == int(north.sum())
 
 
 def test_relaxation_matrix():

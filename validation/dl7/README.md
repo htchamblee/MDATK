@@ -184,6 +184,18 @@ divides between them is not measured. Scoring each overlapping pair as one summe
 naming (the first runs: R6 0.093–0.110, against 0.134–0.149 as named and 0.110–0.130 swapped). G3's H2′ / H2″
 (2.62 / 2.69 ppm) are merged the same way.
 
+**Reweighting to the couplings.** The frames are also reweighted (maximum entropy) so that every coupling sum
+lies within 1 Hz of Table 3, alone and together with every NOE restraint. The report gives the effective sample
+left, how many sums and NOEs then fit, the S fractions of G1, G5, G7, G13, C6, C10 and t4, the trans populations
+at P4–P6 and t4's χ in the NMR range, and the free-energy changes those shifts imply at the strongest reweighting
+that keeps 10 % of the frames. A state the runs hardly visit can't be reweighted into them: G5 is N in about 1 % of
+the frames.
+
+**Sugar pucker and phosphate state.** The report also splits each phosphate's α-or-ζ-trans population by the
+pucker of the sugar on its 5′ side (N, east, S) and correlates the two over the frames. It tests whether G5's sugar,
+nearly pure S in every run where the NMR has 65–100 % S, is what lets the trans state settle at P6 instead of P5.
+A pucker class with fewer than 200 frames isn't quoted.
+
 **Couplings and ³¹P.** The report also back-calculates every sugar's coupling sums (Haasnoot–Altona, against Table
 3, ±1 Hz) and each phosphate's ³¹P offset from its α-or-ζ-trans population (approximate: about 1.6 ppm for the whole
 population), against Blommers et al.'s qualitative ³¹P data: the bulk in a narrow band, P4 +1.0 ppm, P5 or P13 and
