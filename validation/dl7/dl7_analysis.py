@@ -25,6 +25,10 @@ glycosidic torsion.
   population, Gorenstein's correlation as Heddi et al. 2006 calibrate it for BI -> BII; approximate), relative to the
   median of the phosphates Blommers et al. find in the narrow bulk; theirs: P4 at 1.4 ppm against about 0.4, P4, P5
   and the C10-A11 phosphate 0.6-1.0 ppm downfield (P5 and the C12-G13 phosphate overlap).
+- Sugar pucker and phosphate state.  Each phosphate's alpha-or-zeta-trans population split by the pucker of the
+  sugar on its 5' side (N, east 90-135, S 135-270, as a D sugar's phase; BII-type zeta trans needs a high delta),
+  and the correlation of S with trans for the 5' and 3' sugars: whether an over-rigid S sugar (G5, Table 3's
+  x(S) 0.65-1.0, nearly pure S in the runs) lets the trans state sit at P6, where the NMR has gauche.
 - Intensities.  Table 4 also gives each NOE's intensity in the 200 ms NOESY (500 MHz, 25 C, D2O; scaled with the
   cytidine H5-H6 cross peaks).  The bounds are those intensities turned into distances (NOEFIT, -10 % / +25 %), and
   in every arm most misses are on the lower bounds.  The intensities themselves are compared with the full
@@ -277,7 +281,7 @@ class Replica:
             inv6 = np.array([np.linalg.norm(xyz[:, i] - xyz[:, j], axis=1) ** -6 for i, j in pairs])
             self.noe.append((inv6.sum(axis=0) if group == "sum" else inv6.mean(axis=0)) ** (-1.0 / 6.0))
         self.chi = {res: dihedral(*(xyz[:, i] for i in v)) % 360.0 for res, v in chi.items()}
-        self.south, self.hand = {}, {}
+        self.south, self.hand, self.phase = {}, {}, {}
         for res, at in sugar.items():
             c4, o4, c3, c5 = (xyz[0, i] for i in hand_atoms[res])
             self.hand[res] = "D" if np.dot(np.cross(o4 - c4, c3 - c4), c5 - c4) < 0 else "L"
@@ -287,6 +291,7 @@ class Replica:
                        dihedral(a[4], a[0], a[1], a[2])])
             south = (p >= 90.0) & (p < 270.0)
             self.south[res] = south if self.hand[res] == "D" else ~south  # S-type of an L sugar: P shifted by 180
+            self.phase[res] = p if self.hand[res] == "D" else (p + 180.0) % 360.0  # as a D sugar's
         self.hbond = np.linalg.norm(xyz[:, hb[0]] - xyz[:, hb[1]], axis=1)
         self.couplings = {res: sugar_couplings({n: xyz[:, i] for n, i in at.items()}) for res, at in coup_idx.items()}
         self.noe_alt = {res: {} for res in alt_idx}  # residue -> restraint -> per-frame distance
@@ -425,6 +430,56 @@ def phosphorus_report(name, reps, residues):
                  f"{P_TRANS_PPM * trans[10] - ref:+.2f} ppm")
     return lines, rows, (spread_bulk, P_TRANS_PPM * trans[3] - ref, P_TRANS_PPM * trans[4] - ref,
                          P_TRANS_PPM * trans[10] - ref)
+
+
+# ------------------------------------------------------------------------------------------------ sugar and phosphate
+# pseudorotation classes of a sugar (its phase as a D sugar's): N (C3'-endo side), east (O4'-endo / C1'-exo,
+# 90-135), S (C2'-endo side, 135-270)
+PUCKER_BINS = (("N", lambda p: (p < 90.0) | (p >= 270.0)), ("east", lambda p: (p >= 90.0) & (p < 135.0)),
+               ("S", lambda p: (p >= 135.0) & (p < 270.0)))
+MIN_BIN = 200  # frames: fewer in a class, and its trans population is not quoted
+
+
+def pucker_phosphate_report(name, reps, residues):
+    """Each phosphate's alpha-or-zeta-trans population split by the pucker of the sugar on its 5' side (the sugar
+    whose delta and epsilon lead into it: BII-type zeta trans needs a high delta), and the 3' side for comparison;
+    with the phi correlation of 'S' and 'trans' over the frames.  Does an over-rigid S sugar let the trans state
+    sit where the NMR has gauche (G5 -> P6)?"""
+    names = {r["res"]: r["name"] for r in residues}
+    steps = [res for res in sorted(reps[0].torsions) if res in reps[0].phase and res + 1 in reps[0].phase]
+    if not steps:
+        return [], []
+    lines = [f"   -- sugar pucker and phosphate state: alpha or zeta trans by the pucker of the 5' sugar (N, east "
+             f"90-135, S 135-270, as a D sugar's phase); '-' where a class has fewer than {MIN_BIN} frames; phi: "
+             "the correlation of the 5' (and 3') sugar's S with trans over the frames",
+             f"   {'phosphate':11s} {'5S %':>6s} {'N frames':>8s} {'trans|N':>8s} {'trans|east':>10s} "
+             f"{'trans|S':>8s} {'phi 5':>6s} {'phi 3':>6s} {'5 phase':>8s}"]
+    rows = []
+    for res in steps:
+        trans = np.concatenate([junction_state(rep.torsions[res]) for rep in reps])
+        p5 = np.concatenate([rep.phase[res] for rep in reps])
+        p3 = np.concatenate([rep.phase[res + 1] for rep in reps])
+        cells, out = [], {}
+        for label, test in PUCKER_BINS:
+            sel = test(p5)
+            out[label] = (100.0 * float(np.mean(trans[sel])) if sel.sum() >= MIN_BIN else None, int(sel.sum()))
+            cells.append(f"{out[label][0]:.1f}%" if out[label][0] is not None else "-")
+
+        def phi(sugar):
+            south = ((sugar >= 90.0) & (sugar < 270.0)).astype(float)
+            t = trans.astype(float)
+            return float(np.corrcoef(south, t)[0, 1]) if south.std() > 0 and t.std() > 0 else float("nan")
+
+        label = f"{names[res]}-{names[res + 1]}"
+        s_pct = 100.0 * float(np.mean((p5 >= 90.0) & (p5 < 270.0)))
+        lines.append(f"   {label:11s} {s_pct:5.1f}% {out['N'][1]:8d} {cells[0]:>8s} {cells[1]:>10s} {cells[2]:>8s} "
+                     f"{phi(p5):+6.2f} {phi(p3):+6.2f} {circ_mean(p5):7.1f}d")
+        phi5 = phi(p5)
+        rows.append(dict(arm=name, restraint=f"P{res + 1} ({label}) trans by 5' pucker", kind="pucker-phosphate",
+                         lower="", upper="", r_eff=round(phi5, 4) if math.isfinite(phi5) else "", p5=round(s_pct, 2), p95=out["N"][1],
+                         within=round(out["S"][0], 2) if out["S"][0] is not None else "", rms_out="",
+                         below=round(out["N"][0], 2) if out["N"][0] is not None else ""))
+    return lines, rows
 
 
 # ------------------------------------------------------------------------------------------------ measures
@@ -1010,6 +1065,9 @@ def main(argv=None):
         pl, pr, phos = phosphorus_report(name, reps, residues)
         lines += pl
         rows += pr
+        ul, ur = pucker_phosphate_report(name, reps, residues)
+        lines += ul
+        rows += ur
         hl, hr = h2_report(name, reps, noe)
         lines += hl
         h2_rows += hr
