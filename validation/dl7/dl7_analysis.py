@@ -425,8 +425,8 @@ def coupling_reweighting_report(name, reps, noe, residues, limits):
     frames = len(dists[0])
     uniform = np.full(frames, 1.0 / frames)
     lines = [f"   -- maximum-entropy reweighting to the {len(sums)} coupling sums (each within {SUM_ERROR:g} Hz of "
-             "Table 3), alone and with every NOE restraint: effective sample, sums within 1 Hz, NOE within, S fractions, "
-             "alpha-or-zeta trans at P4-P6 (NMR: P4 and P5 trans, P6 gauche), t4's chi in the NMR range"]
+             "Table 3), alone and with every NOE restraint: effective sample, sums within 1 Hz, NOE within, S "
+             "fractions, alpha-or-zeta trans at P4-P6 (NMR: P4 and P5 trans, P6 gauche), t4's chi in the NMR range"]
     rows, chosen = [], {}
     for set_name, use_noe in (("couplings", False), ("couplings + NOEs", True)):
         lines.append(f"   to the {set_name}:")
@@ -543,8 +543,9 @@ def pucker_phosphate_report(name, reps, residues):
     if not steps:
         return [], []
     lines = [f"   -- sugar pucker and phosphate state: alpha or zeta trans by the pucker of the 5' sugar (N, east "
-             f"90-135, S 135-270, as a D sugar's phase); '-' where a class has fewer than {MIN_BIN} frames; phi: "
-             "the correlation of the 5' (and 3') sugar's S with trans over the frames",
+             f"90-135, S 135-270, as a D sugar's phase); '-' where a class has fewer than {MIN_BIN} frames; 5S % "
+             "and phi (the correlation of the 5' and 3' sugar's S with trans over the frames) take S as 90-270, "
+             "east included, as the rest of the report does",
              f"   {'phosphate':11s} {'5S %':>6s} {'N frames':>8s} {'trans|N':>8s} {'trans|east':>10s} "
              f"{'trans|S':>8s} {'phi 5':>6s} {'phi 3':>6s} {'5 phase':>8s}"]
     rows = []
