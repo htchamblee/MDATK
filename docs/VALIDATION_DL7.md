@@ -308,6 +308,12 @@ direction, not size, and they agree with the reweighting: the data want P5 trans
   arm puts P6 (G5–C6) downfield (+0.58 to +0.84 ppm) where the NMR finds the bulk, which spreads over 0.85–1.0 ppm
   in every arm, against the NMR's narrow band. That is the NOE reweighting's verdict again, from an independent
   observable: the force fields put the junction's trans state at P6 instead of P5.
+- *Sugar pucker and phosphate state.* Throughout the duplex a phosphate is rarely trans while its 5′ sugar is N
+  (1–9 % of those frames at the D–D steps, against 20–90 % while it is S); the 3′ sugar shows no such link. G5 → P6
+  follows the rule: P6 is trans in 7–19 % of the frames where G5 is N and 72–93 % where it is S. But G5 is N in
+  only about 1 % of the frames (300–720 of 75,000) in every arm, where Table 3 allows 0–35 %. At the NMR's
+  most N-rich G5 (65 % S), P6 would be trans about 55–60 % of the time instead of 72–86 %. That is a real share of
+  the P6 error, not all of it, and it can't touch P5: t4 is S in every frame.
 
 **What did not discriminate.** The non-NOEs computed at 500 ms (14–15 of 41 below Table 4's weakest NOE in every
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
