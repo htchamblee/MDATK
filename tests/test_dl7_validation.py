@@ -296,7 +296,10 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     assert "-- junction states" in text and "maximum-entropy reweighting to all 64 restraints" in text
     assert "P4: NMR alpha or zeta trans" in text and "t4 H2' / H2'' named the other way" in text
     junction = list(csv.DictReader(open(tmp_path / "dl7_junction.csv")))
-    assert len(junction) == 2 * 2 * 12  # per arm: 12 phosphates, in the runs and reweighted
+    # per arm: 12 phosphates, in the runs and reweighted to t4; the reweighting to the couplings (alone and with the
+    # NOEs): 7 sugars' S and P4-P6
+    assert len(junction) == 2 * (2 * 12 + 2 * (7 + 3))
+    assert "maximum-entropy reweighting to the 30 coupling sums" in text
     def values(arm):
         return {r["restraint"]: float(r["r_eff"]) for r in rows
                 if r["arm"] == arm and r["kind"] != "residue" and r["r_eff"]}
@@ -477,6 +480,23 @@ def test_the_junction_scan_project(tmp_path):
     assert all(n.settings["water"] == "none" for n in shipped.workflow.nodes if n.tool == "amber-build")
     plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
     assert not [i for s in plan.steps.values() for i in s.issues if i.level == "error"]
+
+
+def test_maximum_entropy_with_linear_constraints():
+    """A coupling sum as a linear constraint: met by the runs, the weights stay uniform; asked for more of one
+    state, the reweighting moves its mean into the window and keeps the other constraint."""
+    an = module("dl7_analysis")
+    pytest.importorskip("scipy")
+    n = 400
+    x = np.where(np.arange(n) < n // 2, 10.0, 20.0)  # two states, mean 15
+    w, _lam = an.maxent([], [], linear=[(x, 14.0, 16.0)])
+    assert np.allclose(w, 1.0 / n)
+    w, _lam = an.maxent([], [], linear=[(x, 17.0, 19.0)], limit=50.0)
+    assert 16.95 <= float(np.sum(w * x)) <= 19.0 and an.ess(w) < 1.0
+    # beside an NOE-type restraint on another quantity, both are honoured
+    d = np.where(np.arange(n) % 2 == 0, 3.0, 5.0)
+    w, _lam = an.maxent([d], [dict(lower=3.8, upper=6.0, kind="noe")], linear=[(x, 14.0, 16.0)], limit=50.0)
+    assert 13.95 <= float(np.sum(w * x)) <= 16.05 and float(np.sum(w * d ** -6)) ** (-1 / 6) >= 3.79
 
 
 def test_pucker_and_phosphate_state():

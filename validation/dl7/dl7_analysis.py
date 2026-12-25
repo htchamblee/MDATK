@@ -25,6 +25,10 @@ glycosidic torsion.
   population, Gorenstein's correlation as Heddi et al. 2006 calibrate it for BI -> BII; approximate), relative to the
   median of the phosphates Blommers et al. find in the narrow bulk; theirs: P4 at 1.4 ppm against about 0.4, P4, P5
   and the C10-A11 phosphate 0.6-1.0 ppm downfield (P5 and the C12-G13 phosphate overlap).
+- Reweighting to the couplings.  Maximum-entropy weights of the frames under which every coupling sum lies within
+  1 Hz of Table 3, alone and with every NOE restraint: how far the sugars' S fractions, the trans populations at
+  P4-P6 and t4's chi must move, and the free-energy changes that implies, at the strongest reweighting that keeps
+  10 % of the frames.
 - Sugar pucker and phosphate state.  Each phosphate's alpha-or-zeta-trans population split by the pucker of the
   sugar on its 5' side (N, east 90-135, S 135-270, as a D sugar's phase; BII-type zeta trans needs a high delta),
   and the correlation of S with trans for the 5' and 3' sugars: whether an over-rigid S sugar (G5, Table 3's
@@ -359,6 +363,95 @@ def coupling_sums(j):
 SUM_ERROR = 1.0  # Hz, Blommers et al.'s error of a sum
 
 
+def frame_sums(j):
+    """Per-frame coupling sums (Hz) from per-frame couplings: Sigma 1', 2', 2''."""
+    return {"1'": j["1'2'"] + j["1'2''"], "2'": j["1'2'"] + j["2'3'"] + GEMINAL,
+            "2''": j["1'2''"] + j["2''3'"] + GEMINAL}
+
+
+REWEIGHT_SUGARS = ("G1", "G5", "G7", "G13", "C6", "C10", "t4")  # the sugars the couplings question
+
+
+def coupling_reweighting_report(name, reps, noe, residues, limits):
+    """Maximum-entropy reweighting of the frames to the coupling sums (each within Table 3's 1 Hz), alone and with
+    every NOE restraint: the effective sample, how many sums and NOEs then fit, the S fractions of the sugars the
+    couplings question, the trans populations at P4, P5 and P6, and t4's chi in the NMR range.  At the strongest
+    reweighting keeping 10 % of the frames, the free-energy changes those shifts imply.  A state the runs hardly
+    visit cannot be reweighted into them."""
+    names = {r["res"]: r["name"] for r in residues}
+    sums = []  # (label, per-frame values, NMR value)
+    for r in residues:
+        res = r["res"]
+        if res not in reps[0].couplings:
+            continue
+        per_frame = frame_sums({k: np.concatenate([rep.couplings[res][k] for rep in reps]) for k in
+                                reps[0].couplings[res]})
+        for k, nmr in r["sums"].items():
+            sums.append((f"{r['name']} {k}", per_frame[k], nmr))
+    if not sums:
+        return [], []
+    linear = [(v, nmr - SUM_ERROR, nmr + SUM_ERROR) for _l, v, nmr in sums]
+    dists = [np.concatenate([rep.noe[k] for rep in reps]) for k in range(len(noe))]
+    obs = [k for k, n in enumerate(noe) if n["kind"] == "noe"]
+    south = {names[res]: np.concatenate([rep.south[res] for rep in reps]) for res in reps[0].south}
+    state = {res: np.concatenate([junction_state(rep.torsions[res]) for rep in reps]) for res in (3, 4, 5)
+             if res in reps[0].torsions}
+    t4 = next((r for r in residues if r["name"] == "t4"), None)
+    chi_in = (np.concatenate([(rep.chi[T4] >= t4["chi"][0]) & (rep.chi[T4] <= t4["chi"][1]) for rep in reps])
+              if t4 and t4["chi"] else None)
+    sugars = [s_ for s_ in REWEIGHT_SUGARS if s_ in south]
+    trans_cols = [f"P{res + 1}" for res in state]
+
+    def measures(w):
+        fit = [abs(float(np.sum(w * v)) - nmr) for _l, v, nmr in sums]
+        within = int(sum(d <= SUM_ERROR for d in fit))
+        rms = float(np.sqrt(np.mean(np.square(fit))))
+        noe_within = float(np.mean([weighted_stats(dists[k], w, noe[k]["lower"], noe[k]["upper"])["within"]
+                                    for k in obs]))
+        s_pct = [100.0 * float(np.sum(w * south[s_])) for s_ in sugars]
+        tr = [100.0 * float(np.sum(w * state[res])) for res in state]
+        chi = 100.0 * float(np.sum(w * chi_in)) if chi_in is not None else float("nan")
+        return within, rms, noe_within, s_pct, tr, chi
+
+    head = (f"   {'limit':>6s} {'eff.':>6s} {'sums ok':>7s} {'RMS Hz':>6s} {'NOE in':>6s} "
+            + " ".join(f"{s_ + ' S':>6s}" for s_ in sugars) + " " + " ".join(f"{c + ' t':>6s}" for c in trans_cols)
+            + f" {'t4 chi':>6s}")
+
+    def row(label, w):
+        within, rms, nw, s_pct, tr, chi = measures(w)
+        return (f"   {label:>6s} {100.0 * ess(w):5.1f}% {within:3d}/{len(sums):<3d} {rms:6.2f} {nw:5.1f}% "
+                + " ".join(f"{v:5.1f}%" for v in s_pct) + " " + " ".join(f"{v:5.1f}%" for v in tr) + f" {chi:5.1f}%")
+
+    frames = len(dists[0])
+    uniform = np.full(frames, 1.0 / frames)
+    lines = [f"   -- maximum-entropy reweighting to the {len(sums)} coupling sums (each within {SUM_ERROR:g} Hz of "
+             "Table 3), alone and with every NOE restraint: effective sample, sums within 1 Hz, NOE within, S fractions, "
+             "alpha-or-zeta trans at P4-P6 (NMR: P4 and P5 trans, P6 gauche), t4's chi in the NMR range"]
+    rows, chosen = [], {}
+    for set_name, use_noe in (("couplings", False), ("couplings + NOEs", True)):
+        lines.append(f"   to the {set_name}:")
+        lines.append(head)
+        lines.append(row("MD", uniform))
+        for lim in limits:
+            w, _lam = maxent(dists if use_noe else [], noe if use_noe else [], limit=lim, linear=linear)
+            lines.append(row(f"{lim:g}", w))
+            if ess(w) >= QUOTE_ESS:
+                chosen[set_name] = (lim, w)
+    for set_name, (lim, w) in chosen.items():
+        within, rms, nw, s_pct, tr, chi = measures(w)
+        _w0, _r0, _n0, s0, t0, c0 = measures(uniform)
+        parts = []
+        for label, p0, p1 in list(zip([s_ + " S" for s_ in sugars], s0, s_pct)) + list(zip(trans_cols, t0, tr)):
+            g, text = ddg(p0 / 100.0, p1 / 100.0, frames, ess(w) * frames)
+            parts.append(f"{label} {p0:.1f} -> {p1:.1f} % ({text})")
+            rows.append(dict(arm=name, item=f"{label} (reweighted to the {set_name}, limit {lim:g})",
+                             md=round(p0, 3), replicas="", reweighted=round(p1, 3),
+                             ddg_kcal=round(g, 3) if g is not None else "", note="couplings"))
+        lines.append(f"   to the {set_name}, limit {lim:g} (the strongest keeping {100 * QUOTE_ESS:.0f} % of the "
+                     f"frames): " + "; ".join(parts))
+    return lines, rows
+
+
 def couplings_report(name, reps, residues):
     """Every residue's coupling sums from the frames against Table 3 (Blommers et al.: +/- 1 Hz)."""
     lines = [f"   -- sugar couplings (Haasnoot-Altona, |J2'2''| {GEMINAL:g} Hz): Sigma 1' / 2' / 2'' (Hz), MD against "
@@ -476,7 +569,8 @@ def pucker_phosphate_report(name, reps, residues):
                      f"{phi(p5):+6.2f} {phi(p3):+6.2f} {circ_mean(p5):7.1f}d")
         phi5 = phi(p5)
         rows.append(dict(arm=name, restraint=f"P{res + 1} ({label}) trans by 5' pucker", kind="pucker-phosphate",
-                         lower="", upper="", r_eff=round(phi5, 4) if math.isfinite(phi5) else "", p5=round(s_pct, 2), p95=out["N"][1],
+                         lower="", upper="", r_eff=round(phi5, 4) if math.isfinite(phi5) else "",
+                         p5=round(s_pct, 2), p95=out["N"][1],
                          within=round(out["S"][0], 2) if out["S"][0] is not None else "", rms_out="",
                          below=round(out["N"][0], 2) if out["N"][0] is not None else ""))
     return lines, rows
@@ -797,12 +891,13 @@ def junction_state(tors):
     return (np.abs(tors["alpha"]) >= 120.0) | (np.abs(tors["zeta"]) >= 120.0)
 
 
-def maxent(dists, noe, prior=None, limit=10.0):
+def maxent(dists, noe, prior=None, limit=10.0, linear=()):
     """Maximum-entropy weights of the frames (least change from ``prior``, uniform when None) under which every
     restraint's r^-6 average lies within its bounds: an observed NOE's <d^-6>^(-1/6) between its bounds, a non-NOE's
     at least its lower bound.  The dual problem with each Lagrange multiplier in [0, limit]: a restraint that no
-    reweighting can meet stays violated instead of the weights collapsing onto a few frames.  Returns (weights,
-    multipliers); needs scipy."""
+    reweighting can meet stays violated instead of the weights collapsing onto a few frames.  ``linear``: further
+    constraints on plain averages, [(per-frame values, lower, upper)] (a coupling sum within its error).  Returns
+    (weights, multipliers); needs scipy."""
     from scipy.optimize import minimize
 
     cols, bound = [], []
@@ -814,6 +909,12 @@ def maxent(dists, noe, prior=None, limit=10.0):
         if math.isfinite(n["upper"]):  # <d^-6> >= upper^-6
             cols.append(-s * n["upper"] ** 6)
             bound.append(-1.0)
+    for values, lower, upper in linear:  # lower <= <x> <= upper, each side scaled to 1
+        x = np.asarray(values, dtype=float)
+        cols.append(x / upper)
+        bound.append(1.0)
+        cols.append(-x / lower)
+        bound.append(-1.0)
     h, b = np.array(cols).T, np.array(bound)
     frames = h.shape[0]
     logw0 = np.log(prior / prior.sum()) if prior is not None else np.full(frames, -math.log(frames))
@@ -1085,6 +1186,9 @@ def main(argv=None):
             jl, jr = junction_report(name, reps, noe, residues, args.maxent_limits)
             lines += jl
             junction_rows += jr
+            kl, kr = coupling_reweighting_report(name, reps, noe, residues, args.maxent_limits)
+            lines += kl
+            junction_rows += kr
         lines.append("")
         summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity, coup, phos))
     lines.append(f"{'arm':10s} {'NOE within':>11s} {'RMS out':>8s} {'non-NOEs':>9s} {'t4 chi':>7s} {'t4 chi NMR':>11s} "
