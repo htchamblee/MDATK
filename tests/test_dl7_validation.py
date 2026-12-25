@@ -5,14 +5,12 @@ chi of a D and an L duplex alike, and counts NOE satisfaction as Bao, Xu & Huang
 bounds.  (The paper's DL7 files, the MD and
 AmberTools are not needed here.)"""
 
-import argparse
 import csv
 import hashlib
 import importlib.util
+import json
 import math
 import os
-import re
-import shutil
 import sys
 import warnings
 
@@ -297,9 +295,11 @@ def test_the_command(duplexes, tmp_path, monkeypatch):
     assert "P4: NMR alpha or zeta trans" in text and "t4 H2' / H2'' named the other way" in text
     junction = list(csv.DictReader(open(tmp_path / "dl7_junction.csv")))
     # per arm: 12 phosphates, in the runs and reweighted to t4; the reweighting to the couplings (alone and with the
-    # NOEs): 7 sugars' S and P4-P6
-    assert len(junction) == 2 * (2 * 12 + 2 * (7 + 3))
+    # NOEs): 7 sugars' S and P4-P6; the rotamer pairs of the NMR and of 36LL at the two junctions, and t4's epsilon
+    assert len(junction) == 2 * (2 * 12 + 2 * (7 + 3) + 2 + 3 + 1)
+    assert "-- junction phosphates by rotamer pair" in text and "the junction rule: not reweighted" in text
     assert "maximum-entropy reweighting to the 30 coupling sums" in text
+
     def values(arm):
         return {r["restraint"]: float(r["r_eff"]) for r in rows
                 if r["arm"] == arm and r["kind"] != "residue" and r["r_eff"]}
@@ -396,90 +396,247 @@ def test_degenerate_h2_pairs_are_scored_as_one_peak():
     assert sum(len(rows) for _l, rows in merged) == len(an.intensity_rows(noe))
 
 
-def _fragment_topology(tmp_path, seq="(L)TG"):
-    """A minimal parm7 (names, labels, pointers) and rst7 of a builder fragment, in the order Amber would read it."""
-    text = B.build_helix(seq, partner="none", na="dna", hydrogens=True, scheme="amber")
-    residues, xyz = [], []
-    for ln in text.splitlines():
-        if ln.startswith("ATOM"):
-            key = int(ln[22:26])
-            if not residues or residues[-1][0] != key:
-                residues.append((key, ln[17:21].strip(), []))
-            residues[-1][2].append(ln[12:16].strip())
-            xyz.append([float(ln[30:38]), float(ln[38:46]), float(ln[46:54])])
-    names = [n for _k, _l, ns in residues for n in ns]
-    pointers, n = [], 1
-    for _k, _l, ns in residues:
-        pointers.append(n)
-        n += len(ns)
-
-    def block(flag, fmt, values, width, per):
-        rows = ["".join(f"{v:<{width}s}" if isinstance(v, str) else f"{v:>{width}d}" for v in values[i:i + per])
-                for i in range(0, len(values), per)]
-        return [f"%FLAG {flag}", f"%FORMAT({fmt})"] + rows
-
-    parm7 = tmp_path / "frag.parm7"
-    parm7.write_text("\n".join(["%VERSION test"] + block("ATOM_NAME", "20a4", names, 4, 20)
-                               + block("RESIDUE_LABEL", "20a4", [lab for _k, lab, _n in residues], 4, 20)
-                               + block("RESIDUE_POINTER", "10I8", pointers, 8, 10)) + "\n")
-    rst7 = tmp_path / "frag.rst7"
-    module("junction_scan").write_rst7(str(rst7), np.array(xyz))
-    return str(parm7), str(rst7)
+ZETA_D = [(0.9, 1, 2.0), (1.0, 2, 351.0)]
+ALPHA_D = [(0.3, 1, 102.0), (0.6, 2, 359.7), (0.25, 3, 299.9)]
 
 
-def test_junction_scan_qm_inputs_and_energies(tmp_path):
-    """junction_scan.py: the ORCA scan of zeta at an L -> D junction, its held torsions on the right atoms, and the
-    energies read back from a scan's geometries and single points."""
-    js = module("junction_scan")
-    parm7, rst7 = _fragment_topology(tmp_path)
-    top = js.Topology(parm7)
-    assert top.labels == ["LDT", "DG3"] and top.n == 64
-    js.qm_inputs(argparse.Namespace(parm7=parm7, rst7=rst7, torsion="zeta", out=str(tmp_path / "qm"), nprocs=4,
-                                    maxcore=2000))
-    inp = (tmp_path / "qm" / "zeta_scan.inp").read_text()
-    scan = re.search(r"D (\d+) (\d+) (\d+) (\d+) = (-?\d+), (-?\d+), 24", inp)
-    assert [top.key[int(i)] for i in scan.groups()[:4]] == [(1, "C3'"), (1, "O3'"), (2, "P"), (2, "O5'")]
-    assert int(scan.group(6)) - int(scan.group(5)) == 345 and int(scan.group(5)) % 15 == 0
-    held = re.findall(r"\{ D (\d+) (\d+) (\d+) (\d+) C \}", inp)
-    assert len(held) == 10 and "* xyzfile -1 1 zeta_scan.xyz" in inp and "r2SCAN-3c CPCM(water) Opt" in inp
-    chis = [[top.key[int(i)] for i in h] for h in held if top.key[int(h[2])][1] in ("N1", "N9")]
-    assert chis == [[(1, "O4'"), (1, "C1'"), (1, "N1"), (1, "C2")], [(2, "O4'"), (2, "C1'"), (2, "N9"), (2, "C4")]]
-    assert "DLPNO-CCSD(T) def2-TZVPP" in (tmp_path / "qm" / "zeta_scan_singlepoints.sh").read_text()
-    # an ORCA scan's geometries (energy in the comment line) and one single point
-    xyz_lines = (tmp_path / "qm" / "zeta_scan.xyz").read_text().splitlines()
-    for k, e in ((1, -2500.0), (2, -2500.002)):
-        (tmp_path / "qm" / f"zeta_scan.{k:03d}.xyz").write_text(
-            "\n".join([xyz_lines[0], f"Coordinates from ORCA-job zeta_scan E {e}"] + xyz_lines[2:]) + "\n")
-    (tmp_path / "qm" / "zeta_scan.002.sp.out").write_text("FINAL SINGLE POINT ENERGY     -2501.000000000\n")
-    got = js.qm_energies(str(tmp_path / "qm"), "zeta")
-    assert got[1][1] == pytest.approx(-2500.0 * js.KCAL_PER_HARTREE) and got[2][1] == pytest.approx(
-        -2501.0 * js.KCAL_PER_HARTREE)  # the single point where there is one
+def _junction_parm7(path, hands, odd_step=False):
+    """A minimal parm7 of DL7's 14 residues with only the zeta and alpha terms, in the D hand except those of ``hands``
+    (zeta, alpha at G3-t4; zeta, alpha at t4-G5); an improper and a water-like tail that must be ignored."""
+    flip = lambda s: [(k, n, (-ph) % 360.0) for k, n, ph in s]  # noqa: E731
+    names, pointers, where = [], [], {}
+    for res in range(1, 16):
+        pointers.append(len(names) + 1)
+        for a in (["O", "H1", "H2"] if res == 15 else ["P"] * (res not in (1, 8)) + ["O5'", "C5'", "C3'", "O3'"]):
+            where[(res, a)] = len(names)
+            names.append(a)
+    types, rows = [], []
+    wanted = dict(zip(((3, "zeta"), (3, "alpha"), (4, "zeta"), (4, "alpha")), hands))
+    for res in [r for r in range(1, 14) if r != 7]:
+        for t, series, quad in (
+                ("zeta", ZETA_D, ((res, "C3'"), (res, "O3'"), (res + 1, "P"), (res + 1, "O5'"))),
+                ("alpha", ALPHA_D, ((res, "O3'"), (res + 1, "P"), (res + 1, "O5'"), (res + 1, "C5'")))):
+            series = flip(series) if wanted.get((res, t)) == "L" else series
+            series = series[:1] if odd_step and (res, t) == (5, "zeta") else series
+            at = [where[a] for a in quad]
+            at = at[::-1] if res % 2 else at  # either direction
+            for m, term in enumerate(series):
+                types.append(term)
+                rows += [3 * at[0], 3 * at[1], (-1 if m else 1) * 3 * at[2], 3 * at[3], len(types)]
+    types.append((9.9, 2, 180.0))
+    rows += [3 * where[(2, "O5'")], 3 * where[(2, "C5'")], 3 * where[(2, "C3'")], -3 * where[(2, "O3'")], len(types)]
+
+    def block(flag, fmt, values, cell, per):
+        return [f"%FLAG {flag}", f"%FORMAT({fmt})"] + ["".join(cell(v) for v in values[k:k + per])
+                                                         for k in range(0, len(values), per)]
+
+    lines = ["%VERSION  VERSION_STAMP = V0001.000"] + block("ATOM_NAME", "20a4", names, "{:<4s}".format, 20)
+    lines += block("RESIDUE_POINTER", "10I8", pointers, "{:8d}".format, 10)
+    for flag, k, scale in (("DIHEDRAL_FORCE_CONSTANT", 0, 1.0), ("DIHEDRAL_PERIODICITY", 1, 1.0),
+                           ("DIHEDRAL_PHASE", 2, math.pi / 180.0)):
+        lines += block(flag, "5E16.8", [t[k] * scale for t in types], "{:16.8E}".format, 5)
+    lines += block("DIHEDRALS_INC_HYDROGEN", "10I8", [], "{:8d}".format, 10)
+    lines += block("DIHEDRALS_WITHOUT_HYDROGEN", "10I8", rows, "{:8d}".format, 10)
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
 
 
-@pytest.mark.skipif(not (shutil.which("tleap") and shutil.which("sander")), reason="needs AmberTools")
-def test_junction_scan_mm(tmp_path):  # pragma: no cover - AmberTools only
-    js = module("junction_scan")
-    parm7, rst7 = _fragment_topology(tmp_path, "G(L)T")
-    js.topologies(argparse.Namespace(parm7=parm7, rst7=rst7, ff="ol21", out=str(tmp_path / "alld")))
-    assert (tmp_path / "alld" / "all_d.parm7").exists()
+def test_the_junction_rule_of_a_topology(tmp_path):
+    """The hands of the zeta and alpha terms across the two junctions, read from the arm's own parm7."""
+    an = module("dl7_analysis")
+    for name, hands in (("mdatk", "DLLD"), ("paper", "DDDD"), ("opposite", "LDDL")):
+        terms = an.read_dihedrals(_junction_parm7(tmp_path / f"{name}.parm7", hands))
+        junction, found = an.junction_terms(terms)
+        assert found == tuple(hands) and found in an.RULES.values()
+        own, d, l_ = junction[(3, "alpha")]
+        assert an.same_series(d, ALPHA_D) and an.same_series(l_, an.mirrored(ALPHA_D))
+        assert an.same_series(own, d if hands[1] == "D" else l_)
+    # terms that are neither hand's, or that differ between the D-D steps: no rule can be named
+    terms = an.read_dihedrals(_junction_parm7(tmp_path / "odd.parm7", "DDDD", odd_step=True))
+    assert an.junction_terms(terms) == (None, None)
+    pdb = tmp_path / "a.pdb"
+    pdb.write_text("ATOM      1  P    DG A   1       0.000   0.000   0.000\n")
+    assert an.read_dihedrals(str(pdb)) is None
 
 
-def test_the_junction_scan_project(tmp_path):
-    shipped = Project.load(os.path.join(HERE, "dl7_junction_scan.mdatk.toml"))
-    made = module("make_junction_scan_plan").plan()
-    strip = lambda wf: [(n.id, n.tool, n.title, n.folder_tag,  # noqa: E731
-                         {k: v for k, v in TOOLS[n.tool].normalise(n.settings).items()
-                          if k not in ("script_file", "path")})
-                        for n in wf.nodes]
-    assert strip(shipped.workflow) == strip(made.workflow), \
-        "regenerate: python3 validation/dl7/make_junction_scan_plan.py"
-    tools = [n.tool for n in shipped.workflow.nodes]
-    assert tools.count("structure-builder") == 2 and tools.count("amber-build") == 4 and tools.count("user-script") == 4
-    seqs = sorted(n.settings["sequence"] for n in shipped.workflow.nodes if n.tool == "structure-builder")
-    assert seqs == ["(L)TG", "G(L)T"]
-    assert all(n.settings["water"] == "none" for n in shipped.workflow.nodes if n.tool == "amber-build")
-    plan = Plan(shipped.workflow, root=str(tmp_path), stamp="t")
-    assert not [i for s in plan.steps.values() for i in s.issues if i.level == "error"]
+@pytest.fixture(scope="module")
+def two_states(tmp_path_factory):
+    """DL7 in two frames: as built (G3-t4 zeta g-, alpha trans) and with G1-G3 turned about t4's O5'-P until alpha is
+    gauche(+)."""
+    an = module("dl7_analysis")
+    text = B.build_helix("GCG(L)TGCG", na="dna", hydrogens=True, scheme="amber", start=(1, 8))
+    atoms = [ln for ln in text.splitlines() if ln.startswith("ATOM")]
+    key = [(int(ln[22:26]), ln[12:16].strip()) for ln in atoms]
+    x = np.array([[float(ln[30:38]), float(ln[38:46]), float(ln[46:54])] for ln in atoms])
+    at = {k: i for i, k in enumerate(key)}
+    quad = [at[k] for k in ((3, "O3'"), (4, "P"), (4, "O5'"), (4, "C5'"))]
+    moving = [i for i, (res, a) in enumerate(key) if res <= 3 or (res == 4 and a in ("OP1", "OP2"))]
+    now = float(an.dihedral(*(x[i] for i in quad)))
+    y = x.copy()
+    axis = x[quad[1]] - x[quad[2]]
+    best = None
+    for sign in (1, -1):
+        r = B._turn_matrix(axis, sign * (70.0 - now))
+        z = x.copy()
+        z[moving] = (x[moving] - x[quad[1]]) @ r.T + x[quad[1]]
+        got = float(an.dihedral(*(z[i] for i in quad)))
+        best = z if abs(got - 70.0) < 0.1 else best
+    y = best
+    out = []
+    for m, xyz in enumerate((x, y), 1):
+        out.append(f"MODEL     {m:4d}")
+        out += [ln[:30] + "".join(f"{v:8.3f}" for v in p) + ln[54:] for ln, p in zip(atoms, xyz)]
+        out.append("ENDMDL")
+    path = tmp_path_factory.mktemp("two") / "t.pdb"
+    path.write_text("\n".join(out) + "\nEND\n")
+    return str(path)
+
+
+def test_rotamer_pairs_and_the_opposite_rule(two_states, tmp_path, monkeypatch):
+    """The junction phosphates' rotamer pairs, each scored on its own frames; and the runs reweighted to the other
+    rules: the populations and the relaxation matrix with the weights exp(-dV/kT) of the four junction terms."""
+    warnings.filterwarnings("ignore")
+    an = module("dl7_analysis")
+    monkeypatch.setattr(an, "MIN_BIN", 1)
+    here = lambda name: os.path.join(HERE, name)  # noqa: E731
+    noe, residues = an.read_noe(here("dl7_noe_bounds.csv")), an.read_residues(here("dl7_residues_nmr.csv"))
+    junction, hands = an.junction_terms(an.read_dihedrals(_junction_parm7(tmp_path / "a.parm7", "DLLD")))
+    rep = an.Replica(two_states, [two_states], noe, residues, junction=junction)
+    t = rep.torsions
+    assert [str(v) for v in an.rotamer(t[3]["alpha"])] == ["t", "g+"] and set(an.rotamer(t[3]["zeta"])) == {"g-"}
+    # the energy of each rule against the arm's own, by hand
+    v = an.torsion_energy
+    flip = an.mirrored
+    for rule, h in an.RULES.items():
+        expected = sum(v(s if x == "D" else flip(s), phi) - v(s if o == "D" else flip(s), phi) for s, x, o, phi in (
+            (ZETA_D, h[0], "D", t[3]["zeta"]), (ALPHA_D, h[1], "L", t[3]["alpha"]),
+            (ZETA_D, h[2], "L", t[4]["zeta"]), (ALPHA_D, h[3], "D", t[4]["alpha"])))
+        assert np.allclose(rep.rule_dv[rule], expected, atol=1e-3)
+    assert np.allclose(rep.rule_dv["zeta by O3', alpha by O5' (MDATK)"], 0.0, atol=1e-6)
+    # the pair table: one frame each, its own relaxation matrix
+    pairs = rep.rm_pairs[3]
+    assert set(pairs) == {("g-", "t"), ("g-", "g+")} and all(n == 1 for _m, n in pairs.values())
+    assert np.allclose((pairs[("g-", "t")][0] + pairs[("g-", "g+")][0]) / 2, rep.rm_s)
+    lines, rows = an.junction_pairs_report("X", [rep], noe, residues, 1.5)
+    row = next(ln for ln in lines if ln.split()[:2] == ["G3-t4", "g-/t"])
+    assert "50.0%" in row and row.endswith("NMR, 36LL") and "nan" not in row
+    assert any(ln.split()[:3] == ["G3-t4", "t/g+", "0.0%"] and ln.endswith("NMR") for ln in lines)
+    assert any("epsilon of t4 (raw): trans 100.0 %" in ln and "NMR: trans" in ln for ln in lines)
+    # the reweighting: two frames, so each population is w / (w1 + w2)
+    lines, rows = an.rules_report("X", [rep], noe, residues, hands, 1.5)
+    assert "follow 'zeta by O3', alpha by O5' (MDATK)'" in lines[0] and lines[2].split()[:2] == ["as", "run"]
+    rule = "all D (the paper's typing)"
+    w = np.exp(-rep.rule_dv[rule] / an.KT)
+    got = next(r for r in rows if r["item"] == f"G3-t4 zeta/alpha g-/t (rule: {rule})")
+    assert got["md"] == 50.0 and got["reweighted"] == pytest.approx(100.0 * w[0] / w.sum(), abs=1e-2)
+    assert np.allclose(rep.rm_rules[rule] / w.sum(),
+                       (w[0] * pairs[("g-", "t")][0] + w[1] * pairs[("g-", "g+")][0]) / w.sum())
+    assert len(rows) == 3 * 4 and not any(r["item"].endswith("(MDATK))") for r in rows)
+
+
+def test_junction_hand_model():
+    """junction_hand.py's molecule: D-p-D and D-p-L with the same bonds, the held torsions mirrored in the L sugar, an
+    untangled start, and an exact torsion gradient."""
+    jh = module("junction_hand")
+    dd, dl = jh.model("DD"), jh.model("DL")
+    assert len(jh.KEYS) == 37 and len(jh.bonds(dd)) == 38  # two rings
+    assert [jh.hand(x, r) for x in (dd, dl) for r in (1, 2)] == ["D", "D", "D", "L"]
+    first = [i for i, (r, _a) in enumerate(jh.KEYS) if r == 1]
+    assert np.allclose(dd[first], dl[first])
+    q = jh.quads()
+    assert jh.held("DL", "b") == {**{n: v for n, v in jh.held("DD", "b").items() if jh.SIDE[n] == 0},
+                                  **{n: -v for n, v in jh.held("DD", "b").items() if jh.SIDE[n] == 1}}
+    for form in jh.FORMS:
+        x = jh.starting("DL", form, -80, 60)
+        assert jh.bonds(x) == jh.bonds(dd) and [jh.hand(x, r) for r in (1, 2)] == ["D", "L"]
+        for n, v in {**jh.held("DL", form), "zeta": -80, "alpha": 60}.items():
+            assert abs((jh.dihedral(x, q[n]) - v + 180) % 360 - 180) < 6, (form, n)
+    x = dl + np.random.default_rng(2).normal(0, 0.05, dl.shape)
+    for n in ("zeta", "nu2 2"):
+        _phi, grad = jh.dihedral_gradient(x, q[n])
+        for atom, g in zip(q[n], grad):
+            step = np.zeros_like(x)
+            step[atom] = 1e-6
+            num = [(jh.dihedral_gradient(x + step * e, q[n])[0] - jh.dihedral_gradient(x - step * e, q[n])[0]) / 2e-6
+                   for e in np.eye(3)]
+            assert np.allclose(num, g, atol=1e-6)
+    assert jh.mirror_check(jh.springs(), x) < 1e-9
+
+
+def _handed_scan(jh, folder, rule):
+    """Scans whose energy has a known hand: zeta's odd part from the O3' side (1.0 sin) and alpha's from the O5' side
+    (0.7 sin), or for ``rule`` 'opposite' the other way round; with even parts and a little noise."""
+    rng = np.random.default_rng(4)
+    for kind in jh.HANDS:
+        flip = -1.0 if kind == "DL" else 1.0  # what belongs to the 3' residue changes sign
+        fz, fa = (1.0, flip) if rule == "mdatk" else (flip, 1.0)
+        points = {}
+        for z in range(-180, 180, 20):
+            for a in range(-180, 180, 20):
+                rz, ra = np.radians([z, a])
+                e = 1.5 * np.cos(rz) + np.cos(2 * ra) + 0.5 * (fz * np.sin(rz) + 0.7 * fa * np.sin(ra))
+                points[f"{z},{a}"] = dict(total=e, intact=True, xyz=jh.model(kind).tolist(),
+                                          energies={"gfn2": e - 5000.0 + rng.normal(0, 0.05)})
+        with open(os.path.join(folder, f"scan_{kind}.json"), "w") as fh:
+            json.dump(dict(kind=kind, form="b", step=20, engine="gfn2", points=points), fh)
+
+
+@pytest.mark.parametrize("rule", ["mdatk", "opposite"])
+def test_junction_hand_finds_whose_hand(tmp_path, capsys, monkeypatch, rule):
+    """The decomposition returns the sugar that the handedness was put on, and ORCA's energies join the table."""
+    jh = module("junction_hand")
+    _handed_scan(jh, str(tmp_path), rule)
+    r = jh.sides(*(jh.energy_sets(str(tmp_path))["GFN2-xTB, gas"][k] for k in jh.HANDS), resamples=50)
+    big, small = (0, 2) if rule == "mdatk" else (2, 0)  # O3', O5'
+    assert r["zeta"][big] == pytest.approx(1.0 / 2 ** 0.5, abs=0.05) and r["zeta"][small] < 0.05
+    assert r["alpha"][small] == pytest.approx(0.7 / 2 ** 0.5, abs=0.05) and r["alpha"][big] < 0.05
+    assert r["zeta"][4] == r["alpha"][4] == 1.0
+    # ORCA: 36 inputs per model, read back when they have finished
+    assert jh.main(["orca", "--out", str(tmp_path), "--nprocs", "2"]) == 0
+    inputs = sorted((tmp_path / "orca").glob("*.inp"))
+    assert len(inputs) == 72 and "* xyz -1 1" in inputs[0].read_text() and "nprocs 2" in inputs[0].read_text()
+    scans = {k: json.load(open(tmp_path / f"scan_{k}.json"))["points"] for k in jh.HANDS}
+    for p in inputs:
+        kind, z, a = p.stem.split("_")
+        e = scans[kind][f"{z},{a}"]["energies"]["gfn2"] / jh.HARTREE
+        p.with_suffix(".out").write_text(f"FINAL SINGLE POINT ENERGY   {e:.12f}\n****ORCA TERMINATED NORMALLY****\n")
+    (tmp_path / "orca" / "DD_0_0.out").write_text("FINAL SINGLE POINT ENERGY  -1.0\n")  # not finished: left out
+    assert len(jh.orca_energies(str(tmp_path), "DD")) == 35
+    capsys.readouterr()
+    assert jh.main(["fit", "--out", str(tmp_path)]) == 0
+    text = capsys.readouterr().out
+    end = {"mdatk": "All of them follow MDATK's rule.",
+           "opposite": "They do not all follow MDATK's rule: see the table."}
+    assert "ORCA" in text and text.strip().endswith(end[rule])
+    assert (tmp_path / "junction_hand.txt").read_text() == text
+    # the same side ahead, but not in 95 % of the resamples: said as such
+    side = (1.0, 0.1, 0.8, 0.1, 0.9) if rule == "mdatk" else (0.8, 0.1, 1.0, 0.1, 0.9)
+    monkeypatch.setattr(jh, "sides", lambda *_a, **_k: {"zeta": side, "alpha": side[2:4] + side[:2] + side[4:]})
+    assert jh.main(["fit", "--out", str(tmp_path)]) == 0
+    assert ("point to MDATK's rule, the least certain in 90 %" in capsys.readouterr().out) == (rule == "mdatk")
+
+
+def test_junction_hand_scan(tmp_path, monkeypatch, capsys):
+    """A coarse scan with the springs in place of an energy model: both ways round, every point held and intact."""
+    jh = module("junction_hand")
+    monkeypatch.setattr(jh, "engine", lambda _name: jh.springs())
+    parts = []
+    for sign, way in ((1, "up"), (-1, "down")):
+        kind, n, broken = jh.scan_one(("DL", "b", "gfn2", 120, sign, str(tmp_path)))
+        assert (kind, n, broken) == ("DL", 9, 0)
+        parts.append(json.load(open(tmp_path / f"part_DL_{way}.json")))
+    best = jh.best_points(parts)
+    assert set(best) == set(parts[0]) and all(best[k]["total"] <= min(p[k]["total"] for p in parts) for k in best)
+    q = jh.quads()
+    for k, p in best.items():
+        z, a = (int(v) for v in k.split(","))
+        x = np.array(p["xyz"])
+        assert abs((jh.dihedral(x, q["zeta"]) - z + 180) % 360 - 180) < 6
+        assert abs((jh.dihedral(x, q["alpha"]) - a + 180) % 360 - 180) < 6
+        assert [jh.hand(x, r) for r in (1, 2)] == ["D", "L"]
+    with pytest.raises(SystemExit, match="--step 50"):
+        jh.main(["scan", "--step", "50", "--out", str(tmp_path)])
+    capsys.readouterr()
 
 
 def test_maximum_entropy_with_linear_constraints():

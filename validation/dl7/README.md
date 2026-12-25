@@ -141,6 +141,19 @@ homochiral DNA, mirrored or not, do not hold. For every arm the report gives:
   t4's restraints that keeps 10 % of the frames, the free-energy change each phosphate's trans state would need
   (kcal/mol, 298 K; negative: that state must be lower).
 
+**By rotamer pair.** Blommers et al. left two pairs of ζ / α open at each junction phosphate (P4: ζ gauche(−) / α trans
+or ζ trans / α gauche(+); P5: ζ gauche(+) / α trans or ζ trans / α gauche(−), raw values). The report lists the pairs
+each arm visits and scores the frames of each pair on their own: the NOEs, t4's NOEs, t4's χ and R6 (all, and t4's). It
+marks the NMR's pairs and that of the crystal structure 36LL, and gives t4's ε, trans in the NMR. At P4 the first pair
+is the right one (docs/VALIDATION_DL7.md, *Results of the first runs*); the summary table has its share as "P4 g-/t".
+
+**The junction rule.** The rule for the hand of the four ζ and α terms across P4 and P5 is one part of what the arms
+differ in; t4's own torsions are the rest. The report reads those terms from the arm's parm7, says which rule they
+follow (MDATK's: ζ by its O3′ side, α by its O5′ side; the paper's: all D) and reweights the runs to the other rules,
+everything else as run: the effective sample, P4's pairs, P5's trans state, t4's ε and χ, the NOE scores and R6. The
+four terms are small (two hands of one differ by 1 kcal/mol at most), so the sample should last. If the scores don't
+move, DL7 can't tell the rules apart.
+
 A state the runs never visit cannot be reweighted into them: "never visited" at P4 or P5 means every parameter set
 here puts the NMR's junction state too high, and short runs restrained to it (or umbrella sampling along α / ζ)
 are the next step.
@@ -203,37 +216,29 @@ P11 +0.6–1.0. Both read the trajectories you already have.
 
 `make_plan.py` writes the project again (`--check` plans it without writing).
 
-## Torsion scans
+## The junction rule without a force field
 
-`dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) builds DL7's two junctions as dinucleoside
-monophosphates, d(G-(L)T) and d((L)T-G). Each gets an unsolvated Amber build with OL21 and OL24, so MDATK's L-DNA
-typing is applied, and one step of `junction_scan.py all`, which writes:
-
-- `all_d/all_d.parm7`: the same fragment with the L nucleotide typed as D (the paper's typing);
-- `mm_mdatk_*.csv`, `mm_all_d_*.csv` and `mm_scans.txt`: relaxed MM scans of ζ and α of the junction phosphate,
-  every 15°, the neighbouring torsions held (sander, generalized Born, once each way round);
-- `qm_zeta/`, `qm_alpha/`: an ORCA relaxed scan of each torsion with the same torsions held (`*_scan.inp`, r2SCAN-3c,
-  CPCM water), and a script for DLPNO-CCSD(T)/def2-TZVPP single points on its geometries (`*_singlepoints.sh`).
-
-No MD: the plan runs in about ten minutes. Set the Environment of the Amber and scan steps to AmberTools. Then run
-ORCA where it is:
+`junction_hand.py` asks whose hand ζ and α follow across a D/L junction, with no Amber energy, base or NMR data in it: a
+sugar–phosphate–sugar with a hydrogen for each base, once D–p–D and once D–p–L, scanned over ζ and α with an energy
+model that gives a molecule and its mirror image the same energy. The part of each torsion's handedness that comes from
+the O3′ side's sugar and the part from the O5′ side's follow from the two scans (docs/VALIDATION_DL7.md, *The junction
+rule*, with the results).
 
 ```bash
-cd qm_zeta && orca zeta_scan.inp > zeta_scan.out && bash zeta_scan_singlepoints.sh
+pip install "aimnet[hf]" tblite                         # AIMNet2 and GFN2-xTB; either is enough
+python3 validation/dl7/junction_hand.py all --out junction_hand            # B-DNA backbone, about 15 min on 4 cores
+python3 validation/dl7/junction_hand.py all --form a --out junction_hand_a # A-RNA backbone
 ```
 
-Back where AmberTools is, score both typings on the QM geometries and compare:
+It writes `junction_hand.txt` (also printed): per energy model, the size of ζ's and α's handedness from each side, how
+often the larger stays the larger when the points are resampled, and the same comparison without a fit. For a DFT check,
+72 ORCA single points on a coarse grid of the scan:
 
 ```bash
-python3 junction_scan.py mm-on-qm <MDATK parm7> --qm qm_zeta --torsion zeta --out mdatk_on_qm_zeta.csv
-python3 junction_scan.py mm-on-qm all_d/all_d.parm7 --qm qm_zeta --qm-parm7 <MDATK parm7> --torsion zeta \
-  --out all_d_on_qm_zeta.csv
-python3 junction_scan.py compare mdatk_on_qm_zeta.csv all_d_on_qm_zeta.csv
+python3 validation/dl7/junction_hand.py orca --out junction_hand --nprocs 8   # r2SCAN-3c, CPCM water by default
+bash junction_hand/orca/run_orca.sh                                          # finished points are kept on a restart
+python3 validation/dl7/junction_hand.py fit --out junction_hand
 ```
-
-The RMS difference from QM, with each profile taken from its own minimum, says which typing reproduces the
-junction. The relaxed MM scans only show where the typings differ (docs/VALIDATION_DL7.md, *Torsion scans of the
-junction*).
 
 ## Follow-up runs
 

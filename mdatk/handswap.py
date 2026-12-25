@@ -44,8 +44,10 @@ Geometry (:func:`swap_hands`), in two stages
     the pair, N3-N1 4.2 Å for 36LL's own sequence.)  The model of that sequence has the pair at 2.84 Å (crystal
     2.75), every backbone torsion of the two junctions within 11 degrees of the crystal's and the trinucleotide
     around the L residue 0.5 Å r.m.s. from it; all 64 combinations of base and neighbours close with their pairs
-    intact.  Of two L nucleotides in a row in RNA there is no structure:
-    their common step closes strained (a WARNING).  These are starting models: minimise before production.
+    intact.  Of two L nucleotides in a row in RNA there is no structure: their common step closes strained (a
+    WARNING).
+
+    These are starting models: minimise before production.
 """
 
 from __future__ import annotations

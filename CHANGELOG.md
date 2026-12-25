@@ -38,12 +38,16 @@ the notes below.
   phosphate's ³¹P offset from its α / ζ populations, and splits each phosphate's trans population by the pucker
   of the sugar on its 5′ side. The maximum-entropy reweighting also takes the coupling sums (alone and with the
   NOEs), and reports how far the sugars' puckers and the junction's trans populations must move to fit them.
-- **DL7 junction torsion scans** (`validation/dl7/junction_scan.py`, `dl7_junction_scan.mdatk.toml`,
-  `make_junction_scan_plan.py`). DL7's two junctions as dinucleoside monophosphates built by MDATK, typed by its
-  Amber build (OL21, OL24) and with the L nucleotide typed as D. The plan writes relaxed MM scans of ζ and α of the
-  junction phosphate (sander) and ORCA inputs for the QM scans (r2SCAN-3c relaxed scans, DLPNO-CCSD(T) single
-  points). `mm-on-qm` and `compare` then score both typings on the QM geometries: a test of the junction convention
-  that needs no NMR data.
+  It scores the frames of each ζ / α rotamer pair at the two junction phosphates on their own, compares t4's ε with
+  the NMR, and reweights each arm to the other rules for the hand of the junction's four ζ and α terms, read from
+  its topology.
+- **The junction rule tested without a force field** (`validation/dl7/junction_hand.py`). MDATK gives ζ and α across a
+  D/L junction the hand of their inner oxygen's sugar. The script scans a base-free sugar–phosphate–sugar, D–p–D and
+  D–p–L, with energy models that are the same for a mirror image (AIMNet2, GFN2-xTB; ORCA single points as a check), and
+  finds which sugar each torsion's handedness comes from.
+- **Other D/L-junction structures** in [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md): the five PDB entries with a
+  covalent D/L step and what each can test, among them a 1.35 Å crystal structure of an RNA duplex with an L-uridine
+  (36LL).
 - **DL7 follow-up project** (`validation/dl7/dl7_followup.mdatk.toml`, `make_followup_plan.py`): 1.8 µs of arms
   that each ask one question. S21 / S24 start from the builder model in the NMR's junction state (does the force
   field hold it?). N21 uses the NMR's buffer, 285 mM Na⁺. J21 / J24 add one torsion term on ζ(t4) only, from
@@ -60,8 +64,9 @@ the notes below.
   Blommers et al. read from the ³¹P shifts), both junctions at C3'-O3'-P 122–124° and t4 χ 160°, inside the NMR
   range. RNA gets the C2'-endo L nucleotide and the junction backbone of PDB 36LL (1.35 Å, an RNA duplex with an
   L-uridine; Essex et al. 2026, cited by such builds): the model of its own sequence has the L-U·A pair at 2.84 Å
-  (crystal 2.75) and the trinucleotide around it 0.5 Å from the crystal's. Each site gets a note and REMARK 951 with the junction geometry. The planner step
-  reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it feeds. New module `mdatk/handswap.py`;
+  (crystal 2.75) and the trinucleotide around it 0.5 Å from the crystal's. Each site gets a note and REMARK 951
+  with the junction geometry. The planner step reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it
+  feeds. New module `mdatk/handswap.py`;
   [Single nucleotides of the other hand](README.md#single-nucleotides-of-the-other-hand).
 - **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's
   50 ms tick (the 70 boxes of three decoy pipelines, in 0.1.6's IBM Plex text), the GTK loop never went idle and

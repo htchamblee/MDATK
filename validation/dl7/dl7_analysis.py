@@ -25,6 +25,14 @@ glycosidic torsion.
   population, Gorenstein's correlation as Heddi et al. 2006 calibrate it for BI -> BII; approximate), relative to the
   median of the phosphates Blommers et al. find in the narrow bulk; theirs: P4 at 1.4 ppm against about 0.4, P4, P5
   and the C10-A11 phosphate 0.6-1.0 ppm downfield (P5 and the C12-G13 phosphate overlap).
+- Junction phosphates by rotamer pair.  Blommers et al. left two pairs of zeta / alpha open at each of P4 and P5 (one of
+  the two trans).  The frames of each pair the runs visit are scored on their own (NOEs, t4's NOEs, t4's chi, R6 of all
+  intensities and of t4's), so that the data can say which pair fits; the pair of the crystal structure 36LL is marked.
+  Epsilon of t4 is compared with the NMR's trans.
+- The junction rule.  The hand of the four zeta and alpha terms across P4 and P5 is read from the arm's parm7 (MDATK:
+  zeta by the O3' side's sugar, alpha by the O5' side's; the paper: all D), and the runs are reweighted to the other
+  rules with the exact energy difference of those four terms: the effective sample, the pairs, P5's trans state, t4's
+  epsilon and chi, the NOE scores and R6.  It isolates the rule from t4's own (mirrored or not) torsions.
 - Reweighting to the couplings.  Maximum-entropy weights of the frames under which every coupling sum lies within
   1 Hz of Table 3, alone and with every NOE restraint: how far the sugars' S fractions, the trans populations at
   P4-P6 and t4's chi must move, and the free-energy changes that implies, at the strongest reweighting that keeps
@@ -83,6 +91,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 T4, A11 = 4, 11
+N_RES = 14
 # H2' / H2'' scored both ways: t4 (the L residue) and A11, whose H2' / H2'' have no coupling sums in Table 3 (so no
 # stereospecific assignment from couplings) and whose intensities to C12 run opposite to B-DNA's
 ALT_H2 = (T4, A11)
@@ -172,6 +181,96 @@ def step_torsions(res):
             "gamma": ((b, "O5'"), (b, "C5'"), (b, "C4'"), (b, "C3'"))}
 
 
+def read_dihedrals(path):
+    """The dihedral terms of an Amber parm7 by atoms: {((residue, atom) x 4): [(k, periodicity, phase in degrees)]}
+    for the first residues of the file (DL7's 14); None for another kind of topology."""
+    with open(path, errors="replace") as fh:
+        if not fh.readline().startswith("%VERSION"):
+            return None
+        data, name, width, kind = {}, None, 0, str
+        for line in fh:
+            if line.startswith("%FLAG"):
+                name = line[5:].strip()
+                name = name if name in ("ATOM_NAME", "RESIDUE_POINTER", "DIHEDRAL_FORCE_CONSTANT",
+                                        "DIHEDRAL_PERIODICITY", "DIHEDRAL_PHASE", "DIHEDRALS_INC_HYDROGEN",
+                                        "DIHEDRALS_WITHOUT_HYDROGEN") else None
+                if name:
+                    data[name] = []
+            elif line.startswith("%FORMAT"):
+                fmt = line[line.index("(") + 1:line.index(")")]
+                letter = next(c for c in fmt if c.isalpha())
+                width = int(fmt[fmt.index(letter) + 1:].split(".")[0])
+                kind = {"a": str, "I": int, "i": int}.get(letter, float)
+            elif name and not line.startswith("%"):
+                text = line.rstrip("\n")
+                data[name] += [kind(text[i:i + width]) for i in range(0, len(text), width) if text[i:i + width].strip()]
+    first = data["RESIDUE_POINTER"][:N_RES + 1]
+    last = first[N_RES] - 1 if len(first) > N_RES else len(data["ATOM_NAME"])
+    key = [(sum(q <= i for q in first), data["ATOM_NAME"][i - 1].strip()) for i in range(1, last + 1)]
+    terms = {}
+    for flag in ("DIHEDRALS_INC_HYDROGEN", "DIHEDRALS_WITHOUT_HYDROGEN"):
+        rows = data[flag]
+        for r in range(0, len(rows), 5):
+            i, j, k, m = (abs(v) // 3 for v in rows[r:r + 4])
+            if rows[r + 3] < 0 or max(i, j, k, m) >= last:
+                continue  # an improper, or beyond DL7
+            t = rows[r + 4] - 1
+            term = (data["DIHEDRAL_FORCE_CONSTANT"][t], int(round(data["DIHEDRAL_PERIODICITY"][t])),
+                    math.degrees(data["DIHEDRAL_PHASE"][t]) % 360.0)
+            atoms = tuple(key[a] for a in (i, j, k, m))
+            terms.setdefault(min(atoms, atoms[::-1]), []).append(term)
+    return terms
+
+
+def mirrored(series):
+    """A torsion series of the other hand: every phase negated."""
+    return [(k, n, (-ph) % 360.0) for k, n, ph in series]
+
+
+def same_series(a, b):
+    a, b = (sorted((n, round(k, 4), round(ph % 360.0, 1) % 360.0) for k, n, ph in x if k) for x in (a, b))
+    return len(a) == len(b) and all(p[0] == q[0] and abs(p[1] - q[1]) < 2e-3
+                                    and abs((p[2] - q[2] + 180.0) % 360.0 - 180.0) < 0.2 for p, q in zip(a, b))
+
+
+def torsion_energy(series, phi):
+    """sum k (1 + cos(n phi - phase)), phi in degrees."""
+    return sum(k * (1.0 + np.cos(np.radians(n * phi - ph))) for k, n, ph in series)
+
+
+# The rules a force field can follow for the terms across the two junction phosphates of an L residue: the hand of
+# (zeta, alpha) at G3-t4 (D -> L) and at t4-G5 (L -> D).  MDATK takes each term's hand from its inner oxygen's
+# sugar: zeta from the O3' side, alpha from the O5' side.
+JUNCTIONS = (T4 - 1, T4)
+RULE_ORDER = tuple((res, t) for res in JUNCTIONS for t in ("zeta", "alpha"))
+RULES = {"zeta by O3', alpha by O5' (MDATK)": ("D", "L", "L", "D"),
+         "zeta by O5', alpha by O3' (the opposite)": ("L", "D", "D", "L"),
+         "all D (the paper's typing)": ("D", "D", "D", "D"), "all L": ("L", "L", "L", "L")}
+
+
+def junction_terms(terms):
+    """The zeta and alpha terms at the two junction phosphates: {(residue, torsion): (own, D-hand, L-hand series)}, and
+    the hands they have now.  The D-hand series is that of the D-D steps (all alike); None when the topology's
+    junction terms are neither hand's (no rule can be named)."""
+    out, hands = {}, []
+
+    def series(res, t):
+        atoms = step_torsions(res)[t]
+        return terms.get(min(atoms, atoms[::-1]), [])
+
+    for t in ("zeta", "alpha"):
+        ref = [series(res, t) for res in range(1, N_RES) if res not in JUNCTIONS and series(res, t)]
+        if not ref or any(not same_series(r, ref[0]) for r in ref):
+            return None, None
+        for res in JUNCTIONS:
+            out[(res, t)] = (series(res, t), ref[0], mirrored(ref[0]))
+    for res in JUNCTIONS:
+        for t in ("zeta", "alpha"):
+            own, d, l_ = out[(res, t)]
+            hands.append("D" if same_series(own, d) else "L" if same_series(own, l_) else "?")
+    return (None, None) if "?" in hands else (out, tuple(hands))
+
+
 def phase(rings):
     """Pseudorotation phase (deg, 0-360) from nu0..nu4 (Altona & Sundaralingam)."""
     v0, v1, v2, v3, v4 = rings
@@ -183,7 +282,7 @@ class Replica:
     """The per-frame quantities of one replica."""
 
     def __init__(self, top, files, noe, residues, start=0, step=1, group="mean", h2="geometry", relax=True,
-                 blocks=1):
+                 blocks=1, junction=None):
         import MDAnalysis as mda
 
         u = mda.Universe(top, list(files) if len(files) > 1 else files[0])
@@ -255,6 +354,11 @@ class Replica:
         nb = max(1, min(blocks, n_total))
         acc = np.zeros((nb, len(iu[0]))) if protons is not None else None  # per block: the sum of r^-6
         frames = []
+        # the junction phosphates' rotamer pairs, and the weights of each frame under the other rules for their terms
+        self.rm_pairs = {res: {} for res in JUNCTIONS if res in tors_idx}
+        self.rule_dv = {r: [] for r in RULES} if junction else {}
+        rule_acc = {r: np.zeros(len(iu[0])) for r in self.rule_dv} if protons is not None else {}
+        quads = {(res, t): tors_idx[res][t] for res in self.rm_pairs for t in ("zeta", "alpha")}
         report = max(1, n_total // 10)
         print(f"{self.name}: reading {n_total} frames" + (f" ({len(protons)} protons)" if protons is not None else ""),
               file=sys.stderr, flush=True)
@@ -262,9 +366,23 @@ class Replica:
             if f and f % report == 0:
                 print(f"   {self.name}: {f} / {n_total} frames", file=sys.stderr, flush=True)
             frames.append(atoms.positions.copy())
+            here = {q: float(dihedral(*(frames[-1][i].astype(float) for i in v))) for q, v in quads.items()}
+            if junction:  # each term's energy as run, in the D hand and in the L hand
+                e = {q: [float(torsion_energy(series, here[q])) for series in junction[q]] for q in RULE_ORDER}
+                for r, hands in RULES.items():
+                    self.rule_dv[r].append(sum(e[q][1 if hand == "D" else 2] - e[q][0]
+                                               for q, hand in zip(RULE_ORDER, hands)))
             if protons is not None:
                 x = protons.positions
-                acc[f * nb // n_total] += np.linalg.norm(x[iu[0]] - x[iu[1]], axis=1) ** -6
+                inv6 = np.linalg.norm(x[iu[0]] - x[iu[1]], axis=1) ** -6
+                acc[f * nb // n_total] += inv6
+                for res, table in self.rm_pairs.items():
+                    pair = (str(rotamer(here[(res, "zeta")])), str(rotamer(here[(res, "alpha")])))
+                    cell = table.setdefault(pair, [np.zeros(len(iu[0])), 0])
+                    cell[0] += inv6
+                    cell[1] += 1
+                for r, total in rule_acc.items():
+                    total += math.exp(-self.rule_dv[r][-1] / KT) * inv6
         xyz = np.array(frames)
         if not len(xyz):
             raise SystemExit(f"ERROR: {self.name}: no frame from frame {start}")
@@ -276,10 +394,14 @@ class Replica:
                 m[iu] = v
                 return m + m.T
 
+            self.rm_pairs = {res: {pair: (square(m), n) for pair, (m, n) in table.items()}
+                             for res, table in self.rm_pairs.items()}
+            self.rm_rules = {r: square(m) for r, m in rule_acc.items()}  # sums of w r^-6; the weights: rule_dv
             counts = np.bincount(self.block_of, minlength=nb)
             self.rm_s = square(acc.sum(axis=0) / len(xyz))
             self.rm_blocks = [square(acc[b] / counts[b]) for b in range(nb)]
         self.frames = len(xyz)
+        self.rule_dv = {r: np.array(v) for r, v in self.rule_dv.items()}
         self.noe = []  # per restraint: per-frame distance
         for pairs in pair_idx:
             inv6 = np.array([np.linalg.norm(xyz[:, i] - xyz[:, j], axis=1) ** -6 for i, j in pairs])
@@ -1064,6 +1186,143 @@ def junction_report(name, reps, noe, residues, limits):
     return lines, rows
 
 
+# Blommers et al.'s two rotamer pairs (zeta, alpha; raw values) of each junction phosphate, one of the two torsions
+# trans in each, which their data left open; and the pair of the only crystal structure of a duplex with an L
+# nucleotide inside (PDB 36LL, RNA, 1.35 A: zeta -85 / alpha -163 into its L-uridine, -152 / +76 out of it)
+NMR_PAIRS = {3: (("g-", "t"), ("t", "g+")), 4: (("g+", "t"), ("t", "g-"))}
+CRYSTAL_PAIRS = {3: ("g-", "t"), 4: ("t", "g+")}
+
+
+def _t4_scores(a, index, noe, group):
+    """R6 of Table 4's NOE intensities, all of them and t4's, from a computed NOESY ``a`` (None: no matrix)."""
+    if a is None:
+        return float("nan"), float("nan")
+    out = []
+    for only in (False, True):
+        got = [(n["intensity"], calc_intensity(a, index, n, None, group)) for _k, n in intensity_rows(noe)
+               if not only or T4 in (n["res1"], n["res2"])]
+        got = [(o, c) for o, c in got if c is not None]
+        out.append(r_factors(*zip(*got))["r6"] if got else float("nan"))
+    return tuple(out)
+
+
+def _frame_scores(reps, noe, residues, w):
+    """The frames' scores under the weights ``w`` (sum 1): NOEs within bounds (all, t4's) and t4's chi in the NMR
+    range, in %."""
+    t4 = next(r for r in residues if r["res"] == T4)
+    obs = [k for k, n in enumerate(noe) if n["kind"] == "noe"]
+    within = {k: 100.0 * float(np.sum(w * (outside(np.concatenate([r.noe[k] for r in reps]), noe[k]["lower"],
+                                                   noe[k]["upper"]) == 0.0))) for k in obs}
+    chi = np.concatenate([r.chi[T4] for r in reps])
+    inside = 100.0 * float(np.sum(w * ((chi >= t4["chi"][0]) & (chi <= t4["chi"][1])))) if t4["chi"] else float("nan")
+    return (float(np.mean([within[k] for k in obs])),
+            float(np.mean([within[k] for k in obs if T4 in (noe[k]["res1"], noe[k]["res2"])])), inside)
+
+
+def junction_pairs_report(name, reps, noe, residues, tau_c, group="mean"):
+    """The two junction phosphates by rotamer pair (zeta, alpha), the frames of each pair scored on their own against
+    the NOEs: which of the two pairs Blommers et al. left open fits, and how often the runs are in it.  Then t4's
+    epsilon, trans in the NMR."""
+    names = {r["res"]: r["name"] for r in residues}
+    total = sum(r.frames for r in reps)
+    lines = ["   -- junction phosphates by rotamer pair (zeta/alpha, raw values: an L residue's own gauche(-) reads "
+             "g+), the frames of each pair scored on their own (R6: Table 4's intensities; t4: those with t4). NMR: "
+             "the two pairs Blommers et al. left open; 36LL: the crystal structure of an RNA duplex with an L-uridine",
+             f"   {'phosphate':9s} {'zeta/alpha':>10s} {'frames':>7s} {'replicas':>15s} {'NOE within':>10s} "
+             f"{'t4 NOEs':>8s} {'t4 chi NMR':>10s} {'R6':>6s} {'R6 t4':>6s}"]
+    rows = []
+    for res in JUNCTIONS:
+        if any(res not in r.torsions for r in reps):
+            continue
+        codes = [np.char.add(np.char.add(rotamer(r.torsions[res]["zeta"]), "/"), rotamer(r.torsions[res]["alpha"]))
+                 for r in reps]
+        code = np.concatenate(codes)
+        marks = {"/".join(p): "NMR" for p in NMR_PAIRS[res]}
+        crystal = "/".join(CRYSTAL_PAIRS[res])
+        marks[crystal] = ", ".join(filter(None, (marks.get(crystal), "36LL")))
+        found, count = np.unique(code, return_counts=True)
+        for c in sorted(set(found) | set(marks), key=lambda c: -int(count[found == c].sum())):
+            n = int(count[found == c].sum())
+            if n < MIN_BIN and c not in marks:
+                continue
+            share = [100.0 * float(np.mean(x == c)) for x in codes]
+            cells = f"{'-':>10s} {'-':>8s} {'-':>10s} {'-':>6s} {'-':>6s}"
+            scores = (float("nan"),) * 5
+            if n >= MIN_BIN:
+                w = (code == c) / n
+                pair = tuple(c.split("/"))
+                got = [r.rm_pairs[res][pair] for r in reps if pair in r.rm_pairs.get(res, {})]
+                a = (noesy(sum(m for m, _n in got) / sum(k for _m, k in got), tau_c * 1e-9, MIX_NOE)
+                     if got and reps[0].rm_s is not None else None)
+                index = {key: i for i, key in enumerate(reps[0].rm_keys)} if a is not None else {}
+                scores = _frame_scores(reps, noe, residues, w) + _t4_scores(a, index, noe, group)
+                cells = f"{scores[0]:9.1f}% {scores[1]:7.1f}% {scores[2]:9.1f}% {scores[3]:6.3f} {scores[4]:6.3f}"
+            label = f"{names[res]}-{names[res + 1]}"
+            lines.append(f"   {label:9s} {c:>10s} {100.0 * n / total:6.1f}% {spread(share):>15s} {cells}"
+                         f"  {marks.get(c, '')}".rstrip())
+            rows.append(dict(arm=name, item=f"{label} zeta/alpha {c}", md=round(100.0 * n / total, 3),
+                             replicas=spread(share), reweighted="", ddg_kcal="",
+                             note="; ".join(filter(None, (marks.get(c), "" if math.isnan(scores[4]) else
+                                                          f"R6 {scores[3]:.3f}, t4 {scores[4]:.3f}")))))
+    if all(T4 in r.torsions for r in reps):
+        eps = np.concatenate([r.torsions[T4]["epsilon"] for r in reps])
+        pct = {k: 100.0 * float(np.mean(rotamer(eps) == k)) for k in ("t", "g-", "g+")}
+        lines.append(f"   epsilon of t4 (raw): trans {pct['t']:.1f} %, g- {pct['g-']:.1f} %, g+ {pct['g+']:.1f} %, "
+                     f"mean {(circ_mean(eps) + 180.0) % 360.0 - 180.0:.0f}. NMR: trans (Blommers et al.: no "
+                     "E.COSY-type H2'-H3' cross peak, no J(H3',P) near 23 Hz); 36LL's L-uridine: +83")
+        rows.append(dict(arm=name, item="t4 epsilon trans", md=round(pct["t"], 3), reweighted="", ddg_kcal="",
+                         replicas=spread([100.0 * float(np.mean(rotamer(r.torsions[T4]["epsilon"]) == "t"))
+                                          for r in reps]), note="NMR: trans"))
+    return lines, rows
+
+
+def rules_report(name, reps, noe, residues, hands, tau_c, group="mean"):
+    """The runs reweighted to the other rules for the hand of the zeta and alpha terms across the two junction
+    phosphates, everything else as run: whether DL7's data can tell the rules apart.  The weights are exact for the
+    terms (exp(-dV/kT) per frame); the effective sample says how far to trust them."""
+    own = next((r for r, h in RULES.items() if h == hands), f"zeta {hands[0]}, alpha {hands[1]} at G3-t4; zeta "
+               f"{hands[2]}, alpha {hands[3]} at t4-G5")
+    lines = [f"   -- the junction rule: this topology's terms across G3-t4 and t4-G5 follow '{own}'. The runs "
+             "reweighted to the other rules (these four terms only; t4's own torsions stay as run)",
+             f"   {'rule':42s} {'sample':>7s} {'P4 g-/t':>8s} {'P4 t/g+':>8s} {'P5 a/z t':>8s} {'t4 eps t':>8s} "
+             f"{'t4 chi':>7s} {'NOE in':>7s} {'t4 NOEs':>8s} {'R6':>6s} {'R6 t4':>6s}"]
+    rows = []
+    frames = sum(r.frames for r in reps)
+    tors = {res: {t: np.concatenate([r.torsions[res][t] for r in reps]) for t in ("zeta", "alpha", "epsilon")}
+            for res in JUNCTIONS}
+    z4, a4 = rotamer(tors[3]["zeta"]), rotamer(tors[3]["alpha"])
+    states = (("G3-t4 zeta/alpha g-/t", (z4 == "g-") & (a4 == "t")),
+              ("G3-t4 zeta/alpha t/g+", (z4 == "t") & (a4 == "g+")),
+              ("t4-G5 alpha or zeta trans", junction_state(tors[4])),
+              ("t4 epsilon trans", rotamer(tors[4]["epsilon"]) == "t"))
+    base = [float(np.mean(st)) for _n, st in states]
+    index = {key: i for i, key in enumerate(reps[0].rm_keys)} if reps[0].rm_s is not None else {}
+    for rule in [None] + [r for r in RULES if r != own]:
+        if rule is None:
+            w, m = np.full(frames, 1.0 / frames), None
+            if reps[0].rm_s is not None:
+                m = sum(r.rm_s * r.frames for r in reps) / frames
+        else:
+            raw = [np.exp(-r.rule_dv[rule] / KT) for r in reps]
+            norm = sum(float(x.sum()) for x in raw)
+            w, m = np.concatenate(raw) / norm, None
+            if reps[0].rm_s is not None:
+                m = sum(r.rm_rules[rule] for r in reps) / norm
+        a = noesy(m, tau_c * 1e-9, MIX_NOE) if m is not None else None
+        pop = [float(np.sum(w * st)) for _n, st in states]
+        got = _frame_scores(reps, noe, residues, w) + _t4_scores(a, index, noe, group)
+        lines.append(f"   {rule or 'as run':42s} {100.0 * ess(w):6.1f}% " + " ".join(f"{100.0 * v:7.1f}%" for v in pop)
+                     + f" {got[2]:6.1f}% {got[0]:6.1f}% {got[1]:7.1f}% {got[3]:6.3f} {got[4]:6.3f}")
+        if rule is None:
+            continue
+        for (item, _st), p0, p1 in zip(states, base, pop):
+            g, _text = ddg(p0, p1, frames, ess(w) * frames)
+            rows.append(dict(arm=name, item=f"{item} (rule: {rule})", md=round(100.0 * p0, 3), replicas="",
+                             reweighted=round(100.0 * p1, 3), ddg_kcal=round(g, 3) if g is not None else "",
+                             note=f"effective sample {100.0 * ess(w):.1f} %"))
+    return lines, rows
+
+
 # ------------------------------------------------------------------------------------------------ report
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -1112,8 +1371,11 @@ def main(argv=None):
              f"groups: r^-6 {args.group}; H2' / H2'' by {args.h2_names}", ""]
     rows, summary, junction_rows, h2_rows, intensity_rows_out, block_rows = [], [], [], [], [], []
     for name, top, trajs in args.arm:
+        terms = read_dihedrals(top)
+        junction, rule_hands = junction_terms(terms) if terms else (None, None)
         reps = [Replica(top, files, noe, residues, args.start, args.step, args.group, args.h2_names,
-                        relax=not args.no_intensities, blocks=args.blocks) for files in replicas(trajs)]
+                        relax=not args.no_intensities, blocks=args.blocks, junction=junction)
+                for files in replicas(trajs)]
         if not reps:
             raise SystemExit(f"ERROR: arm {name}: no trajectories")
         lines.append(f"== {name}: {top}")
@@ -1187,19 +1449,35 @@ def main(argv=None):
             jl, jr = junction_report(name, reps, noe, residues, args.maxent_limits)
             lines += jl
             junction_rows += jr
+            sl, sr = junction_pairs_report(name, reps, noe, residues, args.tau_c[0], args.group)
+            lines += sl
+            junction_rows += sr
+            if junction:
+                rl, rr = rules_report(name, reps, noe, residues, rule_hands, args.tau_c[0], args.group)
+                lines += rl
+                junction_rows += rr
+            else:
+                lines.append("   -- the junction rule: not reweighted (needs the arm's parm7, with the same zeta and "
+                             "alpha terms at every D-D step)")
             kl, kr = coupling_reweighting_report(name, reps, noe, residues, args.maxent_limits)
             lines += kl
             junction_rows += kr
         lines.append("")
-        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity, coup, phos))
+        pair = eps = float("nan")
+        if all(set(JUNCTIONS) <= set(r.torsions) for r in reps):
+            pair, eps = (100.0 * float(np.mean(np.concatenate(x))) for x in (
+                [(rotamer(r.torsions[3]["zeta"]) == "g-") & (rotamer(r.torsions[3]["alpha"]) == "t") for r in reps],
+                [rotamer(r.torsions[T4]["epsilon"]) == "t" for r in reps]))
+        summary.append((name, sat, rms, quiet, of, res_stats["t4"], res_stats["C12"], intensity, coup, phos, pair, eps))
     lines.append(f"{'arm':10s} {'NOE within':>11s} {'RMS out':>8s} {'non-NOEs':>9s} {'t4 chi':>7s} {'t4 chi NMR':>11s} "
-                 f"{'t4 S':>6s} {'C12 S':>6s} {'R6':>6s} {'R6 deg':>6s} {'J sums':>7s} {'31P P4':>6s} {'bulk':>5s}")
-    for name, sat, rms, quiet, of, t4, c12, inten, coup, phos in summary:
+                 f"{'t4 S':>6s} {'C12 S':>6s} {'R6':>6s} {'R6 deg':>6s} {'J sums':>7s} {'31P P4':>6s} {'bulk':>5s} "
+                 f"{'P4 g-/t':>8s} {'eps t':>6s}")
+    for name, sat, rms, quiet, of, t4, c12, inten, coup, phos, pair, eps in summary:
         ri = f"{inten['r6']:6.3f} {inten['r6_degenerate']:6.3f}" if inten else f"{'':6s} {'':6s}"
         ci = f"{coup[0]:3d}/{coup[1]:<3d}" if coup else f"{'':7s}"
-        pi = f"{phos[1]:+6.2f} {phos[0]:5.2f}" if phos else ""
+        pi = f"{phos[1]:+6.2f} {phos[0]:5.2f}" if phos else f"{'':12s}"
         lines.append(f"{name:10s} {sat:10.1f}% {rms:7.2f}A {quiet:4d}/{of:<4d} {t4[2]:6.1f}d {t4[1]:10.1f}% "
-                     f"{t4[0]:5.1f}% {c12[0]:5.1f}% {ri} {ci} {pi}")
+                     f"{t4[0]:5.1f}% {c12[0]:5.1f}% {ri} {ci} {pi} {pair:7.1f}% {eps:5.1f}%")
     t4n = next(r for r in residues if r["name"] == "t4")
     c12n = next(r for r in residues if r["name"] == "C12")
     lines.append(f"{'NMR':10s} {'':>11s} {'':>8s} {'silent':>9s} {t4n['chi'][0]:3.0f}-{t4n['chi'][1]:<3.0f} {'':>11s} "

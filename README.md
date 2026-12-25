@@ -1573,13 +1573,17 @@ with CHARMM36, OL3, OL3_L (Dudek & Trylska's L-RNA set, with mirrored phases), O
   obtained with that setup, and the paper links them to those terms. MDATK's mirrored L-DNA instead behaves
   exactly as the same force field does for D-DNA: equivalent, and as accurate as the force field is for D-DNA.
   The paper did not simulate that combination.
-- **D/L junctions** stay the open point. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the unflipped force
-  fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the NMR χ. MDATK's
-  junction convention (above) has not been compared with experiment yet:
-  [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md) is the plan, with the paper's DL7 systems as the baseline, and
-  [validation/dl7](validation/dl7/README.md) the project that runs it. Its first check has passed: DL7 built with
-  MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol (OL21 and OL24),
-  where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
+- **D/L junctions.** No force field was fitted for them. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the
+  unflipped force fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the
+  NMR χ. MDATK's treatment is compared with experiment in [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md)
+  (project: [validation/dl7](validation/dl7/README.md)), with the paper's DL7 systems as the baseline:
+  - DL7 built with MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol
+    (OL21 and OL24), where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
+  - In 12 µs of MD the mirrored L-thymidine fits its NOE intensities 20–35 % better than the unflipped one, with
+    both force fields. It holds the phosphate before it in the state that DL7's NOEs, and a crystal structure of an
+    RNA duplex with an L-uridine (36LL), have. The phosphate after it is wrong with every parameter set.
+  - The junction rule itself (ζ by the O3′ side's sugar, α by the O5′ side's) is tested apart from any force field
+    by [junction_hand.py](validation/dl7/junction_hand.py), which supports it.
 
 The twins also get their D types' Mg²⁺ terms: the microMg / nanoMg pair terms (LS as OS, LT as OH), and,
 for the 12-6-4 model, a polarizability table `lj_1264_pol_mdatk.dat` with a line per twin type (ParmEd's

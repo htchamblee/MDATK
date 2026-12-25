@@ -257,8 +257,9 @@ better; one fitted scale):
 | C21 (OL21, paper) | 0.141 | ±0.001 | 0.129 | 0.118 | 0.107 | 0.300 | 0.101 |
 | C24 (OL24, paper) | 0.149 | ±0.004 | 0.136 | 0.125 | 0.118 | 0.300 | 0.109 |
 
-- MDATK's junction convention fits t4's intensities 20–35 % better than the paper's unflipped topologies with both
-  force fields. The rest of the duplex scores the same in all four arms. The ranking holds at every correlation
+- MDATK's topologies fit t4's intensities 20–35 % better than the paper's unflipped ones with both force fields.
+  That credits everything that differs at t4: its own mirrored torsions first, and the junction rule with them
+  (*What the runs test, and what they don't*, below). The rest of the duplex scores the same in all four arms. The ranking holds at every correlation
   time, and the gaps are 7–15 times the spread between replicas. (The group R6 values use the scale fitted to all
   20 NOEs.)
 - Every MD ensemble fits the intensities far better than any single structure (0.16–0.19).
@@ -286,6 +287,36 @@ unchanged.
 Reweighted to t4's restraints at the strongest reweighting that keeps 10 % of the frames, P5's trans state needs
 −0.68, −0.73, −0.47 and −0.37 kcal/mol (lower bounds), and P6's goes down. MDATK's convention visits P5 trans about
 three times as often as the paper's.
+
+**P4's rotamer pair is settled.** Blommers et al. left two pairs open at P4: ζ gauche(−) / α trans, or ζ trans /
+α gauche(+). Two independent observations pick the first:
+
+- *DL7's own NOEs.* Short restrained runs of DL7 (generalized Born, 100 ps, base pairs held) with P4 in either pair
+  and P5 in one of four settings, scored as the arms are. t4's intensities fit the first pair about twice as well in
+  all six comparisons (R6 0.08–0.13 against 0.17–0.20; paired difference −0.092 ± 0.010). Over all NOEs it wins
+  five of the six. In the sixth, with P5 in neither pair the NMR allows, the share within bounds ties and R6 is
+  worse (0.208 against 0.189).
+- *A crystal structure.* PDB 36LL has it: ζ −85°, α −163° on the way into its L nucleotide (*Other structures with a
+  D/L junction*, below).
+
+From the arms' ζ and α populations, A is in that pair 83–91 % of the time and B 80–90 %, C21 29–63 % and C24 at most
+18 % (mostly the other pair). That is also the order of t4's R6 above. `dl7_analysis.py` now gives the joint
+populations, and the scores of each pair's own frames (*junction phosphates by rotamer pair*).
+
+**P5 stays wrong in every arm, and ε of t4 disagrees with the NMR.** The crystal has ζ trans on the way out of its L
+nucleotide (−152°, with α +76°); the arms have ζ(t4) trans 17–20 % (A, B) and 3–5 % (C21, C24) of the time. Their
+main pair there, ζ and α both gauche(−) as raw values (76–96 % and 87–97 %), is the one of a regular D helix. Blommers
+et al. also read ε as trans in every residue, t4 included (no E.COSY-type H2′–H3′ cross peak, no H3′–P coupling near
+23 Hz). In all four arms t4's ε is out of trans at least 94 % of the time. 36LL's L-uridine is too (+83°), so the
+crystal sides with the runs there, and the point is open.
+
+**What the runs test, and what they don't.** The arms differ in two things: t4's own torsions (β, γ, δ, ε, χ),
+mirrored by MDATK, and the rule for the hand of the four ζ and α terms across P4 and P5. The first is right by
+symmetry. The second is worth little: the two hands of a term differ by at most 0.34 (ζ) and 0.98 kcal/mol (α) in
+OL21 and OL24, and at P4 MDATK's rule favours the α gauche(+) pair by about 0.8, the pair its arms hardly visit. So
+the gap between the arms at P4 is the doing of t4's own torsions. DL7 has not yet tested the rule on its own;
+`dl7_analysis.py` now reweights each arm to the other rules (*the junction rule*), and *The junction rule* below
+tests it without DL7.
 
 **Within each run the blocks agree.** No arm drifts over the microsecond. In arm A the blocks with more P5 trans
 fit the intensities better (correlation with R6 −0.79 over 10 blocks), and so do those with more of t4's χ in the
@@ -335,40 +366,88 @@ direction, not size, and they agree with the reweighting: the data want P5 trans
 arm); t4's χ (20–32 % of frames in the NMR range in every arm); the sugars, except C12, inside the NMR range only
 with OL24 (B 76.6 %, C24 81.6 %; OL21 about 96 %, above it).
 
-On the measure that does not depend on the lower bounds' calibration, MDATK's convention fits t4 measurably better
-than the paper's unflipped topologies with both force fields. Every parameter set still under-weights the junction
+On the measure that does not depend on the lower bounds' calibration, MDATK's mirrored t4 fits measurably better
+than the paper's unflipped one with both force fields. Every parameter set still under-weights the junction
 state the ³¹P shifts describe, which the follow-up runs address.
 
-### Torsion scans of the junction (dl7_junction_scan.mdatk.toml)
+### Other structures with a D/L junction
 
-The NMR data test the convention only through one duplex's ensemble. A direct test needs no NMR: the energy of
-turning ζ and α at a heterochiral junction, from quantum chemistry, against the force field under each typing.
-`junction_scan.py` and the project `dl7_junction_scan.mdatk.toml` (written by `make_junction_scan_plan.py`) set
-it up:
+Every nucleic-acid-only entry of the PDB (5,205 up to 60,000 atoms, December 2026) was searched by the chirality of
+its sugars' coordinates, whatever the residues are called, and so were 87 protein complexes with L-nucleosides or
+related components. Five entries have a D and an L nucleotide joined by a phosphate and are worth comparing with:
 
-- **Fragments.** DL7's two junctions as dinucleoside monophosphates built by MDATK's builder: d(G-(L)T), D → L
-  as P4, and d((L)T-G), L → D as P5. Each gets an unsolvated Amber build with OL21 and OL24, which applies MDATK's
-  L-DNA library and junction typing.
-- **Two typings.** MDATK's, where the L oxygens get the types LS / LT with mirrored torsion terms, so ζ takes the
-  hand of O3′ and α of O5′. Against it, the same fragment with the L nucleotide typed as D, as in the paper's
-  systems.
-- **Scans.** ζ and α of the junction phosphate, every 15°, with ε, β, γ, both χ, both sugars' ν2, the terminal
-  hydroxyls and the other of α / ζ held. MM relaxed scans run with sander (generalized Born), once each way round,
-  keeping the lower energy. The QM inputs are ORCA relaxed scans (r2SCAN-3c, CPCM water) with the same torsions
-  held, then DLPNO-CCSD(T)/def2-TZVPP single points on their geometries.
-- **The comparison.** MM single points on the QM geometries under both typings (`junction_scan.py mm-on-qm`),
-  each profile from its own minimum, and the RMS difference from QM (`compare`). Identical geometries, so only the
-  energy terms differ.
+| Entry | System | Junctions | What it can test | Limits |
+|---|---|---|---|---|
+| [36LL](https://www.rcsb.org/structure/36LL) | RNA duplex AGAGA(LNA-A)GAUC(L)UUCUCU, X-ray, 1.35 Å ([Essex et al. 2026](https://doi.org/10.1021/jacs.6c14723)) | D→L and L→D in each strand | The geometry of both steps. Every atom of both phosphates shows in omit maps (3.6–13.6 σ) and only waters touch them; the L-U·A pair is Watson-Crick | RNA. Not the junction rule: OL3's ζ has no hand, and at its α values the rule is worth 0.05–0.23 kcal/mol |
+| [36LE](https://www.rcsb.org/structure/36LE) | RNA with an L-guanosine at a 3′ end, X-ray, 1.73 Å (same paper) | D→L, four copies | ζ gauche(−) in all four, α gauche(−) in three and trans in one | At a strand's end: no L→D step |
+| [1FV7](https://www.rcsb.org/structure/1FV7) | d(mCGmCG(L)C(L)GmCGmCG)₂, NMR ([Mauffret et al. 2000](https://doi.org/10.1093/nar/28.22.4403)) | D→L, L→L, L→D | 186 inter-residue NOE distances, a second NOE set (its models meet 98 % of the 124 whose atom names match today's). The paper's solvated systems are in its archive (13,951 atoms, against DL7's 8,315) | The central L-C·L-G step is Z-like, not B. The L→D ζ is −35° in all 22 copies, at the edge of a restraint window, so it is no evidence (104 torsion restraints were used and are not in the deposited file) |
+| [1R4D](https://www.rcsb.org/structure/1R4D) | d(C(m⁸G)CG(L)C(L)GCGCG)₂, NMR ([Cherrak et al. 2003](https://doi.org/10.1093/nar/gkg893)) | D→L, L→L, L→D | 348 proton distances; α and ζ at the junctions were left free, and scatter | Left-handed |
+| [1FV8](https://www.rcsb.org/structure/1FV8) | hairpin d(TATCA(L)TCGATA), NMR | D→L→D in the loop | – | α and ζ at both junctions were restraints (275 ± 50°, 300 ± 50°) |
 
-The MM side runs in minutes on a workstation and was run here. In each fragment the typings differ only in the
-torsion the convention assigns differently: α of d(G-(L)T), which belongs to the L nucleotide's O5′, and ζ of
-d((L)T-G), which belongs to its O3′. With OL21 the other torsion agrees to within 0.3 kcal/mol, and where the
-typings differ they move the profile by up to 0.7 (ζ of d((L)T-G)) and 1.0 kcal/mol (α of d(G-(L)T)): the size of
-the free-energy change the first runs' reweighting asks for at P5. With OL24 the L nucleotide typed as D also carries D sugar terms (k up
-to 7 kcal/mol). Its relaxed scans rearrange the strained sugar (up to 16 kcal/mol apart, at α 90–120° of
-d(G-(L)T)), so they show where the typings differ, not which is right. Which typing reproduces the junction is the
-QM comparison's answer, and it hasn't been run: it needs ORCA, about 2 × 2 × 24 constrained optimisations of a
-64-atom anion and their single points.
+(Four polymerase complexes, 5TBA, 5TBB, 5TBC and 6WPH, have an L-nucleoside drug at the primer's end. Seven NMR
+models of the all-D thrombin aptamer have L thymidines, evidently a modelling error.)
+
+MDATK's builder uses 36LL for L nucleotides in RNA (README, *Single nucleotides of the other hand*).
+
+Two kinds of solution data bear on a junction without a structure:
+
+- **D/L dimers.** By circular dichroism ApA stacks right-handed when its 3′ residue is D and left-handed when it is
+  L, whatever the 5′ residue, in RNA
+  ([Urata et al. 2002](https://www.jstage.jst.go.jp/article/vivaorigino/30/4/30_173/_pdf)) and in DNA
+  ([2011](https://origin-life.gr.jp/vo/3904/3904049.pdf)). Two dimers simulated under each rule would show which one
+  gives that: small systems, and a yes-or-no answer.
+- **Melting.** One L residue lowers a 9-mer's Tm by 3.9–9.5 °C
+  ([Ogawa et al. 2012, corrected 2019](https://doi.org/10.1039/C9RA90022E)), and a D–L pair costs 1.7 kcal/mol on
+  average in L-substituted Dickerson dodecamers
+  ([Urata 1999](https://www.jstage.jst.go.jp/article/yakushi1947/119/10/119_10_689/_pdf)). The rule is worth 1 kcal/mol
+  at most, and part of that cancels in the single strand, so computed ΔΔG values could reject a bad parameter set but
+  not choose between the two rules.
+
+Some energy models need no rule for ζ and α at all. CHARMM36 has no phase other than 0 or 180° in α, γ, ε, ζ or χ, only
+in β (Bao, Xu & Huang, Table S2), and the paper's archive has DL7, 1FV7 and 1FV8 ready for it; DL7 destabilised in it
+after about 0.8 µs. AMOEBA (amoeba2018) is exactly mirror-symmetric for nucleic acids (README, *OpenMM MD stages*), but
+MDATK's AMOEBA step does not take a strand that mixes D and L.
+
+### The junction rule (junction_hand.py)
+
+A direct test needs neither NMR nor a force field: does ζ follow the sugar on its O3′ side, and α the one on its O5′
+side, as MDATK's rule says? `junction_hand.py` asks it of the smallest molecule that has a junction, a
+sugar–phosphate–sugar with a hydrogen in place of each base (37 atoms), once with both sugars D and once with the 3′
+sugar L. Both are scanned over ζ and α with energy models that give a molecule and its mirror image the same energy
+(AIMNet2, trained on ωB97M-D3 DFT, and GFN2-xTB), the other backbone torsions held at B-DNA (or A-RNA) values. The odd
+part of the energy, V(x) − V(−x), is a torsion's handedness. What comes from the 5′ sugar is the same in both molecules
+and what comes from the 3′ sugar changes sign, so the sum and the difference of the two scans separate them.
+
+Size of the handedness by the sugar it comes from (r.m.s. of V(x) − V(−x) over the turn, kcal/mol; 324 points per
+molecule, 20° grid, both ways round):
+
+| Backbone | Energy | ζ, O3′ side | ζ, O5′ side | α, O3′ side | α, O5′ side |
+|---|---|---|---|---|---|
+| B-DNA | AIMNet2 | **1.57 ± 0.09** | 0.09 ± 0.07 | 0.08 ± 0.06 | **0.88 ± 0.06** |
+| B-DNA | GFN2-xTB | **1.69 ± 0.09** | 0.25 ± 0.10 | 0.04 ± 0.06 | **0.60 ± 0.07** |
+| B-DNA | AIMNet2 + water (ALPB) | **1.23 ± 0.07** | 0.03 ± 0.05 | 0.06 ± 0.05 | **0.70 ± 0.06** |
+| B-DNA | GFN2-xTB, water (ALPB) | **1.44 ± 0.07** | 0.17 ± 0.08 | 0.03 ± 0.05 | **0.42 ± 0.07** |
+| A-RNA | AIMNet2 | **0.82 ± 0.09** | 0.09 ± 0.07 | 0.23 ± 0.09 | **0.49 ± 0.08** |
+| A-RNA | GFN2-xTB | **0.47 ± 0.11** | 0.21 ± 0.10 | 0.18 ± 0.09 | **0.50 ± 0.07** |
+| A-RNA | AIMNet2 + water (ALPB) | **0.42 ± 0.07** | 0.11 ± 0.06 | 0.08 ± 0.05 | **0.56 ± 0.06** |
+| A-RNA | GFN2-xTB, water (ALPB) | **0.72 ± 0.10** | 0.29 ± 0.10 | 0.11 ± 0.05 | **0.50 ± 0.06** |
+
+ζ takes its hand mostly from the O3′ side's sugar and α from the O5′ side's: MDATK's rule. With the B-DNA backbone that
+holds in every resample of the points, with the A-RNA backbone (both sugars C3′-endo) in 94–100 % of them, where the
+handedness is about half as large. The errors are those of the fit (bootstrap over the points); the two energy models
+differ by up to 0.35 kcal/mol, which is the better guide to the accuracy.
+
+Limits: two backbone geometries, everything but ζ and α held; no bases; and approximate energies. The fit is additive.
+Where the two torsions are coupled the other sugar matters more: with α at 180° the O5′ side's part of ζ's handedness
+reaches 0.85 kcal/mol at ζ 80–100° (AIMNet2, B-DNA).
+
+This replaces the scan project of an earlier version, which compared Amber's energies under the two typings with QM
+scans of d(G-(L)T) and d((L)T-G). A trial of that comparison failed its own control: for ordinary D–D steps it did not
+return the force field's hand (projections of −2.2 ± 0.7 and −0.2 ± 0.9 for α, where +1 is right, and errors above 2
+for ζ). Amber and the reference scatter by 1.4–2 kcal/mol over such a scan, more than the terms in question are
+worth. OL21's α / γ terms are also, in their authors' words, "a reasonable compromise within the additive force field
+framework" between B- and Z-DNA ([Zgarbová et al. 2021](https://doi.org/10.1021/acs.jctc.1c00697)), not a QM profile.
+So this test says whose hand a term should take, not how large the term should be.
 
 ### Starting models (added after the first runs)
 
