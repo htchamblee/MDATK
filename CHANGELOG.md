@@ -53,12 +53,14 @@ the notes below.
   nucleotide in a D helix, and `(D)` a D nucleotide in an L helix: `mdatk build helix --seq 'GCG(L)TGCG' --na
   dna` builds DL7 (Blommers et al. 1994), which D/L chimeras of whole duplexes can't. Marks work in strand 1
   or an explicit partner (Watson-Crick duplexes and single strands, RNA or DNA), from the command line, the
-  window's *Helix* page and the planner step. The builder's monomer is mirrored onto the base it replaces, so
-  the pair stays as built. A rigid fit closes its two phosphodiesters, then the sugar-phosphate backbone of it
-  and of two neighbours on each side is relaxed against the ideal helix's bond lengths and angles, with every
-  centre keeping its hand and ε and ζ at the helix's values. For DL7 this gives α trans and ζ gauche(−) at P4
-  and P5 (the state Blommers et al. read from the ³¹P shifts), both junctions at C3'-O3'-P 122–124° and t4 χ
-  160°, inside the NMR range. Each site gets a note and REMARK 951 with the junction geometry. The planner step
+  window's *Helix* page and the planner step. A mirrored monomer goes onto the base it replaces, so the pair
+  stays as built. A rigid fit closes its two phosphodiesters, then the sugar-phosphate backbone of it and of two
+  neighbours on each side is relaxed against the ideal helix's bond lengths and angles, with every centre keeping
+  its hand and ε and ζ at the helix's values. For DL7 this gives α trans and ζ gauche(−) at P4 and P5 (the state
+  Blommers et al. read from the ³¹P shifts), both junctions at C3'-O3'-P 122–124° and t4 χ 160°, inside the NMR
+  range. RNA gets the C2'-endo L nucleotide and the junction backbone of PDB 36LL (1.35 Å, an RNA duplex with an
+  L-uridine; Essex et al. 2026, cited by such builds): the model of its own sequence has the L-U·A pair at 2.84 Å
+  (crystal 2.75) and the trinucleotide around it 0.5 Å from the crystal's. Each site gets a note and REMARK 951 with the junction geometry. The planner step
   reports such a helix as *mixed* (and L-DNA or L-RNA) to the steps it feeds. New module `mdatk/handswap.py`;
   [Single nucleotides of the other hand](README.md#single-nucleotides-of-the-other-hand).
 - **RNAdo follows a run again on large plans.** With a plan whose canvas took longer to draw than the spinner's

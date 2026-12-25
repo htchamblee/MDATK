@@ -317,7 +317,8 @@ class StructureBuilderTool(Tool):
             if self._na(s) == "dna":
                 used = helix_resources("dna")
             else:
-                used = helix_resources("rna", self._pairing(s), self._triplex(s) or None)
+                used = helix_resources("rna", self._pairing(s), self._triplex(s) or None,
+                                       bool(builder.marked_hands(s["sequence"], self._partner(s))))
         elif s["mode"] == "chimera":
             design = self._chimera(s)
             used = chimera_resources(chimera.nucleic_acids(design)) if design else []

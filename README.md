@@ -3497,10 +3497,10 @@ in an L helix (`mdatk build helix --seq 'GCG(L)TGCG'`, the *Helix* page of the w
 strands of RNA or DNA. Nucleotides that are not marked are built exactly as before
 (`mdatk/handswap.py`).
 
-The helix is built as usual. Each marked nucleotide is replaced by the builder's own monomer of that
-base, mirrored, with its base and C1' laid exactly on the base it replaces. A base is planar, so its
-mirror image lies on it, and the base pair stays as built. Its two phosphodiesters are then closed in
-two stages:
+The helix is built as usual. Each marked nucleotide is replaced by a mirrored monomer of that base, with
+its base and C1' laid exactly on the base it replaces. A base is planar, so its mirror image lies on it,
+and the base pair stays as built. DNA gets the builder's own B-form monomer; RNA gets the nucleotide of a
+crystal structure (below). Its two phosphodiesters are then closed in two stages:
 
 1. A rigid fit adjusts χ, the γ/β of the nucleotide and of the next one, a crankshaft of each
    phosphate, and a small move of the whole nucleotide, against the builder's backbone targets
@@ -3515,9 +3515,20 @@ The note and REMARK 951 give each junction's geometry, χ, how far the base move
 contact. A junction that does not close is a WARNING, and any leftover angle strain is flagged like any
 other strained link. The model is a starting model: minimise it before production.
 
-In RNA the junctions close to within 5° of every target, but the L ribose closes only with χ near the
-syn edge (about +80° read mirrored, from every χ start): its base is held where the D helix puts it. No
-RNA data have checked that. DL7 comes out with:
+**RNA** follows the one crystal structure of an RNA duplex with an L nucleotide inside, PDB 36LL (1.35 Å, an
+L-uridine; [Essex et al. 2026](https://doi.org/10.1021/jacs.6c14723)). Its L sugar is C2'-endo and anti, not
+the A-form's C3'-endo, and pairs Watson-Crick. α is trans on the way into it; on the way out ε is +83°, ζ
+trans, α gauche(+) and the next γ trans. The builder uses that sugar and backbone for all four bases and holds
+the junction to those torsions. For 36LL's own sequence the model has:
+
+- the L-U·A pair at N3–N1 2.84 Å (crystal 2.75 Å);
+- every backbone torsion of the two junctions within 11° of the crystal's;
+- the trinucleotide around the L residue 0.5 Å r.m.s. from the crystal's.
+
+All 64 combinations of L base and neighbours close with their pairs intact (H-bonds up to 3.2 Å). There is no
+structure of two L nucleotides in a row in RNA: the step between them closes strained, with a WARNING.
+
+**DNA**: DL7 comes out with:
 
 - hands DDDLDDDDDDDDDD;
 - both junctions at C3'-O3'-P 122–124°;
