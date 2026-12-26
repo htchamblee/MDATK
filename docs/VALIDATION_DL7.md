@@ -423,14 +423,14 @@ molecule, 20° grid, both ways round):
 
 | Backbone | Energy | ζ, O3′ side | ζ, O5′ side | α, O3′ side | α, O5′ side |
 |---|---|---|---|---|---|
-| B-DNA | AIMNet2 | **1.57 ± 0.09** | 0.09 ± 0.07 | 0.08 ± 0.06 | **0.88 ± 0.06** |
-| B-DNA | GFN2-xTB | **1.69 ± 0.09** | 0.25 ± 0.10 | 0.04 ± 0.06 | **0.60 ± 0.07** |
+| B-DNA | AIMNet2 | **1.57 ± 0.10** | 0.09 ± 0.07 | 0.08 ± 0.06 | **0.88 ± 0.06** |
+| B-DNA | GFN2-xTB | **1.69 ± 0.09** | 0.25 ± 0.10 | 0.04 ± 0.05 | **0.60 ± 0.07** |
 | B-DNA | AIMNet2 + water (ALPB) | **1.23 ± 0.07** | 0.03 ± 0.05 | 0.06 ± 0.05 | **0.70 ± 0.06** |
-| B-DNA | GFN2-xTB, water (ALPB) | **1.44 ± 0.07** | 0.17 ± 0.08 | 0.03 ± 0.05 | **0.42 ± 0.07** |
-| A-RNA | AIMNet2 | **0.82 ± 0.09** | 0.09 ± 0.07 | 0.23 ± 0.09 | **0.49 ± 0.08** |
-| A-RNA | GFN2-xTB | **0.47 ± 0.11** | 0.21 ± 0.10 | 0.18 ± 0.09 | **0.50 ± 0.07** |
+| B-DNA | GFN2-xTB, water (ALPB) | **1.44 ± 0.08** | 0.17 ± 0.09 | 0.03 ± 0.05 | **0.42 ± 0.07** |
+| A-RNA | AIMNet2 | **0.82 ± 0.08** | 0.09 ± 0.07 | 0.23 ± 0.09 | **0.49 ± 0.08** |
+| A-RNA | GFN2-xTB | **0.47 ± 0.12** | 0.21 ± 0.10 | 0.18 ± 0.09 | **0.50 ± 0.07** |
 | A-RNA | AIMNet2 + water (ALPB) | **0.42 ± 0.07** | 0.11 ± 0.06 | 0.08 ± 0.05 | **0.56 ± 0.06** |
-| A-RNA | GFN2-xTB, water (ALPB) | **0.72 ± 0.10** | 0.29 ± 0.10 | 0.11 ± 0.05 | **0.50 ± 0.06** |
+| A-RNA | GFN2-xTB, water (ALPB) | **0.72 ± 0.09** | 0.29 ± 0.10 | 0.11 ± 0.06 | **0.50 ± 0.06** |
 
 ζ takes its hand mostly from the O3′ side's sugar and α from the O5′ side's: MDATK's rule. With the B-DNA backbone that
 holds in every resample of the points, with the A-RNA backbone (both sugars C3′-endo) in 94–100 % of them, where the

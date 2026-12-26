@@ -28,7 +28,8 @@ Commands
   orca  [--every 60] [--nprocs 8] [--method "..."] [--out DIR]
         ORCA single points on every 60 degrees of the scan's grid (72 points), and orca/run_orca.sh: a DFT check
   fit   [--out DIR]
-        the handedness of each torsion from each side, for every energy the scan has (and ORCA's, once run)
+        the handedness of each torsion from each side, for every energy the scan has; once ORCA has run, for its
+        energies and for each scan corrected to them
   all   scan, then fit
 
 Needs numpy, scipy and an energy model: AIMNet2 (``pip install "aimnet[hf]"``; wB97M-D3 level; Anstine, Zubatyuk &
@@ -430,10 +431,11 @@ def read_scan(folder, kind):
 PHI = np.arange(-180.0, 180.0, 5.0)
 
 
-def odd_parts(angles, energy, harmonics=HARMONICS, resamples=0, seed=1):
-    """V(x) - V(-x) of zeta and of alpha over ``PHI``, from the additive Fourier fit E = c + f(zeta) + g(alpha);
-    with ``resamples``, those of as many bootstrap samples of the points as well."""
-    e = np.asarray(energy, dtype=float) - np.min(energy)
+def additive_fit(angles, values, e, harmonics):
+    """The fit values = c + f(zeta) + g(alpha), two Fourier series, over the points within ``WINDOW``, weighted by their
+    energies ``e``: those points, and a function of any choice of them (a bootstrap sample) that gives V(x) - V(-x) of
+    zeta and of alpha over ``PHI``."""
+    e, values = np.asarray(e, dtype=float), np.asarray(values, dtype=float)
     use = np.nonzero(e < WINDOW)[0]
     if len(use) < 4 * harmonics + 2:
         harmonics = 2
@@ -444,23 +446,43 @@ def odd_parts(angles, energy, harmonics=HARMONICS, resamples=0, seed=1):
     design = np.array([np.ones_like(z)] + [f(n * t) for t in (z, a) for n in range(1, harmonics + 1)
                                            for f in (np.cos, np.sin)]).T
 
-    def solve(rows):
-        c, *_ = np.linalg.lstsq(design[rows] * w[rows, None], e[rows] * w[rows], rcond=None)
-        return [2.0 * sum(c[k + 2 * (n - 1) + 1] * np.sin(np.radians(n * PHI)) for n in range(1, harmonics + 1))
-                for k in (1, 1 + 2 * harmonics)]
+    def odd(rows):
+        c, *_ = np.linalg.lstsq(design[rows] * w[rows, None], values[rows] * w[rows], rcond=None)
+        return np.array([2.0 * sum(c[k + 2 * (n - 1) + 1] * np.sin(np.radians(n * PHI))
+                                   for n in range(1, harmonics + 1)) for k in (1, 1 + 2 * harmonics)])
 
+    return use, odd
+
+
+def odd_parts(angles, energy, correction=None, resamples=0, seed=1):
+    """V(x) - V(-x) of zeta and of alpha over ``PHI`` from the additive fit of the energies; with ``resamples``, those
+    of as many bootstrap samples of the points as well.  ``correction``: (angles, a better method's energy minus this
+    one's) at some of the points, whose own fit is added: the difference varies less than the energy, so a few points
+    of the better method go further than on their own."""
+    e = np.asarray(energy, dtype=float) - np.min(energy)
+    fits = [additive_fit(angles, e, e, HARMONICS)]
+    if correction:
+        at = {tuple(v): x for v, x in zip(angles, e)}
+        fits.append(additive_fit(*correction, [at[tuple(v)] for v in correction[0]], 2))
     rng = np.random.default_rng(seed)
-    return solve(use), [solve(rng.choice(use, len(use))) for _ in range(resamples)]
+    return (sum(odd(use) for use, odd in fits),
+            [sum(odd(rng.choice(use, len(use))) for use, odd in fits) for _ in range(resamples)])
 
 
 def rms(v):
     return float(np.sqrt(np.mean(np.square(v))))
 
 
+def error(v):
+    """Half the width of the middle 68 % of the resamples: a standard error that the odd resample of a few points with
+    too little to fit (nearly singular) does not blow up."""
+    return float(np.subtract(*np.percentile(v, (84.13, 15.87)))) / 2 if len(v) else 0.0
+
+
 def sides(dd, dl, resamples=300):
     """How large the handedness of each torsion is (r.m.s. over the turn, kcal/mol) from the O3' side's sugar and from
     the O5' side's: {torsion: (O3', its error, O5', its error, share of resamples in which the larger stays larger)}.
-    ``dd``, ``dl``: (angles, energies)."""
+    ``dd``, ``dl``: (angles, energies), and a correction (``odd_parts``)."""
     (o1, b1), (o2, b2) = (odd_parts(*x, resamples=resamples) for x in (dd, dl))
     out = {}
     for i, t in enumerate(("zeta", "alpha")):
@@ -468,7 +490,7 @@ def sides(dd, dl, resamples=300):
         r3 = np.array([rms((p[i] + q[i]) / 2) for p, q in zip(b1, b2)])
         r5 = np.array([rms((p[i] - q[i]) / 2) for p, q in zip(b1, b2)])
         sure = float(np.mean((r3 > r5) == (o3 > o5))) if resamples else float("nan")
-        out[t] = (o3, float(r3.std()) if resamples else 0.0, o5, float(r5.std()) if resamples else 0.0, sure)
+        out[t] = (o3, error(r3), o5, error(r5), sure)
     return out
 
 
@@ -492,14 +514,30 @@ def energy_sets(folder):
     return out
 
 
+def corrected(sets):
+    """Every scan of ``energy_sets`` corrected to ORCA's energies, if there are any (``odd_parts``)."""
+    out = {}
+    for label, scan in sets.items() if "ORCA" in sets else ():
+        if label == "ORCA":
+            continue
+        out[f"{label} -> ORCA"] = {}
+        for kind, (angles, energies) in scan.items():
+            at = {tuple(v): x for v, x in zip(angles, energies)}
+            points = [(v, x - at[tuple(v)]) for v, x in zip(*sets["ORCA"][kind]) if tuple(v) in at]
+            out[f"{label} -> ORCA"][kind] = (angles, energies, tuple(zip(*points)))
+    return out
+
+
 def cmd_fit(args):
     lines = ["Handedness of zeta and alpha at a D/L junction by the sugar it comes from (base-free sugar-phosphate-"
              "sugar; r.m.s. of V(x) - V(-x) over the turn, kcal/mol)",
              "MDATK's rule: zeta takes the hand of the O3' side, alpha that of the O5' side", "",
-             f"{'energy':32s} {'points':>9s}  {'zeta: O3 side':>15s} {'O5 side':>15s}  {'alpha: O3 side':>15s} "
+             f"{'energy':38s} {'points':>9s}  {'zeta: O3 side':>15s} {'O5 side':>15s}  {'alpha: O3 side':>15s} "
              f"{'O5 side':>15s}  follows"]
+    plain = energy_sets(args.out)
+    better = corrected(plain)
     verdicts = []
-    for label, sets in energy_sets(args.out).items():
+    for label, sets in {**plain, **better}.items():
         r = sides(sets["DD"], sets["DL"])
         ok = {t: (v[0] > v[2]) == (t == "zeta") for t, v in r.items()}
         sure = min(v[4] for v in r.values())
@@ -509,11 +547,14 @@ def cmd_fit(args):
                 f" ({100 * sure:.0f} % of resamples)")
         n = f"{len(sets['DD'][1])}+{len(sets['DL'][1])}"
         cells = [f"{v[i]:.2f} +/- {v[i + 1]:.2f}" for v in (r["zeta"], r["alpha"]) for i in (0, 2)]
-        lines.append(f"{label:32s} {n:>9s}  {cells[0]:>15s} {cells[1]:>15s}  {cells[2]:>15s} {cells[3]:>15s}  {text}")
+        lines.append(f"{label:38s} {n:>9s}  {cells[0]:>15s} {cells[1]:>15s}  {cells[2]:>15s} {cells[3]:>15s}  {text}")
+    if better:
+        lines.append("X -> ORCA: the scan of X plus the fit of ORCA's differences from it, which needs fewer points "
+                     "than ORCA's energies on their own")
     # the same without a fit: the other torsion at 180 degrees, its own mirror image
     lines += ["", "Without a fit: E(+x) - E(-x) with the other torsion at 180 degrees (from the O3' side: DD and DL "
               "alike; from the O5' side: opposite signs)"]
-    for label, sets in energy_sets(args.out).items():
+    for label, sets in plain.items():
         for i, t in enumerate(("zeta", "alpha")):
             table = {}
             for kind, (ang, e) in sets.items():

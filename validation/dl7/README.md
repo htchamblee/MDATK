@@ -240,6 +240,9 @@ bash junction_hand/orca/run_orca.sh                                          # f
 python3 validation/dl7/junction_hand.py fit --out junction_hand
 ```
 
+`fit` then has a row for ORCA's 72 energies and one per scan, `X -> ORCA`: that scan plus the fit of ORCA's differences
+from it. The differences vary less than the energies, so these rows have the smaller errors.
+
 ## Follow-up runs
 
 `dl7_followup.mdatk.toml` (written by `make_followup_plan.py`, `--check` to plan it) holds six independent arms,

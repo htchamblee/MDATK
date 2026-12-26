@@ -607,8 +607,24 @@ def test_junction_hand_finds_whose_hand(tmp_path, capsys, monkeypatch, rule):
     text = capsys.readouterr().out
     end = {"mdatk": "All of them follow MDATK's rule.",
            "opposite": "They do not all follow MDATK's rule: see the table."}
-    assert "ORCA" in text and text.strip().endswith(end[rule])
+    assert "GFN2-xTB, gas -> ORCA" in text and text.strip().endswith(end[rule])
     assert (tmp_path / "junction_hand.txt").read_text() == text
+    # an ORCA that puts the hands the other way round: the dense scan corrected to it follows ORCA, not the model
+    os.mkdir(tmp_path / "other")
+    _handed_scan(jh, str(tmp_path / "other"), "opposite" if rule == "mdatk" else "mdatk")
+    for p in inputs:
+        kind, z, a = p.stem.split("_")
+        with open(tmp_path / "other" / f"scan_{kind}.json") as fh:
+            e = json.load(fh)["points"][f"{z},{a}"]["energies"]["gfn2"] / jh.HARTREE
+        p.with_suffix(".out").write_text(f"FINAL SINGLE POINT ENERGY   {e:.12f}\n****ORCA TERMINATED NORMALLY****\n")
+    better = jh.corrected(jh.energy_sets(str(tmp_path)))
+    assert list(better) == ["GFN2-xTB, gas -> ORCA"]
+    r = jh.sides(*(better["GFN2-xTB, gas -> ORCA"][k] for k in jh.HANDS), resamples=50)
+    assert r["zeta"][small] == pytest.approx(1.0 / 2 ** 0.5, abs=0.07) and r["zeta"][big] < 0.07
+    assert r["alpha"][big] == pytest.approx(0.7 / 2 ** 0.5, abs=0.07) and r["alpha"][small] < 0.07
+    # one resample too poor to fit does not decide the error
+    values = np.append(np.random.default_rng(6).normal(1.0, 0.1, 999), 1e4)
+    assert values.std() > 100.0 and jh.error(values) == pytest.approx(0.1, abs=0.01) and jh.error([]) == 0.0
     # the same side ahead, but not in 95 % of the resamples: said as such
     side = (1.0, 0.1, 0.8, 0.1, 0.9) if rule == "mdatk" else (0.8, 0.1, 1.0, 0.1, 0.9)
     monkeypatch.setattr(jh, "sides", lambda *_a, **_k: {"zeta": side, "alpha": side[2:4] + side[:2] + side[4:]})
