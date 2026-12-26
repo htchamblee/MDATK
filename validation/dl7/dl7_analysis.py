@@ -31,8 +31,9 @@ glycosidic torsion.
   Epsilon of t4 is compared with the NMR's trans.
 - The junction rule.  The hand of the four zeta and alpha terms across P4 and P5 is read from the arm's parm7 (MDATK:
   zeta by the O3' side's sugar, alpha by the O5' side's; the paper: all D), and the runs are reweighted to the other
-  rules with the exact energy difference of those four terms: the effective sample, the pairs, P5's trans state, t4's
-  epsilon and chi, the NOE scores and R6.  It isolates the rule from t4's own (mirrored or not) torsions.
+  rules with the energy difference of those four terms (the hand of the C3'-O3'-P-OP1 / OP2 terms, 0.04 kcal/mol at
+  most, is left out): the effective sample, the pairs, P5's trans state, t4's epsilon and chi, the NOE scores and R6.
+  It isolates the rule from t4's own (mirrored or not) torsions.
 - Reweighting to the couplings.  Maximum-entropy weights of the frames under which every coupling sum lies within
   1 Hz of Table 3, alone and with every NOE restraint: how far the sugars' S fractions, the trans populations at
   P4-P6 and t4's chi must move, and the free-energy changes that implies, at the strongest reweighting that keeps
@@ -1278,8 +1279,8 @@ def junction_pairs_report(name, reps, noe, residues, tau_c, group="mean"):
 
 def rules_report(name, reps, noe, residues, hands, tau_c, group="mean"):
     """The runs reweighted to the other rules for the hand of the zeta and alpha terms across the two junction
-    phosphates, everything else as run: whether DL7's data can tell the rules apart.  The weights are exact for the
-    terms (exp(-dV/kT) per frame); the effective sample says how far to trust them."""
+    phosphates, everything else as run: whether DL7's data can tell the rules apart.  The weights are
+    exp(-dV/kT) per frame; the effective sample says how far to trust them."""
     own = next((r for r, h in RULES.items() if h == hands), f"zeta {hands[0]}, alpha {hands[1]} at G3-t4; zeta "
                f"{hands[2]}, alpha {hands[3]} at t4-G5")
     lines = [f"   -- the junction rule: this topology's terms across G3-t4 and t4-G5 follow '{own}'. The runs "

@@ -16,8 +16,13 @@ from the 3' (O5'-side) sugar changes sign, so the two follow from the sum and th
 
   O3' side = (odd DD + odd DL) / 2        O5' side = (odd DD - odd DL) / 2
 
-Why without the bases, and without Amber's energy: a scan of whole dinucleotides against QM fails its own control.  For
-an ordinary D-D step it does not return the hand the force field has, because Amber and QM differ by 1.4-2 kcal/mol
+These are whole energies.  The rest of a force field (charges, radii, angles) has part of their handedness already and
+needs no rule for it; its zeta and alpha terms supply what is missing.  ``amber`` puts the same question to that part:
+it runs the grid in Amber without any term across the two P-O bonds, and ``fit`` then also splits what is left of each
+energy after subtracting it.
+
+Why without the bases, and without Amber's own terms: a scan of whole dinucleotides against QM fails its own control.
+For an ordinary D-D step it does not return the hand the force field has, because Amber and QM differ by 1.4-2 kcal/mol
 over such a scan and the terms in question are worth 0.3 (zeta) and 1 (alpha) kcal/mol; and OL21's alpha / gamma terms
 are a compromise between B- and Z-DNA (Zgarbova et al. 2021), not a QM profile.
 
@@ -27,9 +32,11 @@ Commands
         B-DNA (or, form a, A-RNA) value, mirrored in the L sugar; then the energies of every installed engine
   orca  [--every 60] [--nprocs 8] [--method "..."] [--out DIR]
         ORCA single points on every 60 degrees of the scan's grid (72 points), and orca/run_orca.sh: a DFT check
+  amber [--ff OL21] [--jobs 2] [--out DIR]
+        the scan's grid in Amber without its zeta and alpha terms (needs AmberTools: tleap, ParmEd, sander's Python)
   fit   [--out DIR]
         the handedness of each torsion from each side, for every energy the scan has; once ORCA has run, for its
-        energies and for each scan corrected to them
+        energies and for each scan corrected to them; after ``amber``, for what is left for the terms
   all   scan, then fit
 
 Needs numpy, scipy and an energy model: AIMNet2 (``pip install "aimnet[hf]"``; wB97M-D3 level; Anstine, Zubatyuk &
@@ -39,11 +46,14 @@ About 15 minutes on four cores.
 
 import argparse
 import glob
+import importlib.util
 import json
 import math
 import multiprocessing
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 
@@ -419,6 +429,133 @@ def orca_energies(folder, kind):
     return out
 
 
+def orca_in_water(folder):
+    """Whether ORCA's inputs name a solvent model."""
+    for path in glob.glob(os.path.join(folder, "orca", "*.inp"))[:1]:
+        with open(path) as fh:
+            return bool(re.search("CPCM|SMD|COSMO|ALPB", fh.read(), re.IGNORECASE))
+    return False
+
+
+# ------------------------------------------------------------------------------------------------ Amber
+THYMINE = ("C6", "H6", "C5", "C7", "H71", "H72", "H73", "C4", "O4", "N3", "H3", "C2", "O2")  # all but N1
+
+
+def amber_without_terms(path, hands, ff):
+    """Write ``path`` (parm7): the model in Amber with no torsion term across its two P-O bonds, zeta's and alpha's.
+    From tleap's d(TT): N1 becomes the hydrogen, with the base's charge, and the handed terms inside a sugar whose hand
+    is L are mirrored, as MDATK's L-DNA library has them."""
+    import parmed
+    from parmed import tools
+    from parmed.topologyobjects import DihedralType
+
+    folder = os.path.dirname(path)
+    with open(os.path.join(folder, "dtt.leap"), "w") as fh:
+        fh.write(f"source leaprc.DNA.{ff}\nx = sequence {{ DT5 DT3 }}\nsaveamberparm x dtt.parm7 dtt.rst7\nquit\n")
+    if subprocess.run(["tleap", "-f", "dtt.leap"], cwd=folder, stdout=subprocess.DEVNULL).returncode:
+        raise SystemExit(f"ERROR: tleap failed: see {os.path.join(folder, 'leap.log')}")
+    p = parmed.load_file(os.path.join(folder, "dtt.parm7"))
+    for r in p.residues:
+        n1 = next(a for a in r.atoms if a.name == "N1")
+        n1.charge += sum(a.charge for a in r.atoms if a.name in THYMINE)
+    p.remake_parm()
+    p.strip("@" + ",".join(THYMINE))
+    for mask in ("@N1", "@H1'"):  # Amber's H1: a hydrogen on a carbon with one oxygen
+        tools.addLJType(p, mask, radius=1.3870, epsilon=0.0157).execute()
+    for i in (1, 2):
+        c1, h = f":{i}@C1'", f":{i}@N1"
+        tools.setBond(p, c1, h, 340.0, 1.09).execute()
+        for other, k in (("O4'", 50.0), ("C2'", 50.0), ("H1'", 35.0)):
+            tools.setAngle(p, f":{i}@{other}", c1, h, k, 109.5).execute()
+    for d in p.dihedrals:
+        t, k, phase = d.type, d.type.phi_k, d.type.phase
+        if {d.atom2.name, d.atom3.name} in ({"O3'", "P"}, {"P", "O5'"}):
+            k = 0.0  # the 1-4 interactions stay
+        elif hands[d.atom2.residue.idx] == "L":
+            phase = -phase % 360.0
+        if (k, phase) != (t.phi_k, t.phase):
+            d.type = DihedralType(k, t.per, phase, t.scee, t.scnb, p.dihedral_types)
+            p.dihedral_types.append(d.type)
+    tools.changeRadii(p, "mbondi3").execute()
+    p.remake_parm()
+    p.save(path, overwrite=True)
+
+
+class Amber:
+    """Energy and gradient (kcal/mol, Angstrom) from sander for a topology of :func:`amber_without_terms`, in the gas
+    phase or in GB water (igb 8).  One at a time in a process."""
+
+    def __init__(self, path, water=False):
+        import parmed
+        import sander
+
+        self.sander = sander
+        at = {(a.residue.idx + 1, "HB" if a.name == "N1" else a.name): a.idx for a in parmed.load_file(path).atoms}
+        self.order = np.array([at[k] for k in KEYS])
+        options = sander.gas_input(8 if water else 6)
+        options.cut = options.rgbmax = 999.0
+        x = np.zeros((len(KEYS), 3))
+        x[self.order] = model("DD")
+        sander.setup(path, x.ravel(), None, options)
+
+    def __call__(self, x):
+        y = np.zeros((len(KEYS), 3))
+        y[self.order] = x
+        self.sander.set_positions(y.ravel())
+        e, f = self.sander.energy_forces()
+        return e.tot, -np.array(f).reshape(-1, 3)[self.order]
+
+    def close(self):
+        self.sander.cleanup()
+
+
+def amber_one(job):
+    """One model's grid in Amber without the terms, relaxed from the scan's geometries with the same torsions held."""
+    kind, ff, out = job
+    scan = read_scan(out, kind)
+    fixed, path = held(kind, scan["form"]), os.path.join(out, "amber", f"{kind}.parm7")
+    points, xyz = {}, {}
+    gas = Amber(path)
+    for k, p in scan["points"].items():
+        z, a = (int(v) for v in k.split(","))
+        xyz[k], _f = relax(gas, np.array(p["xyz"]), {**fixed, "zeta": z, "alpha": a}, 400)
+        points[k] = dict(gas=gas(xyz[k])[0])
+    gas.close()
+    water = Amber(path, water=True)
+    for k, x in xyz.items():
+        points[k]["water"] = water(x)[0]
+    water.close()
+    with open(os.path.join(out, f"amber_{kind}.json"), "w") as fh:
+        json.dump(dict(kind=kind, ff=ff, form=scan["form"], points=points), fh)
+    return kind, len(points)
+
+
+def cmd_amber(args):
+    missing = [m for m in ("parmed", "sander") if importlib.util.find_spec(m) is None]
+    if missing or not shutil.which("tleap"):
+        raise SystemExit(f"ERROR: {', '.join(missing) or 'tleap'} not found: load AmberTools and run this command with "
+                         "its Python")
+    folder = os.path.join(args.out, "amber")
+    os.makedirs(folder, exist_ok=True)
+    for name, hands in {**HANDS, "LL": ("L", "L")}.items():
+        amber_without_terms(os.path.join(folder, f"{name}.parm7"), hands, args.ff)
+    both = []
+    for name, sign in (("DD", 1.0), ("LL", -1.0)):
+        energy = Amber(os.path.join(folder, f"{name}.parm7"))
+        both.append(energy(model("DD") * np.array([sign, 1.0, 1.0]))[0])
+        energy.close()
+    print(f"Amber {args.ff} without its zeta and alpha terms: DD and its mirror image, typed L, differ by "
+          f"{abs(both[0] - both[1]):.1e} kcal/mol")
+    jobs = [(kind, args.ff, args.out) for kind in HANDS]
+    if args.jobs > 1:
+        with multiprocessing.get_context("spawn").Pool(len(jobs)) as pool:  # sander holds one topology per process
+            done = pool.map(amber_one, jobs, chunksize=1)
+    else:
+        done = [amber_one(j) for j in jobs]
+    for kind, n in done:
+        print(f"wrote {os.path.join(args.out, f'amber_{kind}.json')}: {n} points")
+
+
 # ------------------------------------------------------------------------------------------------ the fit
 def read_scan(folder, kind):
     path = os.path.join(folder, f"scan_{kind}.json")
@@ -454,13 +591,13 @@ def additive_fit(angles, values, e, harmonics):
     return use, odd
 
 
-def odd_parts(angles, energy, correction=None, resamples=0, seed=1):
+def odd_parts(angles, energy, correction=None, less=None, resamples=0, seed=1):
     """V(x) - V(-x) of zeta and of alpha over ``PHI`` from the additive fit of the energies; with ``resamples``, those
     of as many bootstrap samples of the points as well.  ``correction``: (angles, a better method's energy minus this
     one's) at some of the points, whose own fit is added: the difference varies less than the energy, so a few points
-    of the better method go further than on their own."""
+    of the better method go further than on their own.  ``less``: energies to subtract, at the same points."""
     e = np.asarray(energy, dtype=float) - np.min(energy)
-    fits = [additive_fit(angles, e, e, HARMONICS)]
+    fits = [additive_fit(angles, e - (0.0 if less is None else less), e, HARMONICS)]
     if correction:
         at = {tuple(v): x for v, x in zip(angles, e)}
         fits.append(additive_fit(*correction, [at[tuple(v)] for v in correction[0]], 2))
@@ -482,7 +619,7 @@ def error(v):
 def sides(dd, dl, resamples=300):
     """How large the handedness of each torsion is (r.m.s. over the turn, kcal/mol) from the O3' side's sugar and from
     the O5' side's: {torsion: (O3', its error, O5', its error, share of resamples in which the larger stays larger)}.
-    ``dd``, ``dl``: (angles, energies), and a correction (``odd_parts``)."""
+    ``dd``, ``dl``: the first arguments of ``odd_parts``."""
     (o1, b1), (o2, b2) = (odd_parts(*x, resamples=resamples) for x in (dd, dl))
     out = {}
     for i, t in enumerate(("zeta", "alpha")):
@@ -514,11 +651,17 @@ def energy_sets(folder):
     return out
 
 
-def corrected(sets):
-    """Every scan of ``energy_sets`` corrected to ORCA's energies, if there are any (``odd_parts``)."""
+def in_water(label, orca):
+    """Whether the energies ``label`` are in water; ``orca``: whether ORCA's are."""
+    return orca if "ORCA" in label else "water" in label
+
+
+def corrected(sets, orca):
+    """The scans of ``energy_sets`` in ORCA's phase (``orca``: water) corrected to ORCA's energies, if there are any
+    (``odd_parts``)."""
     out = {}
     for label, scan in sets.items() if "ORCA" in sets else ():
-        if label == "ORCA":
+        if label == "ORCA" or in_water(label, orca) != orca:
             continue
         out[f"{label} -> ORCA"] = {}
         for kind, (angles, energies) in scan.items():
@@ -528,16 +671,34 @@ def corrected(sets):
     return out
 
 
-def cmd_fit(args):
-    lines = ["Handedness of zeta and alpha at a D/L junction by the sugar it comes from (base-free sugar-phosphate-"
-             "sugar; r.m.s. of V(x) - V(-x) over the turn, kcal/mol)",
-             "MDATK's rule: zeta takes the hand of the O3' side, alpha that of the O5' side", "",
-             f"{'energy':38s} {'points':>9s}  {'zeta: O3 side':>15s} {'O5 side':>15s}  {'alpha: O3 side':>15s} "
+def left_for_terms(sets, folder, orca):
+    """``sets`` minus Amber without its zeta and alpha terms (in the same phase), and the force field; ({}, None)
+    without ``cmd_amber``'s files, or when they belong to another scan."""
+    paths = {kind: os.path.join(folder, f"amber_{kind}.json") for kind in HANDS}
+    if not all(os.path.exists(p) for p in paths.values()):
+        return {}, None
+    amber = {}
+    for kind, path in paths.items():
+        with open(path) as fh:
+            amber[kind] = json.load(fh)
+        scan = read_scan(folder, kind)
+        if amber[kind]["form"] != scan["form"] or set(scan["points"]) - set(amber[kind]["points"]):
+            print(f"   ({path} is from another scan, left out: run amber again)")
+            return {}, None
+    out = {}
+    for label, scan in sets.items():
+        phase = "water" if in_water(label, orca) else "gas"
+        out[label] = {kind: (x[0], x[1], x[2] if len(x) > 2 else None,
+                             np.array([amber[kind]["points"][f"{z},{a}"][phase] for z, a in x[0]]))
+                      for kind, x in scan.items()}
+    return out, amber["DD"]["ff"]
+
+
+def fit_table(sets_by_label, verdicts):
+    """The lines of the fits; (follows the rule, share of resamples) of each goes to ``verdicts``."""
+    lines = [f"{'energy':38s} {'points':>9s}  {'zeta: O3 side':>15s} {'O5 side':>15s}  {'alpha: O3 side':>15s} "
              f"{'O5 side':>15s}  follows"]
-    plain = energy_sets(args.out)
-    better = corrected(plain)
-    verdicts = []
-    for label, sets in {**plain, **better}.items():
+    for label, sets in sets_by_label.items():
         r = sides(sets["DD"], sets["DL"])
         ok = {t: (v[0] > v[2]) == (t == "zeta") for t, v in r.items()}
         sure = min(v[4] for v in r.values())
@@ -548,9 +709,23 @@ def cmd_fit(args):
         n = f"{len(sets['DD'][1])}+{len(sets['DL'][1])}"
         cells = [f"{v[i]:.2f} +/- {v[i + 1]:.2f}" for v in (r["zeta"], r["alpha"]) for i in (0, 2)]
         lines.append(f"{label:38s} {n:>9s}  {cells[0]:>15s} {cells[1]:>15s}  {cells[2]:>15s} {cells[3]:>15s}  {text}")
+    return lines
+
+
+def cmd_fit(args):
+    plain, orca, verdicts = energy_sets(args.out), orca_in_water(args.out), []
+    better = corrected(plain, orca)
+    lines = ["Handedness of zeta and alpha at a D/L junction by the sugar it comes from (base-free sugar-phosphate-"
+             "sugar; r.m.s. of V(x) - V(-x) over the turn, kcal/mol)",
+             "MDATK's rule: zeta takes the hand of the O3' side, alpha that of the O5' side", "",
+             *fit_table({**plain, **better}, verdicts)]
     if better:
         lines.append("X -> ORCA: the scan of X plus the fit of ORCA's differences from it, which needs fewer points "
                      "than ORCA's energies on their own")
+    left, ff = left_for_terms({**plain, **better}, args.out, orca)
+    if left:
+        lines += ["", f"What is left for the force field's zeta and alpha terms: the same energies minus Amber ({ff}) "
+                  "without any term across the two P-O bonds", *fit_table(left, verdicts)]
     # the same without a fit: the other torsion at 180 degrees, its own mirror image
     lines += ["", "Without a fit: E(+x) - E(-x) with the other torsion at 180 degrees (from the O3' side: DD and DL "
               "alike; from the O5' side: opposite signs)"]
@@ -590,7 +765,8 @@ def cmd_all(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
-    for name, func in (("scan", cmd_scan), ("orca", cmd_orca), ("fit", cmd_fit), ("all", cmd_all)):
+    for name, func in (("scan", cmd_scan), ("orca", cmd_orca), ("amber", cmd_amber), ("fit", cmd_fit),
+                       ("all", cmd_all)):
         p = sub.add_parser(name)
         p.set_defaults(func=func)
         p.add_argument("--out", default="junction_hand", help="folder of the results (default junction_hand)")
@@ -599,6 +775,9 @@ def main(argv=None):
             p.add_argument("--form", choices=tuple(FORMS), default="b", help="b: B-DNA (C2'-endo); a: A-RNA (C3'-endo)")
             p.add_argument("--step", type=int, default=20, help="degrees (default 20)")
             p.add_argument("--jobs", type=int, default=4, help="processes (default 4: two models, two ways round)")
+        if name == "amber":
+            p.add_argument("--ff", choices=("OL21", "OL24", "OL15"), default="OL21", help="default OL21")
+            p.add_argument("--jobs", type=int, default=2, help="processes (default 2: one per model)")
         if name == "orca":
             p.add_argument("--every", type=int, default=60, help="degrees between the ORCA points (default 60)")
             p.add_argument("--nprocs", type=int, default=8)

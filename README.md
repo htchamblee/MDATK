@@ -1582,8 +1582,10 @@ with CHARMM36, OL3, OL3_L (Dudek & Trylska's L-RNA set, with mirrored phases), O
   - In 12 µs of MD the mirrored L-thymidine fits its NOE intensities 20–35 % better than the unflipped one, with
     both force fields. It holds the phosphate before it in the state that DL7's NOEs, and a crystal structure of an
     RNA duplex with an L-uridine (36LL), have. The phosphate after it is wrong with every parameter set.
-  - The junction rule itself (ζ by the O3′ side's sugar, α by the O5′ side's) is tested apart from any force field
-    by [junction_hand.py](validation/dl7/junction_hand.py), which supports it.
+  - The junction rule itself (ζ by the O3′ side's sugar, α by the O5′ side's) is tested by
+    [junction_hand.py](validation/dl7/junction_hand.py) on a base-free junction, with energy models that treat a
+    molecule and its mirror image alike (AIMNet2, GFN2-xTB, DFT). It holds for their whole energies and for the part
+    that Amber leaves to its ζ and α terms.
 
 The twins also get their D types' Mg²⁺ terms: the microMg / nanoMg pair terms (LS as OS, LT as OH), and,
 for the 12-6-4 model, a polarizability table `lj_1264_pol_mdatk.dat` with a line per twin type (ParmEd's

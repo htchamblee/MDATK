@@ -44,7 +44,8 @@ the notes below.
 - **The junction rule tested without a force field** (`validation/dl7/junction_hand.py`). MDATK gives ζ and α across a
   D/L junction the hand of their inner oxygen's sugar. The script scans a base-free sugar–phosphate–sugar, D–p–D and
   D–p–L, with energy models that are the same for a mirror image (AIMNet2, GFN2-xTB; ORCA single points as a check), and
-  finds which sugar each torsion's handedness comes from.
+  finds which sugar each torsion's handedness comes from, in the whole energy and in what is left of it for the ζ and α
+  terms after subtracting Amber without them.
 - **Other D/L-junction structures** in [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md): the five PDB entries with a
   covalent D/L step and what each can test, among them a 1.35 Å crystal structure of an RNA duplex with an L-uridine
   (36LL).

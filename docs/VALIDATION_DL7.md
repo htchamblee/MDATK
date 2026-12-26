@@ -419,27 +419,62 @@ part of the energy, V(x) − V(−x), is a torsion's handedness. What comes from
 and what comes from the 3′ sugar changes sign, so the sum and the difference of the two scans separate them.
 
 Size of the handedness by the sugar it comes from (r.m.s. of V(x) − V(−x) over the turn, kcal/mol; 324 points per
-molecule, 20° grid, both ways round):
+molecule, 20° grid, both ways round). *Resamples*: how often the larger side stays the larger when the points are
+resampled, for the less certain of the two torsions.
 
-| Backbone | Energy | ζ, O3′ side | ζ, O5′ side | α, O3′ side | α, O5′ side |
-|---|---|---|---|---|---|
-| B-DNA | AIMNet2 | **1.57 ± 0.10** | 0.09 ± 0.07 | 0.08 ± 0.06 | **0.88 ± 0.06** |
-| B-DNA | GFN2-xTB | **1.69 ± 0.09** | 0.25 ± 0.10 | 0.04 ± 0.05 | **0.60 ± 0.07** |
-| B-DNA | AIMNet2 + water (ALPB) | **1.23 ± 0.07** | 0.03 ± 0.05 | 0.06 ± 0.05 | **0.70 ± 0.06** |
-| B-DNA | GFN2-xTB, water (ALPB) | **1.44 ± 0.08** | 0.17 ± 0.09 | 0.03 ± 0.05 | **0.42 ± 0.07** |
-| A-RNA | AIMNet2 | **0.82 ± 0.08** | 0.09 ± 0.07 | 0.23 ± 0.09 | **0.49 ± 0.08** |
-| A-RNA | GFN2-xTB | **0.47 ± 0.12** | 0.21 ± 0.10 | 0.18 ± 0.09 | **0.50 ± 0.07** |
-| A-RNA | AIMNet2 + water (ALPB) | **0.42 ± 0.07** | 0.11 ± 0.06 | 0.08 ± 0.05 | **0.56 ± 0.06** |
-| A-RNA | GFN2-xTB, water (ALPB) | **0.72 ± 0.09** | 0.29 ± 0.10 | 0.11 ± 0.06 | **0.50 ± 0.06** |
+| Backbone | Energy | ζ, O3′ side | ζ, O5′ side | α, O3′ side | α, O5′ side | Resamples |
+|---|---|---|---|---|---|---|
+| B-DNA | AIMNet2 | **1.57 ± 0.10** | 0.09 ± 0.07 | 0.08 ± 0.06 | **0.88 ± 0.06** | 100 % |
+| B-DNA | GFN2-xTB | **1.69 ± 0.09** | 0.25 ± 0.10 | 0.04 ± 0.05 | **0.60 ± 0.07** | 100 % |
+| B-DNA | AIMNet2 + water (ALPB) | **1.23 ± 0.07** | 0.03 ± 0.05 | 0.06 ± 0.05 | **0.70 ± 0.06** | 100 % |
+| B-DNA | GFN2-xTB, water (ALPB) | **1.44 ± 0.08** | 0.17 ± 0.09 | 0.03 ± 0.05 | **0.42 ± 0.07** | 100 % |
+| B-DNA | DFT, 72 points alone | **1.88 ± 0.43** | 0.06 ± 0.26 | 0.13 ± 0.32 | **0.59 ± 0.34** | 75 % |
+| B-DNA | DFT, as a correction to AIMNet2 | **1.97 ± 0.31** | 0.18 ± 0.22 | 0.14 ± 0.18 | **0.56 ± 0.24** | 87 % |
+| B-DNA | DFT, as a correction to GFN2-xTB | **2.06 ± 0.16** | 0.29 ± 0.14 | 0.09 ± 0.10 | **0.56 ± 0.12** | 100 % |
+| A-RNA | AIMNet2 | **0.82 ± 0.08** | 0.09 ± 0.07 | 0.23 ± 0.09 | **0.49 ± 0.08** | 98 % |
+| A-RNA | GFN2-xTB | **0.47 ± 0.12** | 0.21 ± 0.10 | 0.18 ± 0.09 | **0.50 ± 0.07** | 94 % |
+| A-RNA | AIMNet2 + water (ALPB) | **0.42 ± 0.07** | 0.11 ± 0.06 | 0.08 ± 0.05 | **0.56 ± 0.06** | 100 % |
+| A-RNA | GFN2-xTB, water (ALPB) | **0.72 ± 0.09** | 0.29 ± 0.10 | 0.11 ± 0.06 | **0.50 ± 0.06** | 100 % |
 
-ζ takes its hand mostly from the O3′ side's sugar and α from the O5′ side's: MDATK's rule. With the B-DNA backbone that
-holds in every resample of the points, with the A-RNA backbone (both sugars C3′-endo) in 94–100 % of them, where the
-handedness is about half as large. The errors are those of the fit (bootstrap over the points); the two energy models
-differ by up to 0.35 kcal/mol, which is the better guide to the accuracy.
+DFT is r2SCAN-D4/def2-SVP in the gas phase (PySCF): single points at 72 of the scan's geometries, every 60°, fitted on
+their own and as a correction to each dense scan. Over the 60 points within 10 kcal/mol AIMNet2 follows DFT to 0.9
+kcal/mol r.m.s. and GFN2-xTB to 0.6.
 
-Limits: two backbone geometries, everything but ζ and α held; no bases; and approximate energies. The fit is additive.
-Where the two torsions are coupled the other sugar matters more: with α at 180° the O5′ side's part of ζ's handedness
-reaches 0.85 kcal/mol at ζ 80–100° (AIMNet2, B-DNA).
+ζ takes its hand mostly from the O3′ side's sugar and α from the O5′ side's: MDATK's rule. DFT agrees; from its 72
+points alone α's side is the less certain. With the A-RNA backbone (both sugars C3′-endo) the handedness is about half
+as large. The errors are those of the fit (bootstrap over the points); the spread between the energies is the better
+guide to the accuracy.
+
+**What is left for the terms.** Those are whole energies. The rest of a force field (charges, radii, angles) has part of
+their handedness already and needs no rule for it; its ζ and α terms supply what is missing, and the rule is about them.
+`junction_hand.py amber` runs the same grid in Amber (OL21) without any term across the two P–O bonds. What is left of
+each energy after subtracting it splits in the same way:
+
+| Backbone | Energy | ζ, O3′ side | ζ, O5′ side | α, O3′ side | α, O5′ side | Resamples |
+|---|---|---|---|---|---|---|
+| B-DNA | AIMNet2 | **1.02 ± 0.04** | 0.12 ± 0.03 | 0.04 ± 0.03 | **0.59 ± 0.03** | 100 % |
+| B-DNA | GFN2-xTB | **0.52 ± 0.05** | 0.15 ± 0.06 | 0.09 ± 0.04 | **0.96 ± 0.04** | 100 % |
+| B-DNA | AIMNet2 + water (ALPB) | **0.67 ± 0.05** | 0.05 ± 0.04 | 0.06 ± 0.04 | **0.46 ± 0.04** | 100 % |
+| B-DNA | GFN2-xTB, water (ALPB) | **0.50 ± 0.05** | 0.18 ± 0.06 | 0.08 ± 0.05 | **0.26 ± 0.05** | 98 % |
+| B-DNA | DFT, 72 points alone | **1.19 ± 0.27** | 0.08 ± 0.15 | 0.10 ± 0.16 | **0.93 ± 0.17** | 97 % |
+| B-DNA | DFT, as a correction to AIMNet2 | **1.52 ± 0.34** | 0.08 ± 0.22 | 0.10 ± 0.17 | **0.90 ± 0.25** | 96 % |
+| B-DNA | DFT, as a correction to GFN2-xTB | **1.10 ± 0.17** | 0.17 ± 0.10 | 0.10 ± 0.08 | **0.99 ± 0.12** | 100 % |
+| A-RNA | AIMNet2 | **0.42 ± 0.05** | 0.03 ± 0.03 | 0.15 ± 0.05 | **0.40 ± 0.03** | 100 % |
+| A-RNA | GFN2-xTB | **0.49 ± 0.06** | 0.19 ± 0.06 | 0.19 ± 0.06 | **0.34 ± 0.04** | 98 % |
+| A-RNA | AIMNet2 + water (ALPB) | **0.18 ± 0.04** | 0.12 ± 0.06 | 0.09 ± 0.06 | **0.50 ± 0.05** | 74 % |
+| A-RNA | GFN2-xTB, water (ALPB) | **0.65 ± 0.07** | 0.32 ± 0.09 | 0.11 ± 0.05 | **0.43 ± 0.06** | 100 % |
+
+So the rule holds for the terms as well. The least certain is ζ with the A-RNA backbone and AIMNet2 in water.
+
+The fit is additive, but the result does not hang on that. The part of the energy that changes sign with the 5′
+sugar's hand, taken point by point, follows ζ (a function of ζ alone explains 25–93 % of its variance, one of α 1–6 %),
+and the 3′ sugar's follows α (25–97 %, ζ 1–22 %), over both tables' AIMNet2 and GFN2-xTB rows. The rest is coupling
+between ζ and α, which no term in one torsion can hold: with α at 180° the O5′ side's part of ζ's handedness reaches
+0.85 kcal/mol at ζ 80–100° (AIMNet2, B-DNA).
+
+Limits: deoxy sugars without bases, at two backbone geometries with everything but ζ and α held, and approximate
+energies. And the test says whose hand a term should take, not how large the term should be: projected on OL21's own α
+term, what is left runs from −1.6 to +0.6 over the four energies (B-DNA, AIMNet2 and GFN2-xTB).
 
 This replaces the scan project of an earlier version, which compared Amber's energies under the two typings with QM
 scans of d(G-(L)T) and d((L)T-G). A trial of that comparison failed its own control: for ordinary D–D steps it did not
@@ -447,7 +482,6 @@ return the force field's hand (projections of −2.2 ± 0.7 and −0.2 ± 0.9 fo
 for ζ). Amber and the reference scatter by 1.4–2 kcal/mol over such a scan, more than the terms in question are
 worth. OL21's α / γ terms are also, in their authors' words, "a reasonable compromise within the additive force field
 framework" between B- and Z-DNA ([Zgarbová et al. 2021](https://doi.org/10.1021/acs.jctc.1c00697)), not a QM profile.
-So this test says whose hand a term should take, not how large the term should be.
 
 ### Starting models (added after the first runs)
 

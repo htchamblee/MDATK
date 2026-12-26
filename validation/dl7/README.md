@@ -240,8 +240,19 @@ bash junction_hand/orca/run_orca.sh                                          # f
 python3 validation/dl7/junction_hand.py fit --out junction_hand
 ```
 
-`fit` then has a row for ORCA's 72 energies and one per scan, `X -> ORCA`: that scan plus the fit of ORCA's differences
-from it. The differences vary less than the energies, so these rows have the smaller errors.
+`fit` then has a row for ORCA's 72 energies and one per scan in ORCA's phase, `X -> ORCA`: that scan plus the fit of
+ORCA's differences from it. The differences vary less than the energies, so these rows have the smaller errors.
+
+Those are whole energies, and the rest of Amber has part of their handedness already. For what is left to its ζ and α
+terms, which is what the rule is about, load AmberTools and run (about a minute, with AmberTools' own Python):
+
+```bash
+python3 validation/dl7/junction_hand.py amber --out junction_hand     # OL21; --ff OL24 has the same ζ and α terms
+python3 validation/dl7/junction_hand.py fit --out junction_hand
+```
+
+`amber` runs the scan's grid without any term across the two P–O bonds, relaxed with the same torsions held. `fit` then
+adds a second table, the same split of each energy minus that one.
 
 ## Follow-up runs
 

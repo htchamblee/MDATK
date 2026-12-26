@@ -11,6 +11,7 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import sys
 import warnings
 
@@ -592,7 +593,9 @@ def test_junction_hand_finds_whose_hand(tmp_path, capsys, monkeypatch, rule):
     assert r["alpha"][small] == pytest.approx(0.7 / 2 ** 0.5, abs=0.05) and r["alpha"][big] < 0.05
     assert r["zeta"][4] == r["alpha"][4] == 1.0
     # ORCA: 36 inputs per model, read back when they have finished
-    assert jh.main(["orca", "--out", str(tmp_path), "--nprocs", "2"]) == 0
+    assert jh.main(["orca", "--out", str(tmp_path)]) == 0 and jh.orca_in_water(str(tmp_path))
+    assert jh.main(["orca", "--out", str(tmp_path), "--nprocs", "2", "--method", "r2SCAN-3c TightSCF"]) == 0
+    assert not jh.orca_in_water(str(tmp_path))
     inputs = sorted((tmp_path / "orca").glob("*.inp"))
     assert len(inputs) == 72 and "* xyz -1 1" in inputs[0].read_text() and "nprocs 2" in inputs[0].read_text()
     scans = {k: json.load(open(tmp_path / f"scan_{k}.json"))["points"] for k in jh.HANDS}
@@ -607,8 +610,32 @@ def test_junction_hand_finds_whose_hand(tmp_path, capsys, monkeypatch, rule):
     text = capsys.readouterr().out
     end = {"mdatk": "All of them follow MDATK's rule.",
            "opposite": "They do not all follow MDATK's rule: see the table."}
-    assert "GFN2-xTB, gas -> ORCA" in text and text.strip().endswith(end[rule])
+    assert "GFN2-xTB, gas -> ORCA" in text and text.strip().endswith(end[rule]) and "What is left" not in text
     assert (tmp_path / "junction_hand.txt").read_text() == text
+    # Amber without the terms has half of the handedness, the same sides: the other half is left for the terms
+    for kind in jh.HANDS:
+        fz, fa = {"mdatk": (1.0, 1.0 if kind == "DD" else -1.0), "opposite": (1.0 if kind == "DD" else -1.0, 1.0)}[rule]
+        points = {}
+        for k in scans[kind]:
+            z, a = np.radians([int(v) for v in k.split(",")])
+            e = 3.0 + 0.4 * np.cos(z) + 0.25 * (fz * np.sin(z) + 0.7 * fa * np.sin(a))
+            points[k] = dict(gas=e, water=0.0)
+        (tmp_path / f"amber_{kind}.json").write_text(json.dumps(dict(kind=kind, ff="OL21", form="b", points=points)))
+    sets = jh.energy_sets(str(tmp_path))
+    left, ff = jh.left_for_terms({**sets, **jh.corrected(sets, False)}, str(tmp_path), False)
+    assert ff == "OL21" and list(left) == ["GFN2-xTB, gas", "ORCA", "GFN2-xTB, gas -> ORCA"]
+    for label, tol in (("GFN2-xTB, gas", 0.04), ("GFN2-xTB, gas -> ORCA", 0.04), ("ORCA", 0.06)):
+        r = jh.sides(*(left[label][k] for k in jh.HANDS), resamples=50)
+        assert r["zeta"][big] == pytest.approx(0.5 / 2 ** 0.5, abs=tol) and r["zeta"][small] < tol
+        assert r["alpha"][small] == pytest.approx(0.35 / 2 ** 0.5, abs=tol) and r["alpha"][big] < tol
+    assert jh.main(["fit", "--out", str(tmp_path)]) == 0
+    text = capsys.readouterr().out
+    assert "minus Amber (OL21)" in text and text.count("GFN2-xTB, gas -> ORCA") == 2
+    assert text.strip().endswith(end[rule])
+    old = json.loads((tmp_path / "amber_DL.json").read_text())  # left over from a scan of the other backbone
+    (tmp_path / "amber_DL.json").write_text(json.dumps({**old, "form": "a"}))
+    assert jh.left_for_terms(sets, str(tmp_path), False) == ({}, None)
+    assert "from another scan" in capsys.readouterr().out
     # an ORCA that puts the hands the other way round: the dense scan corrected to it follows ORCA, not the model
     os.mkdir(tmp_path / "other")
     _handed_scan(jh, str(tmp_path / "other"), "opposite" if rule == "mdatk" else "mdatk")
@@ -617,7 +644,8 @@ def test_junction_hand_finds_whose_hand(tmp_path, capsys, monkeypatch, rule):
         with open(tmp_path / "other" / f"scan_{kind}.json") as fh:
             e = json.load(fh)["points"][f"{z},{a}"]["energies"]["gfn2"] / jh.HARTREE
         p.with_suffix(".out").write_text(f"FINAL SINGLE POINT ENERGY   {e:.12f}\n****ORCA TERMINATED NORMALLY****\n")
-    better = jh.corrected(jh.energy_sets(str(tmp_path)))
+    better = jh.corrected(jh.energy_sets(str(tmp_path)), False)
+    assert not jh.corrected(jh.energy_sets(str(tmp_path)), True)  # no scan in water to correct
     assert list(better) == ["GFN2-xTB, gas -> ORCA"]
     r = jh.sides(*(better["GFN2-xTB, gas -> ORCA"][k] for k in jh.HANDS), resamples=50)
     assert r["zeta"][small] == pytest.approx(1.0 / 2 ** 0.5, abs=0.07) and r["zeta"][big] < 0.07
@@ -653,6 +681,39 @@ def test_junction_hand_scan(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="--step 50"):
         jh.main(["scan", "--step", "50", "--out", str(tmp_path)])
     capsys.readouterr()
+
+
+def test_junction_hand_amber(tmp_path, capsys):
+    """Amber without its zeta and alpha terms: none left across the two P-O bonds, every 1-4 pair kept, the L sugar's
+    handed terms mirrored, the mirror image's energy the same, and the grid's energies written."""
+    parmed = pytest.importorskip("parmed")
+    pytest.importorskip("sander")
+    if not shutil.which("tleap"):
+        pytest.skip("needs AmberTools' tleap")
+    jh = module("junction_hand")
+    for kind in jh.HANDS:
+        points = {f"{z},{a}": dict(xyz=jh.starting(kind, "b", z, a).tolist()) for z, a in ((-80, -60), (180, 80))}
+        (tmp_path / f"scan_{kind}.json").write_text(json.dumps(dict(form="b", points=points)))
+    assert jh.main(["amber", "--jobs", "1", "--out", str(tmp_path)]) == 0
+    assert float(capsys.readouterr().out.split("differ by ")[1].split()[0]) < 1e-6
+    phases = {}
+    for name in ("DD", "DL", "LL"):
+        p = parmed.load_file(str(tmp_path / "amber" / f"{name}.parm7"))
+        assert len(p.atoms) == 37 and sum(a.charge for a in p.atoms) == pytest.approx(-1.0, abs=1e-4)
+        across = [d for d in p.dihedrals if {d.atom2.name, d.atom3.name} in ({"O3'", "P"}, {"P", "O5'"})]
+        assert across and not any(d.type.phi_k for d in across)
+        near = {a.idx: {b.idx for b in a.bond_partners} for a in p.atoms}
+        two = {i: near[i] | {k for j in near[i] for k in near[j]} for i in near}
+        pairs = {frozenset((i, k)) for i in near for j in two[i] for k in near[j] if k != i and k not in two[i]}
+        ends = [frozenset((d.atom1.idx, d.atom4.idx)) for d in p.dihedrals if not d.ignore_end and not d.improper]
+        assert len(ends) == len(set(ends)) and set(ends) == pairs
+        phases[name] = [(d.atom2.residue.idx, round(d.type.phase, 1) % 360.0) for d in p.dihedrals]
+    changed = {n: {r for (r, x), (_r, y) in zip(phases["DD"], phases[n]) if x != y} for n in ("DL", "LL")}
+    assert changed == {"DL": {1}, "LL": {0, 1}}
+    for kind in jh.HANDS:
+        got = json.loads((tmp_path / f"amber_{kind}.json").read_text())
+        assert got["ff"] == "OL21" and set(got["points"]) == {"-80,-60", "180,80"}
+        assert all(p["water"] < p["gas"] - 30.0 for p in got["points"].values())  # an anion's solvation
 
 
 def test_maximum_entropy_with_linear_constraints():
