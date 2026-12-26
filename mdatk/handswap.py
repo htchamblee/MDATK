@@ -8,10 +8,11 @@ Notation (:func:`parse_marks`)
     partner strand may both carry marks; the Watson-Crick complement ('auto') has none.
 
 Geometry (:func:`swap_hands`), in two stages
-    1. Rigid fit.  The helix is built as usual.  At every marked position the builder's own monomer of that base
-       and nucleic acid is mirrored (x -> -x: a nucleotide of the other hand, with every bond, angle and pucker of
+    1. Rigid fit.  The helix is built as usual.  At every marked position a monomer of that base
+       (:func:`monomer`) is mirrored (x -> -x: a nucleotide of the other hand, with every bond, angle and pucker of
        the D one) and placed with its base and C1' exactly on the base and C1' it replaces: a base is planar, so
-       its mirror image lies on it after a proper rotation, and the base pair stays as built.  Its two
+       its mirror image lies on it after a proper rotation, and the base pair stays as built.  In DNA it is the
+       builder's own B-form monomer; in RNA the C2'-endo nucleotide of the crystal structure 36LL (below).  Its two
        phosphodiesters, O3'(i-1)-P(i) and O3'(i)-P(i+1), are then closed towards the builder's backbone targets
        (O3'-P 1.60 Å, C3'-O3'-P 119.7, O3'-P-O5' 104 and P-O5'-C5' 119.6 degrees; Parkinson et al. 1996) by least
        squares over the new nucleotide's turn about its glycosidic bond (chi), its gamma and beta, the gamma and
@@ -27,15 +28,26 @@ Geometry (:func:`swap_hands`), in two stages
        OP1 / OP2), each relaxed nucleotide's epsilon and zeta held to the helix's (mirrored for the new one:
        epsilon trans and zeta gauche(-), as in B- and A-form, so that alpha takes up the junction), the contacts (no
        tighter than the helix as built has them, between nucleotides it keeps), and a weak pull to the rigid fit.
-       The bases do not move, so every pair and stack stays as built.
+       In RNA the new nucleotide's bond lengths, angles, epsilon, zeta and gamma, and the next one's gamma, are held
+       to 36LL's instead.  The bases do not move, so every pair and stack stays as built.
 
     A junction counts as closed with its O-P bond within 0.05 Å of 1.60 and its angles within 15 degrees of the
     targets; one that is not is a WARNING note.  Strain left in the angles is reported as for any of the
     builder's links (the ±5 degree check).  DL7 (on the crystal-derived B-DNA unit) comes out with both junctions at
     C3'-O3'-P 122-124 degrees, alpha trans and zeta gauche(-) at P4 and P5 and epsilon trans throughout, as Blommers
     et al. read their 31P shifts, t4's chi at 160 degrees (raw), inside the NMR's 150-183, and t4 N3-A11 N1 3.15 Å.
-    An L ribose in an A-form helix closes only with chi near the syn edge (about +80 degrees read mirrored): its
-    base is held where the D helix puts it.  These are starting models: minimise before production.
+
+    RNA follows the one crystal structure of an RNA duplex with an L nucleotide inside (PDB 36LL, 1.35 Å, an
+    L-uridine; Essex et al. 2026).  The L sugar there is C2'-endo and anti, not the A-form's C3'-endo, and pairs
+    Watson-Crick; alpha is trans on the way in, and epsilon +83, zeta trans, alpha gauche(+) and the next gamma trans
+    on the way out.  (The A-form monomer mirrored closes only with chi near the syn edge and its base 2.4 Å out of
+    the pair, N3-N1 4.2 Å for 36LL's own sequence.)  The model of that sequence has the pair at 2.84 Å (crystal
+    2.75), every backbone torsion of the two junctions within 11 degrees of the crystal's and the trinucleotide
+    around the L residue 0.5 Å r.m.s. from it; all 64 combinations of base and neighbours close with their pairs
+    intact.  Of two L nucleotides in a row in RNA there is no structure: their common step closes strained (a
+    WARNING).
+
+    These are starting models: minimise before production.
 """
 
 from __future__ import annotations
@@ -62,11 +74,29 @@ RELAX_SPAN = 2  # the relaxation frees the backbone of this many nucleotides eit
 R_BOND, R_ANGLE, R_VOLUME, R_CONTACT, R_PULL = 20.0, 6.0, 3.0, 10.0, 0.1
 R_EPSILON = 3.0  # epsilon of each relaxed nucleotide towards the helix's, mirrored for the new one (per radian)
 R_ZETA = 3.0  # zeta likewise (per radian; 0: free)
+R_GAMMA = 3.0  # gamma of an RNA helix's new nucleotide and of the next towards the crystal's rotamers (per radian)
 CLOSED_BOND, CLOSED_ANGLE = 0.05, 15.0  # a junction within these of its targets counts as closed
 POLAR = ("N", "O")
+LIKE = (("N2", "N4", "N6"), ("O2", "O4", "O6"))  # the bases' amino groups, and their carbonyls
 GAMMA_SIDE = ("O5'", "H5'", "H5''", "P", "OP1", "OP2")  # what turns with gamma (about C4'-C5')
 BETA_SIDE = ("P", "OP1", "OP2")  # what turns with beta (about C5'-O5')
 NVAR = 13  # chi, gamma, beta, next gamma, next beta, rotation (3), shift (3), two crankshafts
+
+# What an RNA helix gets: the L-uridine of the only crystal structure of an RNA duplex with an L nucleotide inside
+# (PDB 36LL, 1.35 Å, AGAGA(LNA-A)GAUC(L)UUCUCU, L-U11 paired with the symmetry copy's A6; Essex, Jia, Zhang &
+# Szostak, J. Am. Chem. Soc. 2026, doi:10.1021/jacs.6c14723).  Its sugar is C2'-endo (P 155 degrees read mirrored)
+# and anti (chi -133), not the C3'-endo of the A-form, and pairs Watson-Crick; the A-form monomer mirrored cannot
+# close (chi near +80, the base pushed 2.4 Å out of its pair).  Mirrored to a D nucleotide, in the frame of the
+# glycosidic bond: origin C1', x towards N1 / N9, C2 / C4 in the xy plane (bonds 0.017 Å, angles 1.7 degrees r.m.s.
+# from Gelbin et al. 1996).  OP1 / OP2 by the hand, as everywhere here; the entry names its L-U11's as a D residue's.
+RNA_SUGAR = (("P", -0.137, -4.846, -0.443), ("OP1", 1.185, -4.742, 0.315), ("OP2", -1.157, -5.915, -0.056),
+             ("O5'", -0.825, -3.411, -0.427), ("C5'", -1.602, -2.951, 0.677), ("C4'", -1.706, -1.447, 0.659),
+             ("O4'", -0.402, -0.919, 0.991), ("C3'", -2.075, -0.853, -0.706), ("O3'", -2.807, 0.353, -0.457),
+             ("C2'", -0.722, -0.420, -1.271), ("O2'", -0.786, 0.626, -2.217))
+# its backbone in the crystal (degrees, raw values in a D helix): gamma of the L nucleotide; and, from it to the next D
+# nucleotide, its epsilon and zeta and the next one's gamma and beta (alpha +76 follows).  The step into the L
+# nucleotide keeps the helix's own epsilon and zeta, with alpha trans (-163)
+RNA_GAMMA, RNA_EPSILON, RNA_ZETA, RNA_NEXT_GAMMA, RNA_NEXT_BETA = -47.0, 83.0, -152.0, -174.0, -141.0
 
 
 class MarkError(builder.BuildError):
@@ -124,8 +154,8 @@ def check_marks(marks: Marks, chirality: str, length: int, what: str = "sequence
     if marks.positions:
         where = ", ".join(f"{p + 1}" for p in sorted(marks.positions))
         other = "L" if chirality == "D" else "D"
-        notes.append(f"{what}: {other} nucleotide(s) at {where} in the {chirality} helix: the mirrored monomer on "
-                     "the base, its phosphodiesters fitted closed and the backbone around it relaxed (a starting "
+        notes.append(f"{what}: {other} nucleotide(s) at {where} in the {chirality} helix: a monomer of the other hand "
+                     "on the base, its phosphodiesters fitted closed and the backbone around it relaxed (a starting "
                      "model: minimise before production)")
     return notes
 
@@ -177,7 +207,7 @@ def _turn(xyz: Dict[str, np.ndarray], names: Sequence[str], a: str, b: str, radi
 @dataclass
 class SiteReport:
     """One new nucleotide after the fit: per junction (label, O3'-P, C3'-O3'-P, O3'-P-O5', P-O5'-C5'), chi, how
-    far its base moved, the closest heavy-atom contact and the relaxation's final cost."""
+    far its base moved, the closest heavy-atom contact, the relaxation's final cost and the monomer used."""
 
     label: str
     junctions: List[Tuple[str, float, float, float, float]]
@@ -185,6 +215,7 @@ class SiteReport:
     base_move: float
     contact: float
     cost: float
+    monomer: str = "mirrored monomer"
 
     @property
     def closed(self) -> bool:
@@ -194,7 +225,7 @@ class SiteReport:
     def note(self, other_hand: str) -> str:
         joins = "; ".join(f"{j}: O3'-P {d:.2f} Å, C3'-O3'-P {a1:.1f}°, O3'-P-O5' {a2:.1f}°, P-O5'-C5' {a3:.1f}°"
                           for j, d, a1, a2, a3 in self.junctions)
-        text = (f"{other_hand} nucleotide {self.label}: mirrored monomer on the base, junctions fitted and the "
+        text = (f"{other_hand} nucleotide {self.label}: {self.monomer} on the base, junctions fitted and the "
                 f"backbone relaxed {RELAX_SPAN} nucleotides either side; chi {self.chi:.0f}° (raw value), base moved "
                 f"{self.base_move:.2f} Å r.m.s., closest contact {self.contact:.2f} Å; {joins}")
         if not self.closed:
@@ -230,8 +261,9 @@ def _polar_h(atoms, adj) -> Set[int]:
                                                                                       for j in adj[i])}
 
 
-def _limit(a: str, b: str, a_polar_h: bool, b_polar_h: bool) -> float:
-    """The builder's fit distance for atoms named a and b (``builder.CONTACT_FIT``)."""
+def _limit(a: str, b: str, a_polar_h: bool, b_polar_h: bool, na: str = "dna") -> float:
+    """The builder's fit distance for atoms named a and b (``builder.CONTACT_FIT``); in an RNA helix two amino
+    groups, or two carbonyls, count as any heavy atoms: they cannot H-bond to each other."""
     ha, hb = a.startswith("H"), b.startswith("H")
     ea, eb = a[0], b[0]
     if ha and hb:
@@ -239,7 +271,33 @@ def _limit(a: str, b: str, a_polar_h: bool, b_polar_h: bool) -> float:
     if ha or hb:
         h_polar, other = (a_polar_h, eb) if ha else (b_polar_h, ea)
         return builder.CONTACT_FIT["polar"] if h_polar and other in POLAR else builder.CONTACT_FIT["hx"]
+    if na == "rna" and any(a in group and b in group for group in LIKE):
+        return builder.CONTACT_FIT["heavy"]
     return builder.CONTACT_FIT["hbond"] if ea in POLAR and eb in POLAR else builder.CONTACT_FIT["heavy"]
+
+
+def monomer(base: str, hydrogens: bool, na: str) -> Dict[str, np.ndarray]:
+    """The nucleotide whose mirror image replaces one of the helix: DNA, the builder's own B-form monomer; RNA,
+    the builder's base on the C2'-endo sugar and phosphate of 36LL's L-uridine (``RNA_SUGAR``)."""
+    if na == "dna":
+        return builder.template(base, hydrogens, na)
+    heavy = builder.template(base, False, na)
+    n, ref, _b = builder.GLYCOSIDIC[base]
+    c1 = heavy["C1'"]
+    x = builder._unit(heavy[n] - c1)
+    y = heavy[ref] - c1
+    y = builder._unit(y - np.dot(y, x) * x)
+    frame = np.array([x, y, np.cross(x, y)])
+    for name, *v in RNA_SUGAR:
+        heavy[name] = c1 + np.array(v) @ frame
+    return {**heavy, **(builder._hydrogens(heavy, base, na) if hydrogens else {})}
+
+
+def _set_dihedral(xyz: Dict[str, np.ndarray], names: Sequence[str], quad: Sequence[str], degrees: float) -> None:
+    """Turn ``names`` of ``xyz`` (in place) about the middle bond of ``quad`` until the dihedral is ``degrees``;
+    ``names`` holds the first atom of ``quad``."""
+    now = _dihedral(*(xyz[n] for n in quad))
+    _turn(xyz, names, quad[2], quad[1], math.radians(degrees - now))
 
 
 def _model(built) -> Dict[Tuple[int, int, str], np.ndarray]:
@@ -260,16 +318,21 @@ def swap_hands(built, sites: Sequence[Tuple[int, int]], na: str, hydrogens: bool
         base, atoms = residues[k]
         prev = dict(residues[k - 1][1]) if k > 0 else None
         nxt = dict(residues[k + 1][1]) if k + 1 < len(residues) else None
+        # an RNA helix's step back to its own hand, as in 36LL
+        as_crystal = na == "rna" and nxt is not None and (si, k + 1) not in sites
         here = dict(atoms)
         if prev is not None and "P" not in here:
             raise MarkError(f"{chain}{first + k}: no phosphate to join")
         # the mirrored monomer, base and C1' on the D nucleotide's
-        tmpl = {n: x * np.array([-1.0, 1.0, 1.0]) for n, x in builder.template(base, hydrogens, na).items()}
+        tmpl = {n: x * np.array([-1.0, 1.0, 1.0]) for n, x in monomer(base, hydrogens, na).items()}
         ring = list(builder._base_atoms(base, False, na)) + ["C1'"]
         r, t = _kabsch(np.array([tmpl[n] for n in ring]), np.array([here[n] for n in ring]))
         tmpl = {n: x @ r.T + t for n, x in tmpl.items()}
         names = [n for n, _x in atoms]
         start = {n: tmpl[n] for n in names if n in tmpl}
+        if as_crystal:
+            _set_dihedral(nxt, GAMMA_SIDE, ("O5'", "C5'", "C4'", "C3'"), RNA_NEXT_GAMMA)
+            _set_dihedral(nxt, BETA_SIDE, ("P", "O5'", "C5'", "C4'"), RNA_NEXT_BETA)
         base_set = set(builder._base_atoms(base, hydrogens, na))
         glyco = builder.GLYCOSIDIC[base]
         centre = np.mean([here[n] for n in ring], axis=0)
@@ -293,7 +356,7 @@ def swap_hands(built, sites: Sequence[Tuple[int, int]], na: str, hydrogens: bool
                 if ki[:2] == kj[:2] and j in moving_set and (
                         ki[:2] == (si, k) or (ki[2] in GAMMA_SIDE) == (kj[2] in GAMMA_SIDE)):
                     continue  # the new nucleotide is rigid, and so is each side of a gamma turn
-                lim = _limit(ki[2], kj[2], i in polar_h, j in polar_h)
+                lim = _limit(ki[2], kj[2], i in polar_h, j in polar_h, na)
                 if ki[:2] != (si, k) and kj[:2] != (si, k):  # no tighter than the helix as built has them
                     lim = min(lim, float(np.linalg.norm(everything[i][1] - everything[j][1])))
                 pairs.append((i, j, lim))
@@ -375,7 +438,12 @@ def swap_hands(built, sites: Sequence[Tuple[int, int]], na: str, hydrogens: bool
         residues[k] = (base, [(n, cur[n]) for n in names])
         if nn is not None:
             residues[k + 1] = (residues[k + 1][0], [(n, nn[n]) for n, _x in residues[k + 1][1]])
-        cost = _relax(built, si, k, everything, adj, polar_h, na)
+        targets = {}
+        if na == "rna":
+            targets["gamma"] = RNA_GAMMA
+            if as_crystal:
+                targets.update({"epsilon": RNA_EPSILON, "zeta": RNA_ZETA, "next gamma": RNA_NEXT_GAMMA})
+        cost = _relax(built, si, k, everything, adj, polar_h, na, start if na == "rna" else None, targets)
         # the report, on the relaxed model
         model = _model(built)
         cur = dict(residues[k][1])
@@ -387,7 +455,8 @@ def swap_hands(built, sites: Sequence[Tuple[int, int]], na: str, hydrogens: bool
         move = float(np.sqrt(np.mean([np.sum((cur[n] - here[n]) ** 2) for n in ring])))
         chi = _dihedral(*(cur[n] for n in ("O4'", "C1'", glyco[0], glyco[1])))
         reports.append(SiteReport(f"{chain}{first + k}", _junctions(chain, first, k, prev, cur, nn), chi, move,
-                                  closest, cost))
+                                  closest, cost, "C2'-endo nucleotide of PDB 36LL" if na == "rna" else
+                                  "mirrored monomer"))
     return reports
 
 
@@ -420,10 +489,13 @@ def _volume(c, a, b, d) -> np.ndarray:
     return np.einsum("ij,ij->i", a - c, np.cross(b - c, d - c))
 
 
-def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> float:
+def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str,
+           own: Optional[Dict[str, np.ndarray]] = None, targets: Optional[Dict[str, float]] = None) -> float:
     """Relax the sugar-phosphate backbone of nucleotides k-RELAX_SPAN..k+RELAX_SPAN of strand ``si`` of ``built``
-    in place (module docstring); ``ref`` is the helix as first built ([(key, xyz)]), ``adj`` its bonds.  Returns
-    the final cost."""
+    in place (module docstring); ``ref`` is the helix as first built ([(key, xyz)]), ``adj`` its bonds.  ``own``:
+    the new nucleotide's atoms when its bond lengths and angles are not the helix's (RNA's C2'-endo sugar);
+    ``targets`` (degrees): its epsilon and zeta where they are not the helix's mirrored, its gamma and the next
+    nucleotide's ('next gamma') where those are held too.  Returns the final cost."""
     from scipy.optimize import least_squares
     from scipy.sparse import lil_matrix
 
@@ -437,6 +509,13 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
     free_set = set(free)
     xyz0 = np.array([model[key] for key in keys])
     refxyz = np.array([x for _k, x in ref])
+    ownxyz = refxyz.copy()  # the reference inside the new nucleotide
+    for n, x in (own or {}).items():
+        ownxyz[index[(si, k, n)]] = x
+
+    def reference(*atoms):
+        return ownxyz if own and all(keys[i][:2] == (si, k) for i in atoms) else refxyz
+
     near = np.min(np.linalg.norm(xyz0[:, None, :] - xyz0[None, free, :], axis=2), axis=1) < 8.0
     local = sorted(set(np.nonzero(near)[0].tolist()) | free_set)
     pos = {g: li for li, g in enumerate(local)}
@@ -445,7 +524,8 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
     for g in local:
         for h in adj[g]:
             if h in pos and g < h and (g in free_set or h in free_set):
-                d0 = float(np.linalg.norm(refxyz[g] - refxyz[h]))
+                at = reference(g, h)
+                d0 = float(np.linalg.norm(at[g] - at[h]))
                 if {keys[g][2], keys[h][2]} == {"O3'", "P"} and keys[g][1] != keys[h][1]:
                     d0 = O3P
                 bonds.append((pos[g], pos[h], d0))
@@ -454,7 +534,8 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
             for ib in range(ia + 1, len(nb)):
                 a, b = nb[ia], nb[ib]
                 if a in free_set or b in free_set or g in free_set:
-                    angles.append((pos[a], pos[g], pos[b], math.radians(_angle(refxyz[a], refxyz[g], refxyz[b]))))
+                    at = reference(a, g, b)
+                    angles.append((pos[a], pos[g], pos[b], math.radians(_angle(at[a], at[g], at[b]))))
         if g in free_set and len(nb) >= 3:  # the hand of the centre as it stands now (after the rigid fit)
             quad = [g] + nb[:3]
             vols.append(tuple(pos[x] for x in quad) + (float(_volume(*(xyz0[[x]] for x in quad))[0]),))
@@ -462,15 +543,23 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
     # for the new one): the phosphodiesters' own gauche(-) zeta, so that the junction turns alpha, as Blommers et al.
     # read DL7's 31P shifts, instead of both alpha and zeta trans
     torsions = []
+    targets = targets or {}
     if R_EPSILON:
         for k2 in range(max(0, k - RELAX_SPAN), min(nres - 1, k + RELAX_SPAN + 1)):
-            for names, weight in (((("C4'", 0), ("C3'", 0), ("O3'", 0), ("P", 1)), 1.0),
-                                  ((("C3'", 0), ("O3'", 0), ("P", 1), ("O5'", 1)), R_ZETA / R_EPSILON)):
+            for which, names, weight in (
+                    ("epsilon", (("C4'", 0), ("C3'", 0), ("O3'", 0), ("P", 1)), 1.0),
+                    ("zeta", (("C3'", 0), ("O3'", 0), ("P", 1), ("O5'", 1)), R_ZETA / R_EPSILON)):
                 quad = [index.get((si, k2 + d, n)) for n, d in names]
                 if None in quad or any(q not in pos for q in quad) or not weight:
                     continue
                 phi = math.radians(_dihedral(*(refxyz[q] for q in quad)))
-                torsions.append(tuple(pos[q] for q in quad) + (-phi if k2 == k else phi, weight))
+                if k2 == k:
+                    phi = math.radians(targets[which]) if which in targets else -phi
+                torsions.append(tuple(pos[q] for q in quad) + (phi, weight))
+        for which, k2 in (("gamma", k), ("next gamma", k + 1)):
+            quad = [index.get((si, k2, n)) for n in ("O5'", "C5'", "C4'", "C3'")]
+            if which in targets and not any(q is None or q not in pos for q in quad):
+                torsions.append(tuple(pos[q] for q in quad) + (math.radians(targets[which]), R_GAMMA / R_EPSILON))
     contacts = []
     for g in free:
         close = _near(adj, g)
@@ -478,7 +567,7 @@ def _relax(built, si: int, k: int, ref, adj, polar_h: Set[int], na: str) -> floa
             if h == g or h in close or (h in free_set and h < g) or np.linalg.norm(xyz0[g] - xyz0[h]) > 6.0:
                 continue
             kg, kh = keys[g], keys[h]
-            lim = _limit(kg[2], kh[2], g in polar_h, h in polar_h)
+            lim = _limit(kg[2], kh[2], g in polar_h, h in polar_h, na)
             if kg[:2] != (si, k) and kh[:2] != (si, k):  # no tighter than the helix as built has them
                 lim = min(lim, float(np.linalg.norm(refxyz[g] - refxyz[h])))
             contacts.append((pos[g], pos[h], lim))

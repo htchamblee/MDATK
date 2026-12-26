@@ -1573,13 +1573,19 @@ with CHARMM36, OL3, OL3_L (Dudek & Trylska's L-RNA set, with mirrored phases), O
   obtained with that setup, and the paper links them to those terms. MDATK's mirrored L-DNA instead behaves
   exactly as the same force field does for D-DNA: equivalent, and as accurate as the force field is for D-DNA.
   The paper did not simulate that combination.
-- **D/L junctions** stay the open point. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the unflipped force
-  fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the NMR χ. MDATK's
-  junction convention (above) has not been compared with experiment yet:
-  [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md) is the plan, with the paper's DL7 systems as the baseline, and
-  [validation/dl7](validation/dl7/README.md) the project that runs it. Its first check has passed: DL7 built with
-  MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol (OL21 and OL24),
-  where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
+- **D/L junctions.** No force field was fitted for them. The paper's heterochiral DNA (1FV7, DL7, 1FV8) used the
+  unflipped force fields and matched the NOEs reasonably, but its L-thymidine in DL7 sits about 10–35° below the
+  NMR χ. MDATK's treatment is compared with experiment in [docs/VALIDATION_DL7.md](docs/VALIDATION_DL7.md)
+  (project: [validation/dl7](validation/dl7/README.md)), with the paper's DL7 systems as the baseline:
+  - DL7 built with MDATK's mirrored L-DNA and the build of its mirror image agree term by term to 0.006 kcal/mol
+    (OL21 and OL24), where the paper's own topologies differ in the dihedral term by 6.1 and 53.4 kcal/mol.
+  - In 12 µs of MD the mirrored L-thymidine fits its NOE intensities 20–35 % better than the unflipped one, with
+    both force fields. It holds the phosphate before it in the state that DL7's NOEs, and a crystal structure of an
+    RNA duplex with an L-uridine (36LL), have. The phosphate after it is wrong with every parameter set.
+  - The junction rule itself (ζ by the O3′ side's sugar, α by the O5′ side's) is tested by
+    [junction_hand.py](validation/dl7/junction_hand.py) on a base-free junction, with energy models that treat a
+    molecule and its mirror image alike (AIMNet2, GFN2-xTB, DFT). It holds for their whole energies and for the part
+    that Amber leaves to its ζ and α terms.
 
 The twins also get their D types' Mg²⁺ terms: the microMg / nanoMg pair terms (LS as OS, LT as OH), and,
 for the 12-6-4 model, a polarizability table `lj_1264_pol_mdatk.dat` with a line per twin type (ParmEd's
@@ -3497,10 +3503,10 @@ in an L helix (`mdatk build helix --seq 'GCG(L)TGCG'`, the *Helix* page of the w
 strands of RNA or DNA. Nucleotides that are not marked are built exactly as before
 (`mdatk/handswap.py`).
 
-The helix is built as usual. Each marked nucleotide is replaced by the builder's own monomer of that
-base, mirrored, with its base and C1' laid exactly on the base it replaces. A base is planar, so its
-mirror image lies on it, and the base pair stays as built. Its two phosphodiesters are then closed in
-two stages:
+The helix is built as usual. Each marked nucleotide is replaced by a mirrored monomer of that base, with
+its base and C1' laid exactly on the base it replaces. A base is planar, so its mirror image lies on it,
+and the base pair stays as built. DNA gets the builder's own B-form monomer; RNA gets the nucleotide of a
+crystal structure (below). Its two phosphodiesters are then closed in two stages:
 
 1. A rigid fit adjusts χ, the γ/β of the nucleotide and of the next one, a crankshaft of each
    phosphate, and a small move of the whole nucleotide, against the builder's backbone targets
@@ -3515,9 +3521,20 @@ The note and REMARK 951 give each junction's geometry, χ, how far the base move
 contact. A junction that does not close is a WARNING, and any leftover angle strain is flagged like any
 other strained link. The model is a starting model: minimise it before production.
 
-In RNA the junctions close to within 5° of every target, but the L ribose closes only with χ near the
-syn edge (about +80° read mirrored, from every χ start): its base is held where the D helix puts it. No
-RNA data have checked that. DL7 comes out with:
+**RNA** follows the one crystal structure of an RNA duplex with an L nucleotide inside, PDB 36LL (1.35 Å, an
+L-uridine; [Essex et al. 2026](https://doi.org/10.1021/jacs.6c14723)). Its L sugar is C2'-endo and anti, not
+the A-form's C3'-endo, and pairs Watson-Crick. α is trans on the way into it; on the way out ε is +83°, ζ
+trans, α gauche(+) and the next γ trans. The builder uses that sugar and backbone for all four bases and holds
+the junction to those torsions. For 36LL's own sequence the model has:
+
+- the L-U·A pair at N3–N1 2.84 Å (crystal 2.75 Å);
+- every backbone torsion of the two junctions within 11° of the crystal's;
+- the trinucleotide around the L residue 0.5 Å r.m.s. from the crystal's.
+
+All 64 combinations of L base and neighbours close with their pairs intact (H-bonds up to 3.2 Å). There is no
+structure of two L nucleotides in a row in RNA: the step between them closes strained, with a WARNING.
+
+**DNA**: DL7 comes out with:
 
 - hands DDDLDDDDDDDDDD;
 - both junctions at C3'-O3'-P 122–124°;

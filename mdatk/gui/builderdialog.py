@@ -596,7 +596,9 @@ class BuilderWindow(Gtk.Window):
                     fh.write(text)
                 entry.files = [out]
                 entry.summary = "\n".join(notes)
-                entry.citations = keys_for(helix_resources(opts["na"], opts["pairing"], opts["triplex"]))
+                entry.citations = keys_for(helix_resources(
+                    opts["na"], opts["pairing"], opts["triplex"],
+                    bool(builder.marked_hands(opts["sequence"], opts["partner"]))))
             return out, notes
 
         if other:  # the fitted pairings can take tens of seconds: build in the background

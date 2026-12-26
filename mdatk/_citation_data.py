@@ -1757,6 +1757,23 @@ REFERENCE_DATA = [
         "verified": 'web:https://data.rcsb.org/rest/v1/core/entry/7JNH (primary citation of PDB 7JNH)',
     },
     {
+        "key": 'essex2026',
+        "text": (
+            'Essex J., Jia X., Zhang J., Szostak J. W. Effects of Chemically Activated L-Nucleotides on Nonenzymatic '
+            'RNA Copying. J. Am. Chem. Soc. 2026, 148 (46), 50367-50374. doi:10.1021/jacs.6c14723'
+        ),
+        "bibtex": (
+            '@article{essex2026,\n  author = {Essex, Jahmyl and Jia, Xiwen and Zhang, Jian and Szostak, Jack W.},\n  '
+            'title = {{Effects of Chemically Activated L-Nucleotides on Nonenzymatic RNA Copying}},\n  journal = '
+            '{Journal of the American Chemical Society},\n  year = {2026},\n  volume = {148},\n  number = {46},\n  '
+            'pages = {50367--50374},\n  doi = {10.1021/jacs.6c14723}\n}'
+        ),
+        "doi": '10.1021/jacs.6c14723',
+        "url": '',
+        "verified": ('crossref:https://api.crossref.org/works/10.1021/jacs.6c14723 (title, authors, journal, volume, '
+                     'issue, pages, year); the primary citation of PDB 36LL'),
+    },
+    {
         "key": 'berman2000pdb',
         "text": (
             'Berman H. M., Westbrook J., Feng Z., Gilliland G., Bhat T. N., Weissig H., Shindyalov I. N., Bourne '
@@ -2152,6 +2169,13 @@ RESOURCE_DATA = [
         "name": 'Parallel poly(A) duplex, PDB 4JRD (MDATK parallel helices and triplexes)',
         "keys": ['safaee2013'],
         "note": 'Nucleotide conformation and helix of the parallel / Hoogsteen pairings in the structure builder.',
+    },
+    {
+        "id": 'pdb-36ll',
+        "name": 'RNA duplex with an L-uridine, PDB 36LL (MDATK RNA helices with a nucleotide of the other hand)',
+        "keys": ['essex2026'],
+        "note": ("The C2'-endo sugar, phosphate and backbone of its L-uridine (1.35 Å), on the builder's base: what "
+                 'an RNA helix gets for a nucleotide marked (L), or (D) in an L helix.'),
     },
     {
         "id": 'bdna-crystal',

@@ -716,8 +716,9 @@ def cmd_build(args) -> int:
         entry.summary = "\n".join(res.notes)
         if args.build_command == "helix":
             from .citations import helix_resources, keys_for
-            entry.citations = keys_for(helix_resources(na, getattr(args, "pairing", "wc"),
-                                                       getattr(args, "triplex", "none")))  # the template sources
+            entry.citations = keys_for(helix_resources(  # the template sources
+                na, getattr(args, "pairing", "wc"), getattr(args, "triplex", "none"),
+                bool(builder.marked_hands(args.seq, args.partner))))
         elif args.build_command == "chimera":
             from .citations import chimera_resources, keys_for
             used = chimera.nucleic_acids(args.design, getattr(args, "na", "rna"))  # the segments, in order of use

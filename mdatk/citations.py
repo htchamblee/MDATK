@@ -116,15 +116,17 @@ def project_resources(project, plan=None) -> List[str]:
     return unique(out)
 
 
-def helix_resources(na: str = "rna", pairing: str = "wc", triplex: Optional[str] = None) -> List[str]:
+def helix_resources(na: str = "rna", pairing: str = "wc", triplex: Optional[str] = None,
+                    swapped: bool = False) -> List[str]:
     """The sources of an ideal helix of the structure builder: the Arnott fibre model of its bases, the
     crystal-derived Watson-Crick A-RNA and B-DNA units, PDB 4JRD (the nucleotide of the other pairings and the
-    triplexes) and the RNA triplex crystal structures (the Hoogsteen duplex and triplex)."""
+    triplexes) and the RNA triplex crystal structures (the Hoogsteen duplex and triplex); ``swapped``: with
+    nucleotides of the other hand, PDB 36LL (RNA; a DNA helix mirrors its own monomer)."""
     if na == "dna":
         return ["arnott-bdna", "bdna-crystal"]
     triplex = None if triplex in (None, "", "none") else triplex
     if pairing == "wc" and not triplex:
-        return ["arnott-arna", "arna-crystal"]
+        return ["arnott-arna", "arna-crystal"] + (["pdb-36ll"] if swapped else [])
     out = ["arnott-arna", "pdb-4jrd"]
     if pairing == "hoogsteen" or triplex == "hoogsteen":
         out.append("rna-triplex-crystal")

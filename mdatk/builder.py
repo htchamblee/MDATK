@@ -788,7 +788,7 @@ def check_helix(sequence: str, partner: str = "auto", pairing: str = "wc", tripl
         if marks2 is not None and chirality:
             hand_notes += handswap.check_marks(marks2, hand, len(seq), "partner")
         if not chirality and (marks1.positions or (marks2 is not None and marks2.positions)):
-            hand_notes.append("nucleotide(s) of the other hand marked: the mirrored monomer on the base, its "
+            hand_notes.append("nucleotide(s) of the other hand marked: a monomer of the other hand on the base, its "
                               "phosphodiesters fitted closed and the backbone around it relaxed (a starting model: "
                               "minimise before production)")
     except BuildError as exc:
